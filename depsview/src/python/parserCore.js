@@ -70,6 +70,46 @@ function extractTomlStrings(text) {
 }
 
 /**
+ * Returns the TOML array bracket depth after scanning one line, starting from
+ * `depth`. Brackets inside "..." / '...' strings and after a `#` comment are
+ * ignored, so PEP 508 extras like `requests[socks]` do not affect the depth.
+ * Single-line strings cannot span lines in TOML, so depth is the only state
+ * that needs to carry over between lines. Scanning stops once depth returns
+ * to 0 (the array is closed).
+ *
+ * Examples:
+ *   tomlArrayDepthAfterLine('["a", "b"]', 0)          → 0  (opened and closed)
+ *   tomlArrayDepthAfterLine('[', 0)                   → 1
+ *   tomlArrayDepthAfterLine('  "requests[socks]>=2",', 1) → 1
+ *   tomlArrayDepthAfterLine('  # see [docs]', 1)      → 1
+ *   tomlArrayDepthAfterLine(']', 1)                   → 0
+ * @param {string} line - one line of TOML text
+ * @param {number} depth - bracket depth before this line
+ * @returns {number} bracket depth after this line
+ */
+function tomlArrayDepthAfterLine(line, depth) {
+  let d = depth;
+  let quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (quote === '"' && ch === "\\") i += 1;
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "#") {
+      break;
+    } else if (ch === "[") {
+      d += 1;
+    } else if (ch === "]") {
+      d -= 1;
+      if (d <= 0) return 0;
+    }
+  }
+  return d;
+}
+
+/**
  * Extracts dependency strings from a TOML array literal (may be multiline).
  * Reads all quoted strings from the text and parses each as a dependency.
  * Returns a new array rather than mutating a caller-supplied accumulator.
@@ -205,6 +245,7 @@ function parsePyprojectToml(content, includeTests = false) {
   const lines = content.split("\n");
   let section = "";
   let inDepsArray = false;
+  let arrayDepth = 0;
   let arrayLines = [];
 
   const flushArray = () => {
@@ -229,7 +270,8 @@ function parsePyprojectToml(content, includeTests = false) {
     // Collect lines inside a multiline array
     if (inDepsArray) {
       arrayLines.push(rawLine);
-      if (line.includes("]")) flushArray();
+      arrayDepth = tomlArrayDepthAfterLine(rawLine, arrayDepth);
+      if (arrayDepth === 0) flushArray();
       continue;
     }
 
@@ -237,10 +279,12 @@ function parsePyprojectToml(content, includeTests = false) {
     if (section === "project" && /^dependencies\s*=/.test(line)) {
       const after = line.slice(line.indexOf("=") + 1).trim();
       if (after.startsWith("[")) {
-        if (after.includes("]")) {
+        const depth = tomlArrayDepthAfterLine(after, 0);
+        if (depth === 0) {
           deps.push(...extractTomlArrayDeps(after));
         } else {
           inDepsArray = true;
+          arrayDepth = depth;
           arrayLines = [after];
         }
       }

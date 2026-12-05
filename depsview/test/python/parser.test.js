@@ -496,6 +496,103 @@ describe("parsePyprojectToml — PEP 508 environment markers in [project] depend
   });
 });
 
+// ── parsePyprojectToml: brackets inside [project] dependency arrays ──────────
+
+describe("parsePyprojectToml — brackets inside [project] dependency arrays", () => {
+  /**
+   * Asserts that an extras entry on its own line does not close the multiline array,
+   * so entries after it are still collected.
+   */
+  test("keeps entries after an extras entry on its own line", () => {
+    const content = [
+      "[project]",
+      "dependencies = [",
+      '    "requests[socks]>=2",',
+      '    "click",',
+      "]",
+      "",
+    ].join("\n");
+    assert.deepEqual(parsePyprojectToml(content), [
+      { name: "requests", versionSpec: ">=2" },
+      { name: "click", versionSpec: null },
+    ]);
+  });
+
+  /**
+   * Asserts that brackets in a full-line comment and in a trailing inline comment are
+   * ignored, and that the array still closes at its real `]` so later keys are not read.
+   */
+  test("ignores brackets inside comments and stops at the real closing bracket", () => {
+    const content = [
+      "[project]",
+      "dependencies = [",
+      "    # see [docs] for ]",
+      '    "attrs",  # pinned]',
+      '    "idna>=3",',
+      '    "rich",',
+      "]",
+      'name = "x"',
+      "",
+    ].join("\n");
+    assert.deepEqual(parsePyprojectToml(content), [
+      { name: "attrs", versionSpec: null },
+      { name: "idna", versionSpec: ">=3" },
+      { name: "rich", versionSpec: null },
+    ]);
+  });
+
+  /**
+   * Asserts that a single-line array containing an extras entry is parsed in full.
+   */
+  test("parses a single-line array containing an extras entry", () => {
+    const content = ["[project]", 'dependencies = ["requests[socks]>=2", "click"]', ""].join("\n");
+    assert.deepEqual(parsePyprojectToml(content), [
+      { name: "requests", versionSpec: ">=2" },
+      { name: "click", versionSpec: null },
+    ]);
+  });
+
+  /**
+   * Asserts that extras inside a single-quoted literal string on its own line do not
+   * close the multiline array.
+   */
+  test("keeps entries after extras inside a single-quoted literal string", () => {
+    const content = [
+      "[project]",
+      "dependencies = [",
+      "    'uvicorn[standard]>=0.30',",
+      "    'httpx',",
+      "]",
+      "",
+    ].join("\n");
+    assert.deepEqual(parsePyprojectToml(content), [
+      { name: "uvicorn", versionSpec: ">=0.30" },
+      { name: "httpx", versionSpec: null },
+    ]);
+  });
+
+  /**
+   * Asserts that an unterminated array is flushed at the next section header, keeping
+   * the deps collected so far and not reading strings from the following section.
+   */
+  test("keeps collected deps when an unterminated array is followed by a section header", () => {
+    const content = [
+      "[project]",
+      "dependencies = [",
+      '    "requests[socks]>=2",',
+      '    "click",',
+      "[project.urls]",
+      'Homepage = "https://example.invalid/home"',
+      'docs = "sphinx>=7"',
+      "",
+    ].join("\n");
+    assert.deepEqual(parsePyprojectToml(content), [
+      { name: "requests", versionSpec: ">=2" },
+      { name: "click", versionSpec: null },
+    ]);
+  });
+});
+
 // ── requirements.txt: PEP 508 environment markers ────────────────────────────
 
 describe("requirements.txt — PEP 508 environment markers", () => {
