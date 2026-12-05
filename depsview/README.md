@@ -281,6 +281,8 @@ Packages from private or custom registries are **automatically skipped**. When a
 
 All matching files are parsed and merged. When the same package appears in multiple files its version constraints are combined.
 
+PEP 508 environment markers (e.g. `typing-extensions>=4; python_version < '3.11'`) are stripped and not evaluated, so marker-conditional dependencies are always listed regardless of the target Python version or platform.
+
 When a project contains **both** `requirements.txt` and `requirements_all.txt`, both files are parsed and their dependency lists merged. If `requirements_all.txt` already pulls `requirements.txt` in via a `-r` include, the latter is not parsed a second time — each package appears once.
 
 ### Version constraints
@@ -397,8 +399,8 @@ GITHUB_TOKEN=ghp_... node src/main.js https://github.com/owner/private-repo
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Package         | Package name (links to registry page in web UI)                                                                                                                              |
 | Version         | Resolved version                                                                                                                                                             |
-| Released        | Age of the resolved version in the web UI (e.g. `12 days ago`, `today`; hover for the exact date) — the CLI and HTML report still print the date                                                                                                                                      |
-| First Release   | Age of the package's first release in the web UI (same format; hover for the exact date) — the CLI and HTML report still print the date                                                                                                                              |
+| Released        | Age of the resolved version in the web UI (e.g. `12 days ago`, `today`; hover for the exact date) — the CLI and HTML report still print the date                             |
+| First Release   | Age of the package's first release in the web UI (same format; hover for the exact date) — the CLI and HTML report still print the date                                      |
 | Releases        | Total number of published versions                                                                                                                                           |
 | Downloads/mo    | npm: always shown for unscoped packages (last-month count from api.npmjs.org); scoped packages show `—`. Python: only with `--download-stats` (monthly count from pypistats) |
 | Downloads (90d) | Rust only, always shown (last-90-days count from crates.io)                                                                                                                  |

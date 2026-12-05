@@ -122,6 +122,38 @@ describe("parseDependencyString", () => {
     const result = parseDependencyString("zope.interface>=5.0");
     assert.deepEqual(result, { name: "zope.interface", versionSpec: ">=5.0" });
   });
+
+  /**
+   * Verifies that a PEP 508 environment marker after ';' is stripped from the version spec.
+   */
+  test("strips environment marker after ';' from the version spec", () => {
+    const result = parseDependencyString("requests>=2.0; python_version < '3.8'");
+    assert.deepEqual(result, { name: "requests", versionSpec: ">=2.0" });
+  });
+
+  /**
+   * Verifies that extras and a double-quoted environment marker are both stripped.
+   */
+  test("strips extras and a double-quoted environment marker", () => {
+    const result = parseDependencyString('requests[socks]>=2; os_name == "nt"');
+    assert.deepEqual(result, { name: "requests", versionSpec: ">=2" });
+  });
+
+  /**
+   * Verifies that a marker containing comparison operators does not leak into the spec
+   * when the requirement itself has no version constraint.
+   */
+  test("returns null versionSpec when only a marker follows the name", () => {
+    const result = parseDependencyString("colorama; sys_platform == 'win32'");
+    assert.deepEqual(result, { name: "colorama", versionSpec: null });
+  });
+
+  /**
+   * Verifies that a marker-only string with no requirement before ';' returns null.
+   */
+  test("returns null for a marker-only string", () => {
+    assert.equal(parseDependencyString("; python_version < '3'"), null);
+  });
 });
 
 // ── parseRequiresDist ─────────────────────────────────────────────────────────
@@ -363,6 +395,133 @@ describe("pyproject.toml — PEP 621 [project] dependencies", () => {
     const click = deps.find((d) => d.name === "click");
     assert.ok(click);
     assert.equal(click.versionSpec, "==8.1.3");
+  });
+});
+
+// ── parsePyprojectToml: PEP 508 environment markers ──────────────────────────
+
+describe("parsePyprojectToml — PEP 508 environment markers in [project] dependencies", () => {
+  /**
+   * Asserts that the multiline dependency array from pyca/cryptography (single-quoted
+   * marker values inside double-quoted strings, interleaved comments) yields exactly
+   * the three real requirements and no marker values such as 3.15, PyPy or 3.11.
+   */
+  test("parses the pyca/cryptography multiline array into exactly three deps", () => {
+    const content = [
+      "[project]",
+      'name = "cryptography"',
+      "dependencies = [",
+      "    # Must be kept in sync with `build-system.requires`",
+      "    \"cffi>=2.0.0; platform_python_implementation != 'PyPy'\",",
+      "    \"cffi>=2.1.1; python_version >= '3.15' and platform_python_implementation != 'PyPy'\",",
+      "    # Must be kept in sync with ./.github/requirements/build-requirements.{in,txt}",
+      "    \"typing-extensions>=4.13.2; python_version < '3.11'\",",
+      "]",
+      "",
+    ].join("\n");
+    assert.deepEqual(parsePyprojectToml(content), [
+      { name: "cffi", versionSpec: ">=2.0.0" },
+      { name: "cffi", versionSpec: ">=2.1.1" },
+      { name: "typing-extensions", versionSpec: ">=4.13.2" },
+    ]);
+  });
+
+  /**
+   * Asserts that a comment line containing an apostrophe and double quotes is skipped
+   * rather than opening a string that swallows the following entries.
+   */
+  test("ignores a comment line containing an apostrophe and double quotes", () => {
+    const content = [
+      "[project]",
+      "dependencies = [",
+      '    # don\'t "pin" here',
+      '    "requests>=2.0",',
+      '    "click",',
+      "]",
+      "",
+    ].join("\n");
+    assert.deepEqual(parsePyprojectToml(content), [
+      { name: "requests", versionSpec: ">=2.0" },
+      { name: "click", versionSpec: null },
+    ]);
+  });
+
+  /**
+   * Asserts that a TOML literal string ('...') may contain double quotes in its marker.
+   */
+  test("parses single-quoted literal strings with double-quoted marker values", () => {
+    const content = [
+      "[project]",
+      "dependencies = [",
+      "    'click>=7; python_version < \"3.8\"',",
+      "    'rich',",
+      "]",
+      "",
+    ].join("\n");
+    assert.deepEqual(parsePyprojectToml(content), [
+      { name: "click", versionSpec: ">=7" },
+      { name: "rich", versionSpec: null },
+    ]);
+  });
+
+  /**
+   * Asserts that a single-line inline array with markers is parsed into real deps only.
+   */
+  test("parses a single-line inline array with markers", () => {
+    const content = [
+      "[project]",
+      'dependencies = ["cffi>=2.0.0; platform_python_implementation != \'PyPy\'", \'click>=7; os_name == "nt"\', "idna"]',
+      "",
+    ].join("\n");
+    assert.deepEqual(parsePyprojectToml(content), [
+      { name: "cffi", versionSpec: ">=2.0.0" },
+      { name: "click", versionSpec: ">=7" },
+      { name: "idna", versionSpec: null },
+    ]);
+  });
+
+  /**
+   * Asserts that backslash-escaped double quotes inside a basic string do not end it early.
+   */
+  test("keeps escaped double quotes inside a basic string as content", () => {
+    const content = [
+      "[project]",
+      'dependencies = ["click>=7; python_version < \\"3.8\\"", "idna"]',
+      "",
+    ].join("\n");
+    assert.deepEqual(parsePyprojectToml(content), [
+      { name: "click", versionSpec: ">=7" },
+      { name: "idna", versionSpec: null },
+    ]);
+  });
+});
+
+// ── requirements.txt: PEP 508 environment markers ────────────────────────────
+
+describe("requirements.txt — PEP 508 environment markers", () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "depsview-markers-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test("strips single- and double-quoted markers from requirement lines", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "requirements.txt"),
+      "cffi>=2.0.0; platform_python_implementation != 'PyPy'\n" +
+        'requests[socks]>=2; os_name == "nt"\n' +
+        "typing-extensions>=4.13.2 ; python_version < '3.11'\n",
+    );
+    const { deps } = parseDependencyFile(tmpDir);
+    assert.deepEqual(deps, [
+      { name: "cffi", versionSpec: ">=2.0.0" },
+      { name: "requests", versionSpec: ">=2" },
+      { name: "typing-extensions", versionSpec: ">=4.13.2" },
+    ]);
   });
 });
 

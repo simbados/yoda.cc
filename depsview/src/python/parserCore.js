@@ -21,6 +21,55 @@ function normalizePoetrySpec(spec) {
 }
 
 /**
+ * Extracts the string values from TOML array text (may be multiline).
+ * A basic string ("...") ends only at an unescaped double quote and a literal
+ * string ('...') only at the next single quote, so quotes of the other kind
+ * inside a string are kept as content. `#` comments outside strings are skipped.
+ *
+ * Examples:
+ *   `[ "a", 'b' ]`                                → ["a", "b"]
+ *   `[ "cffi>=2; impl != 'PyPy'" ]`               → ["cffi>=2; impl != 'PyPy'"]
+ *   `[ # don't "x"\n "click" ]`                   → ["click"]
+ *   `[ "say \"hi\"" ]`                            → ['say "hi"']
+ * @param {string} text - TOML array text
+ * @returns {string[]} the decoded string values, in order
+ */
+function extractTomlStrings(text) {
+  const strings = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "#") {
+      const nl = text.indexOf("\n", i);
+      i = nl === -1 ? text.length : nl + 1;
+    } else if (ch === "'") {
+      const end = text.indexOf("'", i + 1);
+      if (end === -1) break;
+      strings.push(text.slice(i + 1, end));
+      i = end + 1;
+    } else if (ch === '"') {
+      let value = "";
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') {
+        if (text[j] === "\\" && j + 1 < text.length) {
+          value += text[j + 1];
+          j += 2;
+        } else {
+          value += text[j];
+          j += 1;
+        }
+      }
+      if (j >= text.length) break;
+      strings.push(value);
+      i = j + 1;
+    } else {
+      i += 1;
+    }
+  }
+  return strings;
+}
+
+/**
  * Extracts dependency strings from a TOML array literal (may be multiline).
  * Reads all quoted strings from the text and parses each as a dependency.
  * Returns a new array rather than mutating a caller-supplied accumulator.
@@ -28,12 +77,9 @@ function normalizePoetrySpec(spec) {
  * @returns {Array<{ name: string, versionSpec: string|null }>}
  */
 function extractTomlArrayDeps(text) {
-  const deps = [];
-  for (const m of text.matchAll(/["']([^"']+)["']/g)) {
-    const dep = parseDependencyString(m[1]);
-    if (dep) deps.push(dep);
-  }
-  return deps;
+  return extractTomlStrings(text)
+    .map((s) => parseDependencyString(s))
+    .filter(Boolean);
 }
 
 /**
@@ -46,7 +92,8 @@ function extractTomlArrayDeps(text) {
 function parseDependencyString(depStr) {
   if (!depStr || typeof depStr !== "string") return null;
 
-  const trimmed = depStr.trim();
+  // Strip PEP 508 environment markers: "pkg>=1; python_version < '3.11'" → "pkg>=1"
+  const trimmed = depStr.split(";")[0].trim();
   if (!trimmed) return null;
 
   // Skip URLs and local paths
