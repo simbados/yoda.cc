@@ -3,25 +3,33 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Yoda — Developer Tools</title>
+    <title>yoda.cc — Supply-chain security for AI-assisted engineering</title>
     <meta
       name="description"
-      content="Open-source developer tools by simbados: dependency analysis for npm, Python, Go and Rust projects, and a Homebrew dependency viewer."
+      content="Open-source supply-chain inspection for npm, Python, Go, Rust and Homebrew. Built for AI-assisted workflows where coding agents add dependencies faster than humans review them."
     />
     <link rel="canonical" href="https://yoda.cc/" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://yoda.cc/" />
-    <meta property="og:title" content="Yoda — Developer Tools" />
+    <meta property="og:title" content="yoda.cc — Know what your agents install" />
     <meta
       property="og:description"
-      content="Open-source developer tools by simbados: dependency analysis for npm, Python, Go and Rust projects, and a Homebrew dependency viewer."
+      content="Browser-only and CLI supply-chain analysis for npm, Python, Go, Rust and Homebrew. Zero runtime dependencies, Trusted Types, and deterministic checks for agent workflows."
     />
-    <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="Yoda — Developer Tools" />
+    <meta property="og:image" content="https://yoda.cc/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="yoda.cc — Know what your agents install. Radial dependency graph with risk signal highlights."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="yoda.cc — Know what your agents install" />
     <meta
       name="twitter:description"
-      content="Open-source developer tools by simbados: dependency analysis for npm, Python, Go and Rust projects, and a Homebrew dependency viewer."
+      content="Browser-only and CLI supply-chain analysis for npm, Python, Go, Rust and Homebrew. Zero runtime dependencies, Trusted Types, and deterministic checks for agent workflows."
     />
+    <meta name="twitter:image" content="https://yoda.cc/og-image.png" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="style.css" />
     <script type="application/ld+json">
@@ -32,8 +40,8 @@
             "@type": "WebSite",
             "@id": "https://yoda.cc/#website",
             "url": "https://yoda.cc/",
-            "name": "Yoda — Developer Tools",
-            "description": "Open-source developer tools by simbados: dependency analysis for npm, Python, Go and Rust projects, and a Homebrew dependency viewer.",
+            "name": "yoda.cc — Supply-chain security for AI-assisted engineering",
+            "description": "Open-source supply-chain inspection for npm, Python, Go, Rust and Homebrew. Built for AI-assisted workflows where coding agents add dependencies faster than humans review them.",
             "inLanguage": "en",
             "publisher": { "@id": "https://yoda.cc/#person" }
           },
@@ -46,21 +54,21 @@
           },
           {
             "@type": "ItemList",
-            "name": "Developer Tools",
+            "name": "Supply-chain security tools",
             "itemListElement": [
               {
                 "@type": "ListItem",
                 "position": 1,
                 "url": "https://deps.yoda.cc/",
                 "name": "depsview",
-                "description": "Analyse npm, Python, Go and Rust dependencies from any public GitHub repository."
+                "description": "Inspect npm, Python, Go and Rust dependency trees, release age, non-standard sources and deps.dev security findings in your browser or CLI."
               },
               {
                 "@type": "ListItem",
                 "position": 2,
                 "url": "https://brew.yoda.cc/",
                 "name": "brewview",
-                "description": "Resolve the full transitive dependency tree of any Homebrew formula."
+                "description": "Resolve the full transitive dependency tree of any Homebrew formula with release freshness and install counts."
               }
             ]
           }
@@ -73,6 +81,7 @@
       <a class="home" href="/" aria-current="page">~/yoda</a>
       <a href="https://deps.yoda.cc">depsview</a>
       <a href="https://brew.yoda.cc">brewview</a>
+      <a href="/security">Security</a>
       <a
         class="source"
         href="https://github.com/simbados/yoda.cc"
@@ -85,10 +94,11 @@
     <main class="landing">
       <div class="lead">
         <div>
-          <h1>You install one package. You get 65.</h1>
+          <h1>Your agent installs one package. You get 65.</h1>
           <p class="intro">
-            Two open-source tools that show you what the other 64 are. They run in your browser, with
-            nothing to install and no account.
+            AI coding agents add packages faster than humans review them — bringing transitive
+            bloat, hallucinated names and unvetted releases. These open-source tools inspect the
+            full tree in your browser or CI, with zero runtime dependencies and no account.
           </p>
         </div>
 
@@ -96,16 +106,17 @@
           <section class="tool">
             <h2><a href="https://deps.yoda.cc">depsview</a></h2>
             <p>
-              Every dependency of an npm, Python, Go or Rust project and how old each release is. It can
-              also check for known malware and critical vulnerabilities.
+              Inspect every direct and transitive dependency of an npm, Python, Go or Rust project.
+              Highlights fresh releases, flags non-standard sources and checks deps.dev for known
+              malware, pulled versions and critical vulnerabilities.
             </p>
           </section>
 
           <section class="tool pg-brew">
             <h2><a href="https://brew.yoda.cc">brewview</a></h2>
             <p>
-              Everything a macOS Homebrew formula pulls in, when each part was last updated and how
-              often it is installed.
+              Resolve everything a macOS Homebrew formula pulls in, when each part was last updated
+              by Homebrew's bot and how often it is installed.
             </p>
           </section>
         </div>
@@ -308,8 +319,69 @@
       </figure>
     </main>
 
+    <section class="landing-details" aria-label="Agent workflows and security design">
+      <div class="detail-grid">
+        <article class="detail-card">
+          <h2>Structured checks for AI agent workflows</h2>
+          <p>
+            Language models are probabilistic; package inspection should not be. Coding agents can
+            hallucinate package names (slopsquatting) or pull compromised versions released hours
+            ago. <code>depsview</code> also runs as a zero-dependency CLI emitting structured JSON
+            so agents and CI scripts can inspect a package before installing it.
+          </p>
+          <pre class="cli-block"><code># Inspect a package or project directory as JSON
+node depsview/src/main.js --package express --npm --deps-dev --json
+node depsview/src/main.js /path/to/project --deps-dev --json</code></pre>
+          <p class="detail-note">
+            JSON returns resolved versions, release dates, counts, errors and
+            <code>deps.dev</code> labels on stdout (with lookup warnings on stderr). The CLI
+            currently exits <code>0</code>, so scripts should evaluate the JSON fields rather than
+            the exit code.
+          </p>
+        </article>
+
+        <article class="detail-card">
+          <h2>Security &amp; threat model</h2>
+          <p>
+            Supply-chain tooling should not expand your attack surface. Every design decision is
+            documented alongside its limits.
+          </p>
+          <dl class="pillar-list">
+            <dt>Zero runtime dependencies &amp; no proxy</dt>
+            <dd>
+              Vanilla JavaScript talking directly to public registries — no server-side relay and no
+              third-party bundle to audit.
+            </dd>
+            <dt>Private-registry filtering for lock files</dt>
+            <dd>
+              Non-public npm lock-file URLs, non-public Go module hosts and non-crates.io Rust
+              sources are skipped locally; Yarn Berry lock files require explicit confirmation
+              before any request fires.
+            </dd>
+            <dt>Sanitized findings &amp; Trusted Types</dt>
+            <dd>
+              <code>deps.dev</code> text is stripped of ANSI escapes, control bytes and Unicode bidi
+              overrides; the web UI renders via DOM APIs only and enforces
+              <code>trusted-types 'none'</code>.
+            </dd>
+            <dt>Fail-visible security checks</dt>
+            <dd>
+              Partial or complete <code>deps.dev</code> lookup failures surface an explicit warning
+              so unchecked packages never look clean.
+            </dd>
+          </dl>
+          <p class="detail-link">
+            <a href="/security">Read the full architecture &amp; threat model →</a>
+          </p>
+        </article>
+      </div>
+    </section>
+
     <footer class="site-footer">
-      Built by <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">simbados</a>
+      Built by
+      <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">simbados</a>
+      · <a href="/security">Architecture &amp; threat model</a>
+      · <a href="/.well-known/security.txt">security.txt</a>
     </footer>
   </body>
 </html>
