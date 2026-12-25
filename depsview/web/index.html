@@ -16,12 +16,16 @@
       property="og:description"
       content="Analyse Python, npm, Go, and Rust dependencies from any public GitHub repository. See release dates, package metadata and optional deps.dev security checks."
     />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="https://yoda.cc/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Dependency Viewer — depsview" />
     <meta
       name="twitter:description"
       content="Analyse Python, npm, Go, and Rust dependencies from any public GitHub repository. See release dates, package metadata and optional deps.dev security checks."
     />
+    <meta name="twitter:image" content="https://yoda.cc/og-image.png" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="style.css" />
     <script type="application/ld+json">
@@ -65,6 +69,7 @@
       <a class="home" href="https://yoda.cc">~/yoda</a>
       <a href="https://deps.yoda.cc" aria-current="page">depsview</a>
       <a href="https://brew.yoda.cc">brewview</a>
+      <a href="https://yoda.cc/security">Security</a>
       <a
         class="source"
         href="https://github.com/simbados/yoda.cc/tree/main/depsview"
@@ -148,6 +153,20 @@
             <label class="file-button">Choose file<input id="paste-file" type="file" /></label>
             <span id="paste-file-name" class="file-name" role="status"></span>
           </div>
+        </div>
+
+        <div class="examples-row" aria-label="Try an example">
+          <span class="examples-label">Try an example:</span>
+          <button type="button" class="example-chip" data-example="express-npm">express (npm)</button>
+          <button type="button" class="example-chip" data-example="minimist-vuln">
+            minimist@0.0.8 (with deps.dev)
+          </button>
+          <button type="button" class="example-chip" data-example="requests-pypi">
+            requests (Python)
+          </button>
+          <button type="button" class="example-chip" data-example="express-repo">
+            expressjs/express (GitHub)
+          </button>
         </div>
 
         <div class="options">
@@ -239,6 +258,23 @@
               <dt><code>api.deps.dev</code></dt>
               <dd>Only with deps.dev checks on</dd>
             </dl>
+          </section>
+
+          <section class="about-cli">
+            <h2>Use with AI agents &amp; CI (CLI)</h2>
+            <p>
+              <code>depsview</code> also runs locally with zero runtime dependencies and emits
+              structured JSON on stdout (with lookup warnings on stderr) so coding agents and CI
+              scripts can inspect packages before installing them. The CLI currently exits
+              <code>0</code> regardless of findings, so scripts should inspect the JSON fields
+              (<code>depsDev.label</code>, <code>released</code>, <code>error</code>) rather than
+              the exit code.
+            </p>
+            <pre class="tool-cli"><code>node depsview/src/main.js --package express --npm --deps-dev --json
+node depsview/src/main.js /path/to/project --deps-dev --json</code></pre>
+            <p>
+              <a href="https://yoda.cc/security">Read the architecture &amp; threat model →</a>
+            </p>
           </section>
 
           <details>

@@ -8,7 +8,7 @@ Built with [Claude Code](https://claude.ai/code).
 
 ## Usage
 
-Open the web UI, enter a formula name (e.g. `ffmpeg`, `wget`, `openssl@3`), and click **Analyse**.
+Open the web UI, enter a formula name (e.g. `ffmpeg`, `wget`, `openssl@3`), and click **Analyse** — or click one of the example buttons (`jq`, `wget`, `ripgrep, fd`) below the input to run a live lookup immediately.
 
 Optionally check **Include build dependencies** to include packages that are only required at build time.
 

@@ -1287,3 +1287,63 @@ code {
   background: var(--accent);
   color: var(--on-accent);
 }
+
+/* ── One-click example chips & CLI snippet ────────────────────────────────── */
+.examples-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.875rem;
+}
+
+.examples-label {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.example-chip {
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: 12.5px/1.4 var(--mono);
+  cursor: pointer;
+}
+
+.example-chip:hover {
+  border-color: var(--accent);
+  background: var(--hover);
+  color: var(--accent);
+}
+
+.about-cli {
+  grid-column: 1 / -1;
+}
+
+.about-cli p {
+  max-width: 72ch;
+  color: var(--muted);
+}
+
+.about-cli a {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tool-cli {
+  margin: 0.75rem 0;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--text);
+  font: 13px/1.6 var(--mono);
+  overflow-x: auto;
+}
+
+.tool-cli code {
+  font-size: inherit;
+  overflow-wrap: normal;
+}
