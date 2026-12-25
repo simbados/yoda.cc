@@ -19,7 +19,7 @@
  * No Node.js imports — loaded directly in the browser via the web/src symlink.
  */
 
-import { NPM_LOCK_FILES } from "./npm/lockRegistry.js";
+import { NPM_LOCK_FILES, readLockGraph } from "./npm/lockRegistry.js";
 import { parsePackageJson } from "./npm/parserCore.js";
 import { partitionNpmPackages } from "./npm/registryFilter.js";
 import { stripTrailingCommas } from "./npm/bunLockParser.js";
@@ -298,6 +298,7 @@ function parsePastedNpm(content, format, includeTests) {
       privateCount,
       privatePkgs,
       dangerousDeps,
+      graph: readLockGraph(format, content, includeTests),
     };
   }
 

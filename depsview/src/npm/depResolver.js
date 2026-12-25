@@ -24,6 +24,7 @@ import {
 import { fetchDownloadCounts } from "./npmStatsClient.js";
 import { resolveVersion, canReuseVersion } from "./versionResolver.js";
 import { isNonRegistrySpec, resolveAlias } from "./parserCore.js";
+import { packageId } from "../util/dependencyPaths.js";
 import { Semaphore } from "../util/semaphore.js";
 
 const CONCURRENCY = 10;
@@ -192,7 +193,8 @@ function queuePosition(queue, item) {
  * alias has a main version of its own, because npm installs it separately.
  *
  * The first version of a package is stored under its name, further ones under
- * `name@version`. Results carry `direct`, which is true for direct dependencies.
+ * `name@version`. Results carry `direct`, which is true for direct dependencies,
+ * and `dependencies`, the ids of the packages they need.
  *
  * As in npm, packages are expanded in alphabetical order, main versions before
  * extra ones. Registry documents are requested as soon as a package is known, so
@@ -233,6 +235,8 @@ async function resolveFromRanges(directDeps, opts) {
     return documents.get(key);
   }
 
+  const idOf = (result) => packageId(result.name, result.version);
+
   /** Picks a version for a range, remembering the answer because ranges repeat a lot. */
   function chooseVersion(key, versionSpec, data) {
     const cacheKey = `${key}@${versionSpec ?? ""}`;
@@ -246,12 +250,16 @@ async function resolveFromRanges(directDeps, opts) {
     return chosenVersions.get(cacheKey);
   }
 
-  /** Records one dependency. Returns the package to expand, or null when nothing new was added. */
+  /**
+   * Records one dependency.
+   * Returns its package id, and what to expand next when a new package was added.
+   */
   async function place({ name, versionSpec, installName }, direct) {
     const key = normalizePackageName(name);
     const installKey = normalizePackageName(installName);
     const main = mainVersions.get(installKey);
-    if (main && canReuseVersion(main, versionSpec)) return null;
+    // The same alias can stand for different packages in different places.
+    if (main?.key === key && canReuseVersion(main.version, versionSpec)) return { id: main.id };
 
     const { data, error } = await loadDocument(name);
     if (!data) {
@@ -262,13 +270,13 @@ async function resolveFromRanges(directDeps, opts) {
           : buildErrorResult(name, "not found", "Package not found on npm registry");
         results.set(key, { ...result, direct });
       }
-      return null;
+      return { id: idOf(results.get(key)) };
     }
 
     const version = chooseVersion(key, versionSpec, data);
     if (version === null) {
       const errorKey = `${key}@${versionSpec}`;
-      if (results.has(errorKey)) return null;
+      if (results.has(errorKey)) return { id: idOf(results.get(errorKey)) };
       const message = `No version matching "${versionSpec}" found on npm registry`;
       onProgress?.(`  [warn] ${name}: ${message}`);
       const errorResult = buildErrorResult(
@@ -278,21 +286,23 @@ async function resolveFromRanges(directDeps, opts) {
         getReleaseCount(data),
       );
       results.set(errorKey, { ...errorResult, direct });
-      return null;
+      return { id: idOf(errorResult) };
     }
 
-    if (!main) mainVersions.set(installKey, version);
+    const result = buildResult(data, name, version);
+    const id = idOf(result);
+    if (!main) mainVersions.set(installKey, { key, version, id });
     const versionKey = `${key}@${version}`;
-    if (listedVersions.has(versionKey)) return null;
+    if (listedVersions.has(versionKey)) return { id };
 
     const resultKey = results.has(key) ? versionKey : key;
     listedVersions.add(versionKey);
     onProgress?.(`  ${data.name ?? name} ${version}`);
-    results.set(resultKey, { ...buildResult(data, name, version), direct });
+    results.set(resultKey, { ...result, direct });
 
     const deps = dependenciesOf(data, version);
     for (const dep of deps) loadDocument(dep.name);
-    return { sortKey: installKey, isExtra: Boolean(main), deps };
+    return { id, next: { resultKey, sortKey: installKey, isExtra: Boolean(main), deps } };
   }
 
   const roots = directDeps
@@ -306,14 +316,21 @@ async function resolveFromRanges(directDeps, opts) {
   // Sorted from last to first, so that taking the next package is a cheap pop().
   const queue = [];
   const expand = async (deps, direct) => {
+    const ids = new Set();
     for (const dep of deps) {
-      const added = await place(dep, direct);
-      if (added) queue.splice(queuePosition(queue, added), 0, added);
+      const { id, next } = await place(dep, direct);
+      ids.add(id);
+      if (next) queue.splice(queuePosition(queue, next), 0, next);
     }
+    return [...ids];
   };
 
   await expand(roots, true);
-  while (queue.length > 0) await expand(queue.pop().deps, false);
+  while (queue.length > 0) {
+    const { resultKey, deps } = queue.pop();
+    const dependencies = await expand(deps, false);
+    results.set(resultKey, { ...results.get(resultKey), dependencies });
+  }
 
   return results;
 }

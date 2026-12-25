@@ -22,6 +22,7 @@ src/
   npm/
     lockRegistry.js         ★ SINGLE SOURCE OF TRUTH for lock file support. Add new lock formats here only.
                               Exports NPM_LOCK_FILES (ordered descriptors) and NPM_LOCK_FILENAMES (Set).
+    lockGraph.js            Reads links between packages from the lock files — browser-safe
     lockParser.js           package-lock.json parser (v1/v2/v3) — pure string, browser-safe
     pnpmLockParser.js       pnpm-lock.yaml parser (v5/v6/v9) — pure string, browser-safe
     bunLockParser.js        bun.lock parser (Bun 1.2+ text format) — pure string, browser-safe
@@ -81,6 +82,7 @@ src/
     semaphore.js            Async semaphore bounding concurrent requests — browser-safe
     debugging.js            Debug logging to stderr (--debug) — browser-safe
     countDirect.js          Counts direct dependencies for the summary line — browser-safe
+    dependencyPaths.js      Dependency graph shape and shortest paths ("why is this here?") — browser-safe
 
 web/
   app.js                    Browser entry point — GitHub, package search, and paste modes
@@ -130,18 +132,19 @@ Array<{ name: string, version: string, resolved: string|null }>
 { deps, source, note, warning, privateCount, privatePkgs, dangerousDeps }
 ```
 
-where `deps` contains only public-registry packages (private ones are in `privatePkgs`). Fields that do not apply to an ecosystem may be omitted; callers default them. `note` is informational: npm sets it via `getNote`, Go via `getGoModNote` when a `go.mod` may not list every indirect dependency.
+where `deps` contains only public-registry packages (private ones are in `privatePkgs`). For npm lock files, the GitHub and paste variants also return `graph` (see `util/dependencyPaths.js`), or `null` when the links cannot be read. Fields that do not apply to an ecosystem may be omitted; callers default them. `note` is informational: npm sets it via `getNote`, Go via `getGoModNote` when a `go.mod` may not list every indirect dependency.
 
 ## Browser-compatibility rule
 
-Files ending in `parserCore.js`, all individual lock parser files (`lockParser.js`, `pnpmLockParser.js`, `bunLockParser.js`, `yarnLockParser.js`, `lockRegistry.js`), every `depResolver.js`, the top-level input parsers (`packageInput.js`, `multiPackageParser.js`, `pastedDepsParser.js`), the npm helpers (`npm/npmClient.js`, `npm/npmStatsClient.js`, `npm/versionResolver.js`, `npm/registryFilter.js`), the Python helpers (`python/pypiClient.js`, `python/pypiStatsClient.js`, `python/versionResolver.js`, `python/testFilter.js`), the Go helpers (`go/goClient.js`, `go/moduleFilter.js`), the Rust helpers (`rust/cratesClient.js`, `rust/versionResolver.js`, `rust/crateFilter.js`), everything under `github/`, `depsdev/`, and `util/`, and `output/nonStandardSources.js` **must not import Node.js built-ins** (`fs`, `path`, etc.). They are loaded directly in the browser via the `web/src` symlink. The `{eco}/parser.js` files (`npm/`, `python/`, `go/`, `rust/`) are the Node-only fs wrappers and are never loaded in the browser.
+Files ending in `parserCore.js`, all individual lock parser files (`lockParser.js`, `pnpmLockParser.js`, `bunLockParser.js`, `yarnLockParser.js`, `lockGraph.js`, `lockRegistry.js`), every `depResolver.js`, the top-level input parsers (`packageInput.js`, `multiPackageParser.js`, `pastedDepsParser.js`), the npm helpers (`npm/npmClient.js`, `npm/npmStatsClient.js`, `npm/versionResolver.js`, `npm/registryFilter.js`), the Python helpers (`python/pypiClient.js`, `python/pypiStatsClient.js`, `python/versionResolver.js`, `python/testFilter.js`), the Go helpers (`go/goClient.js`, `go/moduleFilter.js`), the Rust helpers (`rust/cratesClient.js`, `rust/versionResolver.js`, `rust/crateFilter.js`), everything under `github/`, `depsdev/`, and `util/`, and `output/nonStandardSources.js` **must not import Node.js built-ins** (`fs`, `path`, etc.). They are loaded directly in the browser via the `web/src` symlink. The `{eco}/parser.js` files (`npm/`, `python/`, `go/`, `rust/`) are the Node-only fs wrappers and are never loaded in the browser.
 
 ## How to add a new npm lock file format
 
 1. Create `src/npm/myLockParser.js` — export `parseMyLock(content, includeTests)` returning the parser contract above. No Node.js imports.
-2. Add one entry to `NPM_LOCK_FILES` in `src/npm/lockRegistry.js` with `filename`, `parse`, `getNote`, `getWarning`, and `getDangerousDeps`. The CLI and GitHub mode pick it up automatically.
-3. Add content detection to `detectNpmFormat` in `src/pastedDepsParser.js` so web paste mode recognises the format.
-4. Follow the project Definition of Done in `yoda/CLAUDE.md`.
+2. Add a graph reader to `src/npm/lockGraph.js`. Its package ids must match the parser's names and versions.
+3. Add one entry to `NPM_LOCK_FILES` in `src/npm/lockRegistry.js` with `filename`, `getGraph`, `parse`, `getNote`, `getWarning`, and `getDangerousDeps`. The CLI and GitHub mode pick it up automatically.
+4. Add content detection to `detectNpmFormat` in `src/pastedDepsParser.js` so web paste mode recognises the format.
+5. Follow the project Definition of Done in `yoda/CLAUDE.md`.
 
 ## How to add a new ecosystem
 

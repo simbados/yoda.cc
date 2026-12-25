@@ -383,4 +383,28 @@ describe("resolveDependencies — npm's rules for ranges", () => {
     ]);
     assert.deepEqual([...results.keys()].sort(), ["app", "lib", "lib@1.5.0"]);
   });
+
+  it("records what each package needs, including reused and failed ones", async () => {
+    const docs = {
+      a: makeVersions("a", "1.0.0", { "1.0.0": { lib: "^1.0.0", gone: "^1.0.0" } }),
+      b: makeVersions("b", "1.0.0", { "1.0.0": { lib: "^1.0.0", a: "^9.0.0" } }),
+      lib: makeVersions("lib", "1.0.0", { "1.0.0": { b: "^1.0.0" } }),
+    };
+    const deps = ["a", "b"].map((name) => ({ name, versionSpec: "^1.0.0" }));
+    const results = await resolveWith(docs, deps);
+    assert.deepEqual(results.get("a").dependencies, ["gone@not found", "lib@1.0.0"]);
+    assert.deepEqual(results.get("b").dependencies, ["a@not found", "lib@1.0.0"]);
+    assert.deepEqual(results.get("lib").dependencies, ["b@1.0.0"]);
+  });
+
+  it("keeps two packages apart that share one alias", async () => {
+    const docs = {
+      a: makeVersions("a", "1.0.0", { "1.0.0": { x: "npm:one@^1.0.0" } }),
+      b: makeVersions("b", "1.0.0", { "1.0.0": { x: "npm:two@^1.0.0" } }),
+      one: makeVersions("one", "1.0.0", { "1.0.0": {} }),
+      two: makeVersions("two", "1.0.0", { "1.0.0": {} }),
+    };
+    const deps = ["a", "b"].map((name) => ({ name, versionSpec: "^1.0.0" }));
+    assert.deepEqual([...(await resolveWith(docs, deps)).keys()], ["a", "b", "one", "two"]);
+  });
 });

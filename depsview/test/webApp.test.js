@@ -18,6 +18,8 @@ import {
   ECOSYSTEM_ORDER,
   ecosystemForFilename,
   getExamplePreset,
+  describePaths,
+  shortenPath,
 } from "../web/app.js";
 
 // ── formatNumber ───────────────────────────────────────────────────────────────
@@ -765,5 +767,29 @@ describe("getExamplePreset", () => {
     assert.equal(getExamplePreset("nonexistent"), null);
     assert.equal(getExamplePreset("toString"), null);
     assert.equal(getExamplePreset("__proto__"), null);
+  });
+});
+
+// ── describePaths ──────────────────────────────────────────────────────────────
+
+describe("describePaths", () => {
+  const cases = [
+    ["direct", ["a"], ["b", "c"], "Needed by 2 packages: b, c. Brought in by 1 direct dependency."],
+    ["direct", ["x"], [], "Direct dependency."],
+    ["direct", ["x", "a"], ["a"], "Direct dependency. Needed by 1 package: a. Also brought in by 1 direct dependency."],
+    ["direct", ["a"], [..."abcdefghij"], "Needed by 10 packages: a, b, c, d, e, f, g, h and 2 more. Brought in by 1 direct dependency."],
+    ["dev", ["a", "b"], ["a"], "Needed by 1 package: a. Brought in by 2 development dependencies."],
+    ["top", [], ["a"], "Needed by 1 package: a. These packages only need each other, so there is no path to show."],
+    ["top", ["x"], [], "No other package needs it, so it is probably a direct dependency."],
+  ];
+  for (const [kind, starts, dependents, expected] of cases) {
+    it(expected, () => assert.equal(describePaths("x", { kind, starts, dependents }), expected));
+  }
+});
+
+describe("shortenPath", () => {
+  it("replaces only the middle of a long path", () => {
+    assert.deepEqual(shortenPath([..."abcde"], 2), ["a", "b", "… 1 more …", "d", "e"]);
+    assert.deepEqual(shortenPath([..."abcd"], 2), [..."abcd"]);
   });
 });
