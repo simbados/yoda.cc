@@ -5,10 +5,15 @@ Landing page for the yoda tools collection. Describes each tool and links to its
 ## Structure
 
 ```
-yoda/
-├── index.html   # Single-page listing of all tools
-├── style.css    # Symlink to shared/style.css
-└── favicon.svg  # Monogram favicon
+landing/
+├── index.html               # Landing page, CLI overview and express 5.3.0 dependency tree
+├── security.html            # Architecture & threat model page (/security)
+├── 404.html                 # Script-free not-found page
+├── style.css                # Symlink to shared/style.css
+├── favicon.svg              # Monogram favicon
+├── og-image.png             # 1200×630 Open Graph social preview card
+├── _headers                 # Cloudflare Pages security headers
+└── .well-known/security.txt # Vulnerability disclosure policy (RFC 9116)
 ```
 
 ## Adding a project

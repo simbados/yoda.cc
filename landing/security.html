@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Architecture &amp; Threat Model — yoda.cc</title>
+    <meta
+      name="description"
+      content="Security architecture, threat model and explicit limitations for yoda.cc, depsview and brewview."
+    />
+    <link rel="canonical" href="https://yoda.cc/security" />
+    <meta property="og:type" content="article" />
+    <meta property="og:url" content="https://yoda.cc/security" />
+    <meta property="og:title" content="Architecture &amp; Threat Model — yoda.cc" />
+    <meta
+      property="og:description"
+      content="How yoda.cc defends against AI-era supply-chain threats, untrusted registry metadata, private-package leakage and browser injection."
+    />
+    <meta property="og:image" content="https://yoda.cc/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Architecture &amp; Threat Model — yoda.cc" />
+    <meta
+      name="twitter:description"
+      content="How yoda.cc defends against AI-era supply-chain threats, untrusted registry metadata, private-package leakage and browser injection."
+    />
+    <meta name="twitter:image" content="https://yoda.cc/og-image.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="home" href="/">~/yoda</a>
+      <a href="https://deps.yoda.cc">depsview</a>
+      <a href="https://brew.yoda.cc">brewview</a>
+      <a href="/security" aria-current="page">Security</a>
+      <a
+        class="source"
+        href="https://github.com/simbados/yoda.cc"
+        target="_blank"
+        rel="noopener noreferrer"
+        >GitHub</a
+      >
+    </header>
+
+    <main class="doc-page">
+      <header class="doc-header">
+        <p class="doc-kicker">Architecture &amp; threat model</p>
+        <h1>Security design for AI-era supply-chain tooling</h1>
+        <p class="doc-lead">
+          AI coding agents install packages at machine speed, often pulling deep transitive trees or
+          hallucinated package names without human review. A tool built to inspect untrusted
+          dependencies must treat every registry response, lock file and browser surface as hostile
+          input.
+        </p>
+      </header>
+
+      <section class="doc-section">
+        <h2>1. Why these tools exist</h2>
+        <p>
+          Modern AI-assisted development shifts the bottleneck from writing code to verifying what
+          an agent brings in. Three failure modes recur in practice:
+        </p>
+        <ul>
+          <li>
+            <strong>Slopsquatting &amp; typosquatting:</strong> Attackers register package names
+            commonly hallucinated by LLMs, often with very recent first-release dates and low
+            download counts.
+          </li>
+          <li>
+            <strong>Account takeovers &amp; fresh releases:</strong> Compromised maintainer accounts
+            publish malicious patch versions that land inside existing semver ranges. Highlighting
+            releases published within 3, 7 or 30 days surfaces freshly moved dependencies immediately.
+          </li>
+          <li>
+            <strong>Untrusted metadata in terminals and agent context:</strong> Package descriptions,
+            deprecation reasons and error fields are attacker-controlled strings that can carry ANSI
+            escapes, bidi overrides or DOM injection payloads.
+          </li>
+        </ul>
+      </section>
+
+      <section class="doc-section">
+        <h2>2. Threat model &amp; implemented controls</h2>
+        <dl class="threat-list">
+          <dt>DOM XSS from hostile registry or lock-file data</dt>
+          <dd>
+            All three sites send a deny-by-default Content-Security-Policy with
+            <code>require-trusted-types-for 'script'; trusted-types 'none'</code>. Browser code
+            never assigns strings to <code>innerHTML</code> or similar sinks — all dynamic rendering
+            uses <code>textContent</code>, DOM node creation and <code>replaceChildren()</code>.
+          </dd>
+
+          <dt>Terminal &amp; agent-context spoofing via registry strings</dt>
+          <dd>
+            <code>depsview</code> sanitizes registry-controlled strings from <code>deps.dev</code>
+            before rendering: <code>cleanText()</code> strips C0/C1 control characters (including
+            ANSI ESC), zero-width characters and Unicode bidirectional overrides/isolates
+            (<code>U+202A–202E</code>, <code>U+2066–2069</code>), collapses whitespace and enforces
+            length bounds. Unknown response fields are dropped against an enum allowlist.
+          </dd>
+
+          <dt>Internal package name leakage &amp; dependency-confusion recon</dt>
+          <dd>
+            Lock-file entries pointing to non-public npm registries, non-public Go module hosts
+            (such as <code>corp.internal/…</code>) and non-crates.io Rust sources are filtered
+            locally before any outbound request is made, and reported in the terminal, HTML report
+            and web UI non-standard sources summary. Yarn Berry lock files (which omit registry
+            URLs) trigger a fail-closed confirmation dialog in the browser and abort in
+            non-interactive CLI sessions.
+          </dd>
+
+          <dt>Silent security-check failure</dt>
+          <dd>
+            If <code>api.deps.dev</code> fails for some or all packages,
+            <code>countUnchecked()</code> reports the exact count of unchecked packages above the
+            results. A failed lookup never masquerades as a clean check.
+          </dd>
+
+          <dt>Backend / proxy attack surface</dt>
+          <dd>
+            There is no backend server and no proxy. An earlier CORS proxy Worker
+            (<code>socket-proxy</code>) was intentionally removed rather than maintained as an
+            unauthenticated relay; every browser request goes directly to its allowlisted origin in
+            <code>connect-src</code>.
+          </dd>
+
+          <dt>Cross-origin isolation &amp; transport hardening</dt>
+          <dd>
+            Every site sends <code>Cross-Origin-Opener-Policy: same-origin</code>,
+            <code>Cross-Origin-Embedder-Policy: require-corp</code>,
+            <code>Cross-Origin-Resource-Policy: same-origin</code>,
+            <code>Origin-Agent-Cluster: ?1</code>, strips Cloudflare Pages' default
+            <code>Access-Control-Allow-Origin</code>, enforces 2-year HSTS with preload, sets
+            <code>Referrer-Policy: no-referrer</code>, and disables unused browser features via
+            <code>Permissions-Policy</code>. Unknown paths return a script-free
+            <code>404.html</code> with HTTP 404.
+          </dd>
+
+          <dt>Supply-chain risk in the tools themselves</dt>
+          <dd>
+            <code>yoda.cc</code>, <code>depsview</code>, <code>brewview</code> and all repo scripts
+            have zero third-party runtime dependencies. GitHub Actions are pinned to full commit
+            SHAs, and <code>node --test 'scripts/*.test.js'</code> verifies every site's headers,
+            CSP hashes, 404 pages and <code>security.txt</code> expiry.
+          </dd>
+        </dl>
+      </section>
+
+      <section class="doc-section">
+        <h2>3. Structured CLI output for AI agents</h2>
+        <p>
+          Because <code>depsview</code> has no runtime dependencies and emits structured JSON on
+          stdout (with lookup warnings on stderr), coding agents and CI scripts can inspect a
+          package before running <code>npm install</code>, <code>pip install</code>,
+          <code>go get</code> or <code>cargo add</code>:
+        </p>
+        <pre class="cli-block"><code>node depsview/src/main.js --package &lt;name&gt; --npm --deps-dev --json
+node depsview/src/main.js /path/to/project --deps-dev --json</code></pre>
+        <p>
+          The CLI currently exits <code>0</code> regardless of findings or lookup errors; automated
+          callers should inspect stdout JSON (<code>depsDev.label</code>, <code>released</code>,
+          <code>error</code>) and stderr rather than relying on the process exit code.
+        </p>
+      </section>
+
+      <section class="doc-section">
+        <h2>4. Explicit non-goals &amp; limitations</h2>
+        <ul>
+          <li>
+            <strong>Metadata analysis only:</strong> These tools do not execute install scripts,
+            sandbox packages or inspect published tarball source code.
+          </li>
+          <li>
+            <strong>Private-registry filtering scope:</strong> Filtering relies on registry URLs or
+            module hosts present in lock files and manifests. Plain <code>package.json</code>,
+            <code>--package</code> lookups, Python <code>requirements.txt</code> (including custom
+            <code>--index-url</code>) and private Go repositories hosted on <code>github.com</code>
+            are queried against the public registry without filtering.
+          </li>
+          <li>
+            <strong>Sanitization scope in CLI output:</strong> <code>cleanText()</code> sanitizes
+            <code>deps.dev</code> strings (reasons, alternatives, timestamps), not arbitrary
+            package names or version strings from hostile lock files in terminal or JSON output. The
+            web UI remains DOM-safe via <code>textContent</code> and Trusted Types.
+          </li>
+          <li>
+            <strong>JSON vs table output:</strong> <code>--json</code> omits the non-standard
+            sources list and color-coded age buckets (it outputs raw dates and per-package
+            <code>depsDev</code> records); those summaries appear in the terminal table, HTML report
+            and web UI.
+          </li>
+          <li>
+            <strong>No finding is not a guarantee of safety:</strong> <code>deps.dev</code> covers
+            GOSSIP signals (malware, pulled versions, critical vulnerabilities, deprecation,
+            cooldown, low usage) via <code>v3alpha</code>, not every low/medium advisory or
+            undisclosed backdoor.
+          </li>
+          <li>
+            <strong>Opt-in GitHub tokens:</strong> Personal access tokens are optional and sent only
+            to <code>api.github.com</code>. If you tick <em>Remember in this browser</em>, the token
+            is stored in <code>localStorage</code> — prefer a fine-grained, read-only token scoped
+            only to the repositories you need.
+          </li>
+          <li>
+            <strong>Browser requests reveal queried public package names:</strong> Files you paste
+            are parsed locally and never uploaded, but public package names and versions are looked
+            up against their registries (and <code>api.deps.dev</code> when enabled).
+          </li>
+        </ul>
+      </section>
+
+      <section class="doc-section">
+        <h2>5. Vulnerability disclosure</h2>
+        <p>
+          Security issues can be reported privately through
+          <a
+            href="https://github.com/simbados/yoda.cc/security/advisories/new"
+            target="_blank"
+            rel="noopener noreferrer"
+            >GitHub Private Vulnerability Reporting</a
+          >, also published at <a href="/.well-known/security.txt">/.well-known/security.txt</a>.
+        </p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <a href="/">← Back to yoda.cc</a>
+      · Built by
+      <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">simbados</a>
+    </footer>
+  </body>
+</html>

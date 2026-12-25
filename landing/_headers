@@ -1,7 +1,7 @@
 /*
   # Block everything by default; allow only what the page needs. Trusted Types make
   # the browser refuse any HTML or script built from a string, such as innerHTML.
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-vxiIOcATFbVKBNqlj49ctttTF9mCZQExatvC3ogUL6M='; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-332OdAzAyjC5Vb2um4EgIgKyNZysybu7JdAD3aWEWyg='; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'; upgrade-insecure-requests
 
   # Isolate the page from other origins, windows and processes.
   Cross-Origin-Opener-Policy: same-origin

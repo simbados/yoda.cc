@@ -107,3 +107,18 @@ for (const { dir, host } of SITES) {
     });
   });
 }
+
+describe("landing security documentation and social preview", () => {
+  it("has a script-free /security page with root-relative or https links", () => {
+    const html = read("landing", "security.html");
+    assert.doesNotMatch(html, /<script|<style|\sstyle=/);
+    for (const [, url] of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
+      assert.match(url, /^(\/|https:)/);
+    }
+  });
+
+  it("ships a valid PNG social preview image", () => {
+    const buf = fs.readFileSync(path.join(ROOT, "landing/og-image.png"));
+    assert.deepEqual([...buf.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  });
+});
