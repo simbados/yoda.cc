@@ -1,5 +1,7 @@
 # Plan: deps.dev GOSSIP findings as a supply-chain signal (alongside socket.dev)
 
+> **Historical document.** Socket.dev support and the Worker proxy it mentions were removed in December 2026, and `packagesForSocket` is now `packagesForDepsDev`.
+
 Status: **IMPLEMENTED 2026-10-08** (uncommitted). Definition-of-Done agents run in parallel at the user's request.
 Correction found during implementation: neither the CLI nor the web UI sorted by socket score (CLI sorts by release
 date; web by the clicked column), so decision 3 became "deps.dev column is sortable by severity". Follow-up 2026-10-08 (user confirmed): when deps.dev

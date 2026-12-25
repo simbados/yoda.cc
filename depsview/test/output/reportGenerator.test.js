@@ -180,24 +180,6 @@ describe("generateReport — table columns", () => {
     assert.ok(!html.includes("Downloads/mo"), "Downloads/mo column must be absent");
   });
 
-  it("adds the Supply Chain column when socketScores is provided", () => {
-    const results = makeResults([
-      { name: "requests", version: "2.31.0", releaseDate: "2023-05-22" },
-    ]);
-    const html = generateReport(results, new Set(), { socketScores: new Map() });
-    assert.ok(html.includes("Supply Chain"), "Supply Chain column must appear");
-  });
-
-  it("omits the Supply Chain column when socketScores is not provided", () => {
-    const results = makeResults([
-      { name: "requests", version: "2.31.0", releaseDate: "2023-05-22" },
-    ]);
-    const html = generateReport(results, new Set());
-    assert.ok(
-      !html.includes("Supply Chain"),
-      "Supply Chain column must not appear without socketScores",
-    );
-  });
 });
 
 // ── Embedded script JSON ───────────────────────────────────────────────────────
@@ -267,28 +249,6 @@ describe("generateReport — embedded script JSON", () => {
     assert.equal(row.releases, 144);
   });
 
-  it("embeds the supply chain score in the row", () => {
-    const results = makeResults([
-      { name: "requests", version: "2.31.0", releaseDate: "2023-05-22" },
-    ]);
-    const socketScores = new Map([["pypi:requests@2.31.0", 0.87]]);
-    const data = extractScriptData(generateReport(results, new Set(), { socketScores }));
-    const row = data.sections[0].rows.find((r) => r.name === "requests");
-    assert.ok(Math.abs(row.supplyChain - 0.87) < 0.001);
-  });
-
-  it("embeds the socketSlug so the script can build socket.dev links", () => {
-    const results = makeResults([
-      { name: "requests", version: "2.31.0", releaseDate: "2023-05-22" },
-    ]);
-    const html = generateReport(results, new Set(), {
-      socketScores: new Map([["pypi:requests@2.31.0", 0.87]]),
-      ecosystem: "python",
-    });
-    const data = extractScriptData(html);
-    assert.equal(data.sections[0].socketSlug, "pypi");
-  });
-
   it("rows are ordered newest-first in the embedded JSON", () => {
     const results = makeResults([
       { name: "old", version: "1.0.0", releaseDate: "2020-01-01" },
@@ -312,29 +272,6 @@ describe("generateReport — sort script rendering logic", () => {
     assert.ok(html.includes("age-new"), "script must reference age-new class");
     assert.ok(html.includes("age-orange"), "script must reference age-orange class");
     assert.ok(html.includes("age-fresh"), "script must reference age-fresh class");
-  });
-
-  it("includes supply chain score class thresholds", () => {
-    const html = generateReport(
-      makeResults([{ name: "pkg", version: "1.0", releaseDate: "2023-01-01" }]),
-      new Set(),
-      { socketScores: new Map() },
-    );
-    assert.ok(html.includes("score-good"), "script must reference score-good class");
-    assert.ok(html.includes("score-warn"), "script must reference score-warn class");
-    assert.ok(html.includes("score-bad"), "script must reference score-bad class");
-  });
-
-  it("uses encodeURIComponent to build socket.dev package links", () => {
-    const html = generateReport(
-      makeResults([{ name: "requests", version: "2.31.0", releaseDate: "2023-05-22" }]),
-      new Set(),
-      { socketScores: new Map() },
-    );
-    assert.ok(
-      html.includes("encodeURIComponent"),
-      "sort script must use encodeURIComponent for socket.dev links",
-    );
   });
 
   it("validates the URL scheme before assigning to a.href", () => {

@@ -1,12 +1,11 @@
 # Repository layout
 
-This is the **yoda/** monorepo — a small collection of zero-dependency JavaScript tools that share UI styling and a Cloudflare Worker proxy.
+This is the **yoda/** monorepo — a small collection of zero-dependency JavaScript tools that share UI styling.
 
 ```
 yoda/
   depsview/    Dependency analyser for npm, Python, Go, Rust projects (CLI + web)
   brewview/    Homebrew formula browser (web)
-  worker/      Cloudflare Worker CORS proxy used by both apps
   shared/      Shared CSS theme (style.css)
   landing/     Landing page that links the apps
   scripts/     Repo-wide dev utilities (e.g. sync-seo.js — sitemap lastmod + JSON-LD CSP hash sync)

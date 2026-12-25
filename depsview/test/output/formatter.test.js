@@ -673,111 +673,6 @@ describe("color thresholds via daysSince", () => {
   });
 });
 
-// ── Supply Chain column — formatTable ─────────────────────────────────────────
-
-describe("formatTable — socketScores", () => {
-  /**
-   * When socketScores is provided, the Supply Chain header must appear in the output.
-   */
-  test("shows Supply Chain column header when socketScores provided", () => {
-    const results = makeResults([{ name: "requests", version: "2.31.0", released: "2023-05-22" }]);
-    const socketScores = new Map([["requests@2.31.0", 0.87]]);
-    const output = captureConsole(() => formatTable(results, new Set(), { socketScores }));
-    assert.ok(output.includes("Supply Chain"), `Expected "Supply Chain" header in:\n${output}`);
-  });
-
-  /**
-   * Without socketScores the Supply Chain header must not appear.
-   */
-  test("omits Supply Chain column when socketScores not provided", () => {
-    const results = makeResults([{ name: "requests", version: "2.31.0", released: "2023-05-22" }]);
-    const output = captureConsole(() => formatTable(results, new Set()));
-    assert.ok(
-      !output.includes("Supply Chain"),
-      "Supply Chain header must not appear without socketScores",
-    );
-  });
-
-  /**
-   * A score of 0.87 should render as "87%" in the table row.
-   */
-  test("renders score as percentage in table row", () => {
-    const results = makeResults([{ name: "requests", version: "2.31.0", released: "2023-05-22" }]);
-    const socketScores = new Map([["requests@2.31.0", 0.87]]);
-    const output = captureConsole(() => formatTable(results, new Set(), { socketScores }));
-    assert.ok(output.includes("87%"), `Expected "87%" in:\n${output}`);
-  });
-
-  /**
-   * A package not found in socketScores should render as "-" in the Supply Chain cell.
-   */
-  test('renders "-" when package has no score in socketScores', () => {
-    const results = makeResults([{ name: "requests", version: "2.31.0", released: "2023-05-22" }]);
-    const socketScores = new Map(); // empty — no scores
-    const output = captureConsole(() => formatTable(results, new Set(), { socketScores }));
-    assert.ok(output.includes("Supply Chain"), "header must appear");
-    assert.ok(output.includes("-"), "dash must appear for missing score");
-  });
-
-  /**
-   * An empty socketScores Map still triggers the column (column is shown, all cells are "-").
-   */
-  test("shows column even when socketScores Map is empty", () => {
-    const results = makeResults([{ name: "requests", version: "2.31.0", released: "2023-05-22" }]);
-    const output = captureConsole(() =>
-      formatTable(results, new Set(), { socketScores: new Map() }),
-    );
-    assert.ok(output.includes("Supply Chain"));
-  });
-});
-
-// ── Supply Chain field — formatJson ───────────────────────────────────────────
-
-describe("formatJson — socketScores", () => {
-  /**
-   * When socketScores is provided, each entry should include supplyChainScore.
-   */
-  test("includes supplyChainScore when socketScores provided", () => {
-    const results = makeResults([{ name: "requests", version: "2.31.0", released: "2023-05-22" }]);
-    // Score keys are ecosystem-tagged so multi-ecosystem reports share one map.
-    const socketScores = new Map([["pypi:requests@2.31.0", 0.87]]);
-    const rows = runFormatJsonRows(results, { socketScores });
-    assert.ok("supplyChainScore" in rows[0], "supplyChainScore must be present");
-    assert.equal(rows[0].supplyChainScore, 0.87);
-  });
-
-  /**
-   * When socketScores is not provided, supplyChainScore must be absent.
-   */
-  test("omits supplyChainScore when socketScores not provided", () => {
-    const results = makeResults([{ name: "requests", version: "2.31.0", released: "2023-05-22" }]);
-    const rows = runFormatJsonRows(results);
-    assert.ok(
-      !("supplyChainScore" in rows[0]),
-      "supplyChainScore must not appear without socketScores",
-    );
-  });
-
-  /**
-   * A package not present in socketScores should have supplyChainScore: null.
-   */
-  test("supplyChainScore is null when package not in socketScores", () => {
-    const results = makeResults([{ name: "requests", version: "2.31.0", released: "2023-05-22" }]);
-    const socketScores = new Map(); // empty
-    const rows = runFormatJsonRows(results, { socketScores });
-    assert.equal(rows[0].supplyChainScore, null);
-  });
-
-  /**
-   * An empty socketScores Map still adds the supplyChainScore field (value null).
-   */
-  test("adds supplyChainScore field even with empty socketScores Map", () => {
-    const results = makeResults([{ name: "requests", version: "2.31.0", released: "2023-05-22" }]);
-    const rows = runFormatJsonRows(results, { socketScores: new Map() });
-    assert.ok("supplyChainScore" in rows[0]);
-  });
-});
-
 // ── Multi-section output ──────────────────────────────────────────────────────
 
 describe("formatJson — grouped multi-section output", () => {
@@ -1162,17 +1057,17 @@ describe("sortedResults — depsDevFindings", () => {
   ]);
 
   it("adds no depsDev field when depsDevFindings is not given", () => {
-    const rows = sortedResults(results, new Map(), { ecosystem: "python" });
+    const rows = sortedResults(results, { ecosystem: "python" });
     assert.ok(rows.every((r) => !("depsDev" in r)));
   });
 
   it("adds no depsDev field when no ecosystem is given", () => {
-    const rows = sortedResults(results, new Map(), { depsDevFindings: findings });
+    const rows = sortedResults(results, { depsDevFindings: findings });
     assert.ok(rows.every((r) => !("depsDev" in r)));
   });
 
   it("classifies a row by its purl-type key with a lower-cased name", () => {
-    const rows = sortedResults(results, new Map(), {
+    const rows = sortedResults(results, {
       ecosystem: "python",
       depsDevFindings: findings,
     });
@@ -1182,7 +1077,7 @@ describe("sortedResults — depsDevFindings", () => {
   });
 
   it("sets depsDev to null for a row without a findings record", () => {
-    const rows = sortedResults(results, new Map(), {
+    const rows = sortedResults(results, {
       ecosystem: "python",
       depsDevFindings: findings,
     });
@@ -1193,7 +1088,7 @@ describe("sortedResults — depsDevFindings", () => {
     const errResults = makeResults([
       { name: "django", version: "3.2.0", released: "unknown", error: "lookup failed" },
     ]);
-    const rows = sortedResults(errResults, new Map(), {
+    const rows = sortedResults(errResults, {
       ecosystem: "python",
       depsDevFindings: findings,
     });
@@ -1204,7 +1099,7 @@ describe("sortedResults — depsDevFindings", () => {
     const goResults = makeResults([
       { name: "github.com/BurntSushi/toml", version: "v1.3.2", released: "2023-06-01" },
     ]);
-    const rows = sortedResults(goResults, new Map(), {
+    const rows = sortedResults(goResults, {
       ecosystem: "go",
       depsDevFindings: new Map([
         [
@@ -1234,7 +1129,7 @@ describe("sortedResults — depsDevFindings", () => {
       ["npm:new-dep@1.0.0", ddRecord({ versionFindings: [{ type: "DEPRECATED" }] })],
       ["npm:pulled@1.0.0", ddRecord({ versionFindings: [{ type: "NOT_FOUND" }] })],
     ]);
-    const rows = sortedResults(mixed, new Map(), {
+    const rows = sortedResults(mixed, {
       ecosystem: "npm",
       depsDevFindings: mixedFindings,
     });
@@ -1245,7 +1140,7 @@ describe("sortedResults — depsDevFindings", () => {
   });
 
   it("keeps the release-date order when depsDevFindings is not given", () => {
-    const rows = sortedResults(results, new Map(), { ecosystem: "python" });
+    const rows = sortedResults(results, { ecosystem: "python" });
     assert.deepEqual(
       rows.map((r) => r.name),
       ["requests", "Django"],

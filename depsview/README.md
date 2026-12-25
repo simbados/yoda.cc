@@ -4,7 +4,7 @@ Lists all dependencies and transitive dependencies of a Python, npm, Go, or Rust
 
 Built with [Claude Code](https://claude.ai/code).
 
-**Data sources:** [PyPI](https://pypi.org/) for Python packages, [registry.npmjs.org](https://registry.npmjs.org) for npm packages, [api.npmjs.org](https://github.com/npm/registry/blob/main/docs/download-counts.md) for npm download counts, [proxy.golang.org](https://proxy.golang.org/) for Go modules, [crates.io](https://crates.io/) for Rust crates, [api.github.com](https://docs.github.com/en/rest) for GitHub URL support, [pypistats.org](https://pypistats.org/) for Python download statistics (optional), [deps.dev](https://deps.dev/) for security signals — malware, pulled versions, critical vulnerabilities, deprecation (optional, `--deps-dev`), [socket.dev](https://socket.dev/) for supply chain security scores (optional).
+**Data sources:** [PyPI](https://pypi.org/) for Python packages, [registry.npmjs.org](https://registry.npmjs.org) for npm packages, [api.npmjs.org](https://github.com/npm/registry/blob/main/docs/download-counts.md) for npm download counts, [proxy.golang.org](https://proxy.golang.org/) for Go modules, [crates.io](https://crates.io/) for Rust crates, [api.github.com](https://docs.github.com/en/rest) for GitHub URL support, [pypistats.org](https://pypistats.org/) for Python download statistics (optional), [deps.dev](https://deps.dev/) for security signals — malware, pulled versions, critical vulnerabilities, deprecation (optional, `--deps-dev`).
 
 ## Requirements
 
@@ -118,9 +118,7 @@ Behaviour per surface:
 
 Errors are isolated per section — if `go.mod` is malformed but `package.json` is fine, only the Go section reports the error and npm still resolves.
 
-When `--socket-key` / `--socket-org` are supplied, a **single** batched request to socket.dev covers packages from every ecosystem (mixing `pkg:npm/…`, `pkg:pypi/…`, and `pkg:golang/…` PURLs in one call).
-
-The same applies to `--deps-dev`: one batched `POST` to deps.dev covers every ecosystem (up to 5000 packages per request).
+With `--deps-dev`, one batched `POST` to deps.dev covers every ecosystem (up to 5000 packages per request).
 
 ## Flags
 
@@ -134,13 +132,9 @@ The same applies to `--deps-dev`: one batched `POST` to deps.dev covers every ec
 | `--include-tests`                | Include dev/test dependencies (npm / Python / Rust `[dev-dependencies]`, Cargo.toml source only)                                                                                                                                                                                                          |
 | `--json`                         | Machine-readable JSON output                                                                                                                                                                                                                                                                              |
 | `--download-stats` / `--ds`      | Fetch Python download counts from pypistats.org (Python only)                                                                                                                                                                                                                                             |
-| `--socket-key=<key>`             | Socket.dev API key — enables the Supply Chain column                                                                                                                                                                                                                                                      |
-| `--socket-org=<slug>`            | Socket.dev organisation slug (required with `--socket-key`)                                                                                                                                                                                                                                               |
 | `--deps-dev`                     | Opt in to deps.dev security signals — adds the deps.dev column and a red banner for malicious / pulled packages. No key needed; sends package names and versions to `api.deps.dev`. See [deps.dev security signals](#depsdev-security-signals).                                                           |
 | `--report[=<file>]`              | Write a self-contained HTML report (default: `depsview-report.html`)                                                                                                                                                                                                                                      |
 | `--debug`                        | Print API errors and warnings to stderr                                                                                                                                                                                                                                                                   |
-
-Both socket flags can also be supplied as environment variables `SOCKET_KEY` and `SOCKET_ORG`; the `--socket-key` / `--socket-org` flags take precedence when both are present.
 
 ## npm support
 
@@ -328,8 +322,6 @@ Package search follows each module's `go.mod`. When that file targets Go 1.17 or
 
 Module paths with uppercase letters are encoded per the GOPROXY protocol (e.g. `github.com/BurntSushi/toml` → `github.com/!burnt!sushi/toml`). The "First Release" column is reported as **unknown** for Go modules to avoid one extra request per package; the "Downloads/mo" column does not apply because the proxy does not expose install counts. The `--include-tests` flag has no effect on Go projects — `go.sum` and `go.mod` do not distinguish test-only dependencies.
 
-The supply chain score (with `--socket-key` / `--socket-org`) works for Go modules and is fetched using the `pkg:golang/...` PURL type.
-
 ### Private modules
 
 Modules whose path hostname is not a known public host are **automatically skipped** — they cannot be resolved via `proxy.golang.org`. Public hosts include `github.com`, `golang.org`, `google.golang.org`, `go.uber.org`, and many others. Internal or corporate module paths (e.g. `corp.internal/pkg`) are excluded and listed with their module path, grouped by domain, in the non-standard sources block.
@@ -360,7 +352,7 @@ For each crate, depsview queries the [crates.io JSON API](https://crates.io/data
 - `/api/v1/crates/{name}` for the crate's version list, release dates, total release count, and recent download count
 - `/api/v1/crates/{name}/{version}/dependencies` for transitive dependency discovery (`normal` + `build` kinds; package-search and `Cargo.toml` modes only)
 
-The "First Release" column is reported for Rust crates. A **"Downloads (90d)"** column is shown for Rust crates from crates.io's `recent_downloads` field (downloads over the last 90 days, not a calendar month). It is displayed **always** — no flag is required, because the count comes free with the crate record already fetched above and needs no extra request (unlike Python, where `--download-stats` gates an opt-in pypistats call). The supply chain score (with `--socket-key` / `--socket-org`) works for Rust crates and is fetched using the `pkg:cargo/...` PURL type.
+The "First Release" column is reported for Rust crates. A **"Downloads (90d)"** column is shown for Rust crates from crates.io's `recent_downloads` field (downloads over the last 90 days, not a calendar month). It is displayed **always** — no flag is required, because the count comes free with the crate record already fetched above and needs no extra request (unlike Python, where `--download-stats` gates an opt-in pypistats call).
 
 ### Non-registry and private crates
 
@@ -406,7 +398,6 @@ GITHUB_TOKEN=ghp_... node src/main.js https://github.com/owner/private-repo
 | Releases        | Total number of published versions                                                                                                                                           |
 | Downloads/mo    | npm: always shown for unscoped packages (last-month count from api.npmjs.org); scoped packages show `—`. Python: only with `--download-stats` (monthly count from pypistats) |
 | Downloads (90d) | Rust only, always shown (last-90-days count from crates.io)                                                                                                                  |
-| Supply Chain    | Score 0–100 % from socket.dev (requires `--socket-key` + `--socket-org`)                                                                                                     |
 | deps.dev        | One short label per package from deps.dev (requires `--deps-dev`): `malicious`, `pulled`, `vulnerable`, `low usage`, `deprecated`, `new`, `unknown`, `ok`                    |
 | Link            | Registry page URL (CLI only)                                                                                                                                                 |
 
@@ -419,9 +410,6 @@ Date cells use the same scheme in both the `Released` and `First Release` column
 | Red    | Released / First Release | 3 days ago or less             |
 | Orange | Released / First Release | 7 days ago or less             |
 | Yellow | Released / First Release | 30 days ago or less            |
-| Green  | Supply Chain             | Score ≥ 80 %                   |
-| Yellow | Supply Chain             | Score 50–79 %                  |
-| Red    | Supply Chain             | Score < 50 %                   |
 | Red    | deps.dev                 | `malicious`, `pulled`          |
 | Orange | deps.dev                 | `vulnerable`, `low usage`      |
 | Yellow | deps.dev                 | `deprecated`, `new`, `unknown` |
@@ -450,7 +438,7 @@ With deps.dev enabled, every output (terminal table, JSON, HTML report, web UI) 
 
 If any package in a section is `malicious` or `pulled`, a red warning naming those packages is shown directly above that section's table (terminal, web UI and HTML report).
 
-Limitations: the endpoint is `v3alpha` and may change; `vulnerable` covers critical advisories only; Go coverage is limited to modules fetched through proxy.golang.org; a failed lookup leaves the column empty (`-`) instead of failing the run. A row shows `-` when deps.dev returned nothing for that package or when the package itself failed to resolve.
+Limitations: the endpoint is `v3alpha` and may change; `vulnerable` covers critical advisories only; Go coverage is limited to modules fetched through proxy.golang.org; a failed lookup does not fail the run: affected packages show `-`, and a warning says how many were not checked. A row shows `-` when deps.dev returned nothing for that package or when the package itself failed to resolve.
 
 ### JSON output
 
@@ -488,18 +476,7 @@ Per-ecosystem field rules:
 
 - `firstReleased` is **omitted for Go entries** (the Go module proxy does not expose a cheap first-release timestamp).
 - `downloadsLastMonth` is included for **npm entries always** (api.npmjs.org last-month count), for **Rust entries always** (crates.io `recent_downloads`, a last-90-days count), and for **Python entries when `--download-stats` is passed** (pypistats monthly count). The JSON key is shared, but the counting window differs per ecosystem as noted; `null` when unavailable.
-- `supplyChainScore` is included on every entry when socket.dev credentials are provided.
 - `depsDev` is included on every entry when `--deps-dev` is passed (see below).
-
-When `--socket-key` and `--socket-org` are provided, each entry additionally contains:
-
-```json
-{
-  "supplyChainScore": 0.87
-}
-```
-
-`supplyChainScore` is `null` when the package was not returned by the socket.dev API.
 
 When `--deps-dev` is passed, each entry additionally contains:
 
@@ -525,9 +502,9 @@ node src/main.js <path-or-url> --report                 # writes depsview-report
 node src/main.js <path-or-url> --report=custom-name.html
 ```
 
-Generates a self-contained HTML file (all CSS inlined, no external dependencies) that replicates the terminal table with a dark theme. The report can be opened directly in a browser, attached to a PR, or shared via email. All flags that affect the terminal table (`--download-stats`, `--socket-key`, etc.) are reflected in the report. The `--report` flag can be combined with `--json` — the JSON goes to stdout and the HTML is written to the file.
+Generates a self-contained HTML file (all CSS inlined, no external dependencies) that replicates the terminal table with a dark theme. The report can be opened directly in a browser, attached to a PR, or shared via email. All flags that affect the terminal table (`--download-stats`, `--deps-dev`) are reflected in the report. The `--report` flag can be combined with `--json` — the JSON goes to stdout and the HTML is written to the file.
 
-Every column header is clickable: click once to sort ascending, click again to toggle descending. The default sort is release date descending (newest first) — or deps.dev severity descending when `--deps-dev` is passed (packages with the same severity are ordered by release date, newest first). String columns (Package, Version) default to ascending on first click; all other columns (dates, counts, Supply Chain score) default to descending.
+Every column header is clickable: click once to sort ascending, click again to toggle descending. The default sort is release date descending (newest first) — or deps.dev severity descending when `--deps-dev` is passed (packages with the same severity are ordered by release date, newest first). String columns (Package, Version) default to ascending on first click; all other columns (dates, counts) default to descending.
 
 ## Excluding test dependencies
 
@@ -558,11 +535,11 @@ go run server.go -dir ./web   # serve a different directory
 
 The web UI supports the same GitHub URL formats as the CLI. It links each package to its registry page (PyPI or npmjs.com).
 
-**Python download statistics** — pypistats.org does not emit CORS headers, so the browser cannot call it directly. Tick **Python download counts** before analysing; requests are routed through the same Cloudflare Worker proxy (`socket-proxy.yoda.cc`) used for socket.dev, which adds CORS headers and forwards the response unchanged. The Downloads/mo column appears in the Python section only when this option is enabled.
+**Python download statistics** are only available in the CLI (`--download-stats`), because pypistats.org does not allow requests from browsers.
 
-**npm download counts** — the npm "Downloads/mo" column appears automatically with no checkbox. `api.npmjs.org` emits CORS headers, so the browser fetches the counts directly (bulk lookups for unscoped packages; scoped packages show `—` since npm's bulk endpoint does not support them); no proxy or opt-in is needed.
+**npm download counts** — the npm "Downloads/mo" column appears automatically with no checkbox. `api.npmjs.org` emits CORS headers, so the browser fetches the counts directly (bulk lookups for unscoped packages; scoped packages show `—` since npm's bulk endpoint does not support them); no opt-in is needed.
 
-**Rust download counts** — the Rust "Downloads (90d)" column appears automatically with no checkbox. crates.io emits CORS headers and the count arrives with the crate record depsview already fetches, so no proxy or opt-in is needed.
+**Rust download counts** — the Rust "Downloads (90d)" column appears automatically with no checkbox. crates.io emits CORS headers and the count arrives with the crate record depsview already fetches, so no opt-in is needed.
 
 ### Ecosystem filter
 
@@ -597,38 +574,11 @@ Enter a personal access token in the **GitHub token** field. It is used only for
 
 ### deps.dev security signals in the web UI
 
-Tick **deps.dev** under _Security checks_. The choice is remembered in `localStorage`. The browser calls `api.deps.dev` directly (no proxy, no key); the request is sent as `text/plain` so it is a CORS "simple request", and `https://api.deps.dev` is in the `connect-src` CSP allowlist in `web/_headers`. When deps.dev signals are shown, results open sorted by deps.dev severity (most severe first), then by release age (newest first) within the same severity; click any column header to re-sort.
+Tick **deps.dev** under _Security checks_. The choice is remembered in `localStorage`. The browser calls `api.deps.dev` directly (no key); the request is sent as `text/plain` so it is a CORS "simple request", and `https://api.deps.dev` is in the `connect-src` CSP allowlist in `web/_headers`. If deps.dev does not answer for some or all packages, a message above the results says how many were not checked. When deps.dev signals are shown, results open sorted by deps.dev severity (most severe first), then by release age (newest first) within the same severity; click any column header to re-sort.
 
-### Socket.dev Supply Chain scores in the web UI
+### Security headers
 
-Socket.dev is strictly opt-in: only a **Socket.dev supply-chain scores** checkbox is shown. Ticking it reveals the API key, org slug, proxy consent and "remember" fields; the checkbox state is remembered (including unticking it); if no choice was stored yet, it starts ticked when a key or org slug was saved before. While it is unticked, socket.dev is never called, even if the fields still hold values.
-
-The socket.dev API does not emit CORS headers, so browser requests must go through a Cloudflare Worker proxy. A minimal proxy lives in the `worker/` directory.
-
-**Deploy the proxy (once):**
-
-```bash
-cd worker
-pnpm install          # installs wrangler
-pnpx wrangler login    # first-time only
-pnpx wrangler deploy   # prints your Worker URL, e.g. https://socket-proxy.yourname.workers.dev
-```
-
-**Wire up the URL:**
-
-Set `SOCKET_PROXY_BASE` in `web/app.js` to your deployed Worker URL (no trailing slash):
-
-```js
-const SOCKET_PROXY_BASE = "https://socket-proxy.yourname.workers.dev";
-```
-
-After that, all visitors can use the supply chain feature — they only need their own API key and org slug.
-
-**Using the feature:**
-
-Tick **Socket.dev supply-chain scores**, then enter your Socket.dev API key and organisation slug in the fields that appear. When both are provided and `SOCKET_PROXY_BASE` is set, a Supply Chain column is added to the results table. Check **Remember key and organisation in this browser** to persist them in `localStorage`.
-
-Requests flow: **browser → Cloudflare Worker → api.socket.dev**. The API key is forwarded by the Worker and is never stored in it.
+`web/_headers` sets a deny-by-default Content-Security-Policy with Trusted Types, cross-origin isolation and a Permissions-Policy that turns off every browser feature the page does not use. Because of Trusted Types, code loaded by the web UI must not assign strings to `innerHTML` or similar; use `textContent` and DOM methods. Unknown addresses return `404.html` with status 404, and `/.well-known/security.txt` says how to report a vulnerability. Renew its `Expires` date before 1 December 2027.
 
 ## Debug mode
 
@@ -648,5 +598,4 @@ npm test
 
 Planned features (not yet implemented).
 
-- [ ] **Supply-chain score summary.** Aggregate, explainable risk-posture triage verdict across the resolved tree, built on the per-package socket.dev scores. Because socket's score is **0 for known-malware packages**, the summary flags malware too (when socket credentials are configured) — not just low-quality/immature/unpopular deps. (Broader than a summary line — envisioned with a scoring model, a skill, and an install gate.)
 - [ ] **Tarball diff viewer (`--diff <pkg> <v1> <v2>`).** Console diff of two published npm tarballs (what actually changed in the code between versions). Iteration 1: console-only but browser-safe core, public npm only, npm-only (`.tgz`), single package (no transitive-tree diff). Zero-dependency (`DecompressionStream` gunzip + hand-rolled tar reader + Myers diff).

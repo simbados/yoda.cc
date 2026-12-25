@@ -8,7 +8,6 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   formatNumber,
-  formatScore,
   daysSince,
   formatDaysAgo,
   sortResults,
@@ -48,34 +47,6 @@ describe("formatNumber", () => {
   it("formats a large number with separators", () => {
     const result = formatNumber(1_234_567);
     assert.match(result, /1.234.567/);
-  });
-});
-
-// ── formatScore ────────────────────────────────────────────────────────────────
-
-describe("formatScore", () => {
-  it('returns "–" for null', () => {
-    assert.equal(formatScore(null), "–");
-  });
-
-  it('returns "–" for undefined', () => {
-    assert.equal(formatScore(undefined), "–");
-  });
-
-  it('returns "87%" for 0.87', () => {
-    assert.equal(formatScore(0.87), "87%");
-  });
-
-  it('returns "100%" for 1', () => {
-    assert.equal(formatScore(1), "100%");
-  });
-
-  it('returns "0%" for 0', () => {
-    assert.equal(formatScore(0), "0%");
-  });
-
-  it('rounds to nearest integer (0.876 → "88%")', () => {
-    assert.equal(formatScore(0.876), "88%");
   });
 });
 
@@ -326,29 +297,6 @@ describe("sortResultsBy — numeric columns", () => {
     ]);
     const sorted = sortResultsBy(map, "downloadsLastMonth", "desc");
     assert.equal(sorted[1].name, "alpha", "null sinks regardless of direction");
-  });
-
-  it("sorts supplyChain column descending", () => {
-    const map = new Map([
-      ["a", { name: "alpha", supplyChain: 0.4 }],
-      ["b", { name: "beta", supplyChain: 0.9 }],
-      ["c", { name: "gamma", supplyChain: 0.7 }],
-    ]);
-    const sorted = sortResultsBy(map, "supplyChain", "desc");
-    assert.equal(sorted[0].name, "beta");
-    assert.equal(sorted[1].name, "gamma");
-    assert.equal(sorted[2].name, "alpha");
-  });
-
-  it("sinks null supplyChain to the bottom", () => {
-    const map = new Map([
-      ["a", { name: "alpha", supplyChain: null }],
-      ["b", { name: "beta", supplyChain: 0.8 }],
-    ]);
-    const desc = sortResultsBy(map, "supplyChain", "desc");
-    assert.equal(desc[1].name, "alpha");
-    const asc = sortResultsBy(map, "supplyChain", "asc");
-    assert.equal(asc[1].name, "alpha");
   });
 });
 

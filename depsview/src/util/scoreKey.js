@@ -1,5 +1,5 @@
 /**
- * Shared Map key for per-package enrichment data (socket.dev scores, deps.dev findings).
+ * Shared Map key for per-package enrichment data (deps.dev findings).
  * Browser-safe — no Node.js imports.
  */
 

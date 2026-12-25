@@ -309,13 +309,13 @@ async function orchestrate(ctx, opts) {
 
 /**
  * Flattens all resolved packages from every section into the shape expected by
- * the socket.dev and deps.dev clients (`{ name, version, ecosystem }` where
+ * the deps.dev client (`{ name, version, ecosystem }` where
  * ecosystem is the PURL type — `npm`, `pypi`, `golang`, `cargo`).
- * Excludes packages flagged with an error so failed lookups are not retried via socket / deps.dev.
+ * Excludes packages flagged with an error so failed lookups are not retried via deps.dev.
  * @param {Map<'npm'|'python'|'go'|'rust', object>} sections
  * @returns {Array<{ name: string, version: string, ecosystem: 'npm'|'pypi'|'golang'|'cargo' }>}
  */
-function packagesForSocket(sections) {
+function packagesForDepsDev(sections) {
   const all = [];
   for (const [ecosystem, section] of sections) {
     if (section.error || !section.results) continue;
@@ -337,7 +337,7 @@ function packagesForSocket(sections) {
 
 export {
   orchestrate,
-  packagesForSocket,
+  packagesForDepsDev,
   buildSection,
   parseSection,
   resolveSectionDeps,

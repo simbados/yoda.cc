@@ -8,7 +8,7 @@
  *   2. Adding one entry to NPM_LOCK_FILES below
  *
  * This module is intentionally free of Node.js imports so it can run in the
- * browser (Cloudflare Worker / web UI).
+ * browser (web UI).
  */
 
 import { parsePackageLock } from "./lockParser.js";

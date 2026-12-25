@@ -234,7 +234,7 @@ async function fetchBatch(requests, opts) {
  *
  * @param {Array<{ name: string, version: string, ecosystem: 'npm'|'pypi'|'golang'|'cargo' }>} packages
  * @param {{ baseUrl?: string, maxPages?: number, retryBaseMs?: number }} [opts]
- *   opts.baseUrl  - replaces the findingsbatch URL (tests / a future proxy route)
+ *   opts.baseUrl  - replaces the findingsbatch URL (tests)
  *   opts.maxPages - pagination safety cap per batch
  * @returns {Promise<Map<string, { versionFound: boolean, versionFindings: object[], packageFindings: object[], cooldownEnd: string|null, recommended: { version: string, types: string[] }|null }>>}
  *   keyed by `${ecosystem}:${name.toLowerCase()}@${version}` (see util/scoreKey.js)
@@ -262,7 +262,21 @@ async function fetchDepsDevFindings(packages, opts = {}) {
   return result;
 }
 
+/**
+ * Counts the packages that deps.dev gave no answer for. The API answers every
+ * package it is asked about, including unknown ones, so a missing record means
+ * that the lookup failed for that package.
+ *
+ * @param {Array<{ name: string, version: string, ecosystem: string }>} packages - as passed to fetchDepsDevFindings
+ * @param {Map<string, object>} findings - result of fetchDepsDevFindings
+ * @returns {number}
+ */
+function countUnchecked(packages, findings) {
+  return packages.filter((p) => !findings.has(scoreKey(p.ecosystem, p.name, p.version))).length;
+}
+
 export {
+  countUnchecked,
   fetchDepsDevFindings,
   buildFindingsRequests,
   parseFindingsResponse,

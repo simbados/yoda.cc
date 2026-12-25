@@ -142,7 +142,7 @@ function addCell(row, text) {
  */
 function renderResults(container, sorted) {
   container.hidden = false;
-  container.innerHTML = "";
+  container.replaceChildren();
 
   const total = sorted.length;
   const rootCount = sorted.filter((p) => p.depth === 0).length;
@@ -307,7 +307,7 @@ if (typeof document !== "undefined") {
     progressDiv.hidden = true;
     progressDiv.textContent = "";
     resultsDiv.hidden = true;
-    resultsDiv.innerHTML = "";
+    resultsDiv.replaceChildren();
     showOutput();
 
     const token = tokenInput.value.trim();

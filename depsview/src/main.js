@@ -10,7 +10,7 @@
  * Usage:
  *   node src/main.js <path-or-github-url> [--npm] [--python] [--go] [--rust]
  *                    [--json] [--debug] [--include-tests] [--download-stats|--ds]
- *                    [--socket-key=<key>] [--socket-org=<slug>] [--deps-dev] [--report[=<file>]]
+ *                    [--deps-dev] [--report[=<file>]]
  *   node src/main.js --package|-p <name> --npm|--python|--go|--rust
  */
 
@@ -18,11 +18,10 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 
-import { orchestrate, packagesForSocket } from "./orchestrator.js";
+import { orchestrate, packagesForDepsDev } from "./orchestrator.js";
 import { formatMulti, formatJson, ECOSYSTEM_ORDER } from "./output/formatter.js";
 import { generateReport } from "./output/reportGenerator.js";
-import { fetchSocketScores } from "./socket/client.js";
-import { fetchDepsDevFindings } from "./depsdev/client.js";
+import { countUnchecked, fetchDepsDevFindings } from "./depsdev/client.js";
 import { setDebug } from "./util/debugging.js";
 import { isGithubUrl, parseGithubUrl } from "./github/url.js";
 import { NPM_LOCK_FILENAMES } from "./npm/lockRegistry.js";
@@ -55,9 +54,6 @@ const PYTHON_FILES = new Set([
  * `--package <name>` / `-p <name>` bypasses file detection entirely and resolves
  * a single package by name. Requires exactly one ecosystem flag.
  *
- * Socket.dev credentials can also be supplied via `SOCKET_KEY` / `SOCKET_ORG`
- * env vars; the `--socket-key` / `--socket-org` flags take precedence.
- *
  * `--deps-dev` opts in to deps.dev findings (malicious / pulled / vulnerable / …),
  * which sends package names and versions to api.deps.dev.
  *
@@ -69,8 +65,6 @@ const PYTHON_FILES = new Set([
  *   includeTests: boolean,
  *   downloadStats: boolean,
  *   requestedEcosystems: Set<'npm'|'python'|'go'|'rust'>,
- *   socketKey: string|null,
- *   socketOrg: string|null,
  *   depsDev: boolean,
  *   reportPath: string|null,
  * }}
@@ -113,15 +107,6 @@ function parseArgs() {
     positional.push(a);
   }
 
-  const socketKeyArg = args.find((a) => a.startsWith("--socket-key="));
-  const socketOrgArg = args.find((a) => a.startsWith("--socket-org="));
-  const socketKey = socketKeyArg
-    ? socketKeyArg.slice("--socket-key=".length)
-    : (process.env.SOCKET_KEY ?? null);
-  const socketOrg = socketOrgArg
-    ? socketOrgArg.slice("--socket-org=".length)
-    : (process.env.SOCKET_ORG ?? null);
-
   // --report              → write to depsview-report.html
   // --report=custom.html  → write to custom.html
   const reportArg = args.find((a) => a === "--report" || a.startsWith("--report="));
@@ -137,7 +122,7 @@ function parseArgs() {
       "Usage: depsview <path-to-project|github-url> [--npm] [--python] [--go] [--rust] [--json] [--debug] [--include-tests]",
     );
     console.error(
-      "       [--download-stats|--ds] [--socket-key=<key>] [--socket-org=<slug>] [--deps-dev] [--report[=<file>]]",
+      "       [--download-stats|--ds] [--deps-dev] [--report[=<file>]]",
     );
     console.error("       depsview --package|-p <name> --npm|--python|--go|--rust");
     console.error("");
@@ -162,8 +147,6 @@ function parseArgs() {
     includeTests: includeTestsFlag,
     downloadStats: downloadStatsFlag,
     requestedEcosystems,
-    socketKey,
-    socketOrg,
     depsDev: depsDevFlag,
     reportPath,
   };
@@ -292,8 +275,6 @@ async function main() {
     includeTests,
     downloadStats,
     requestedEcosystems,
-    socketKey,
-    socketOrg,
     depsDev,
     reportPath,
   } = parseArgs();
@@ -375,29 +356,23 @@ async function main() {
 
   if (!json) process.stderr.write("\n");
 
-  // ── Single socket.dev call across all ecosystems ──────────────────────────
-  let socketScores = null;
-  if (socketKey && socketOrg) {
-    if (!json) process.stderr.write("Fetching supply chain scores from socket.dev…\n");
-    const packages = packagesForSocket(sections);
-    socketScores = await fetchSocketScores(packages, socketKey, socketOrg);
-    if (!json) process.stderr.write("\n");
-  }
-
   // ── Single deps.dev findings call across all ecosystems (opt-in) ──────────
   let depsDevFindings = null;
   if (depsDev) {
     if (!json) process.stderr.write("Checking packages against deps.dev…\n");
-    const packages = packagesForSocket(sections);
+    const packages = packagesForDepsDev(sections);
     depsDevFindings = await fetchDepsDevFindings(packages);
-    if (packages.length > 0 && depsDevFindings.size === 0) {
-      process.stderr.write("deps.dev lookup failed — the deps.dev column will be empty.\n");
+    const unchecked = countUnchecked(packages, depsDevFindings);
+    if (unchecked > 0) {
+      process.stderr.write(
+        `[warn] deps.dev lookup failed for ${unchecked} of ${packages.length} packages. They were not checked for known problems.\n`,
+      );
     }
     if (!json) process.stderr.write("\n");
   }
 
   // ── Output ────────────────────────────────────────────────────────────────
-  const outputOpts = { downloadStats, socketScores, depsDevFindings };
+  const outputOpts = { downloadStats, depsDevFindings };
 
   if (json) {
     formatJson(sections, outputOpts);
