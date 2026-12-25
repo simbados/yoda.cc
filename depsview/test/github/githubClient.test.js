@@ -253,3 +253,53 @@ describe("setGithubToken", () => {
     assert.equal(capturedHeaders["Authorization"], undefined);
   });
 });
+
+describe("GitHub API path validation", () => {
+  it("rejects traversal segments and query injection before calling fetch", async () => {
+    let called = false;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => {
+      called = true;
+      return { status: 200, ok: true, headers: { get: () => null }, json: async () => [] };
+    };
+    try {
+      await assert.rejects(
+        () => listDirectory("owner", "repo", "../../../user", "main"),
+        /Invalid GitHub repository path/,
+      );
+      await assert.rejects(
+        () => fetchFileContent("owner", "repo", "../../user", "main"),
+        /Invalid GitHub repository path/,
+      );
+      await assert.rejects(
+        () => listDirectory("../owner", "repo", "", "main"),
+        /Invalid GitHub owner/,
+      );
+      await assert.rejects(
+        () => fetchFileContent("owner", "repo?x=1", "package.json", "main"),
+        /Invalid GitHub repo/,
+      );
+      assert.equal(called, false);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("percent-encodes valid Git folder names containing spaces or #", async () => {
+    let seenUrl = "";
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      seenUrl = url;
+      return { status: 200, ok: true, headers: { get: () => null }, json: async () => [] };
+    };
+    try {
+      await listDirectory("owner", "repo", "my folder/C#", "main");
+      assert.equal(
+        seenUrl,
+        "https://api.github.com/repos/owner/repo/contents/my%20folder/C%23?ref=main",
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});

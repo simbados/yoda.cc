@@ -14,6 +14,48 @@ import { debugLog } from "../util/debugging.js";
 
 const GITHUB_API = "https://api.github.com";
 
+/** Valid characters for GitHub owner and repository segments. */
+const GITHUB_NAME_RE = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * Validates and encodes a GitHub owner or repository name segment.
+ * Prevents path traversal or query/fragment injection on authenticated API calls.
+ * @param {string} value - owner or repo name
+ * @param {string} label - field label for error messages
+ * @returns {string} URL-safe encoded segment
+ */
+function encodeRepoIdentifier(value, label) {
+  if (
+    typeof value !== "string" ||
+    !GITHUB_NAME_RE.test(value) ||
+    value === "." ||
+    value === ".."
+  ) {
+    throw new Error(`Invalid GitHub ${label}: ${value}`);
+  }
+  return encodeURIComponent(value);
+}
+
+/**
+ * Validates and encodes a repository-relative path segment by segment.
+ * Rejects traversal segments (`..`, `.`) so an authenticated request can never
+ * escape `/repos/{owner}/{repo}/contents`, while percent-encoding legal Git path
+ * characters such as `#`, `?`, or spaces.
+ * @param {string} repoPath - slash-separated path inside the repository (may be empty)
+ * @returns {string} encoded path without a leading slash (empty string if input is empty)
+ */
+function encodeRepoPath(repoPath) {
+  if (!repoPath) return "";
+  if (typeof repoPath !== "string") {
+    throw new Error(`Invalid GitHub repository path: ${repoPath}`);
+  }
+  const segments = repoPath.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+  if (segments.some((s) => s === "." || s === "..")) {
+    throw new Error(`Invalid GitHub repository path: ${repoPath}`);
+  }
+  return segments.map((s) => encodeURIComponent(s)).join("/");
+}
+
 /**
  * Module-level token override. Set by setGithubToken() in browser contexts
  * where process.env is unavailable. Cleared by passing null/empty string.
@@ -90,8 +132,11 @@ function buildHeaders() {
  * @returns {Promise<Array<{ name: string, type: string, path: string }>|null>}
  */
 async function listDirectory(owner, repo, dirPath, ref) {
-  const apiPath = dirPath ? `/${dirPath}` : "";
-  const url = `${GITHUB_API}/repos/${owner}/${repo}/contents${apiPath}?ref=${encodeURIComponent(ref)}`;
+  const safeOwner = encodeRepoIdentifier(owner, "owner");
+  const safeRepo = encodeRepoIdentifier(repo, "repo");
+  const safeDir = encodeRepoPath(dirPath);
+  const apiPath = safeDir ? `/${safeDir}` : "";
+  const url = `${GITHUB_API}/repos/${safeOwner}/${safeRepo}/contents${apiPath}?ref=${encodeURIComponent(ref)}`;
 
   let response;
   try {
@@ -139,7 +184,11 @@ async function listDirectory(owner, repo, dirPath, ref) {
  * @returns {Promise<string|null>} decoded file content, or null if not found
  */
 async function fetchFileContent(owner, repo, filePath, ref) {
-  const url = `${GITHUB_API}/repos/${owner}/${repo}/contents/${filePath}?ref=${encodeURIComponent(ref)}`;
+  const safeOwner = encodeRepoIdentifier(owner, "owner");
+  const safeRepo = encodeRepoIdentifier(repo, "repo");
+  const safePath = encodeRepoPath(filePath);
+  if (!safePath) throw new Error(`Invalid GitHub repository path: ${filePath}`);
+  const url = `${GITHUB_API}/repos/${safeOwner}/${safeRepo}/contents/${safePath}?ref=${encodeURIComponent(ref)}`;
 
   let response;
   try {

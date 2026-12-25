@@ -1161,4 +1161,45 @@ describe("parseRequirementsFiles", () => {
     assert.equal(result.source, "requirements.txt");
     assert.equal(result.deps.length, 2);
   });
+
+  test("skips -r includes that point outside projectRoot through a symlink", () => {
+    const outer = fs.mkdtempSync(path.join(os.tmpdir(), "depsview-symlink-outer-"));
+    const proj = path.join(outer, "project");
+    fs.mkdirSync(proj);
+    try {
+      const secretFile = path.join(outer, "outside.txt");
+      fs.writeFileSync(secretFile, "leaked-secret-pkg==1.0.0\n");
+      fs.symlinkSync(secretFile, path.join(proj, "extra.txt"));
+      fs.writeFileSync(path.join(proj, "requirements.txt"), "requests==2.31.0\n-r extra.txt\n");
+
+      const { deps } = parseRequirementsFiles(proj, false);
+      assert.deepEqual(
+        deps.map((d) => d.name),
+        ["requests"],
+      );
+    } finally {
+      fs.rmSync(outer, { recursive: true, force: true });
+    }
+  });
+
+  test("deduplicates requirements.txt pulled in via -r when projectPath goes through a symlink", () => {
+    const outer = fs.mkdtempSync(path.join(os.tmpdir(), "depsview-symlink-proj-"));
+    const realProj = path.join(outer, "real-project");
+    const linkProj = path.join(outer, "link-project");
+    fs.mkdirSync(realProj);
+    fs.symlinkSync(realProj, linkProj);
+    try {
+      fs.writeFileSync(path.join(realProj, "requirements.txt"), "requests==2.31.0\n");
+      fs.writeFileSync(path.join(realProj, "requirements_all.txt"), "-r requirements.txt\nflask==3.0.0\n");
+
+      const { deps, source } = parseRequirementsFiles(linkProj, false);
+      assert.equal(source, "requirements_all.txt");
+      assert.deepEqual(
+        deps.map((d) => `${d.name}${d.versionSpec}`).sort(),
+        ["flask==3.0.0", "requests==2.31.0"],
+      );
+    } finally {
+      fs.rmSync(outer, { recursive: true, force: true });
+    }
+  });
 });

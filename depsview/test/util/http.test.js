@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { fetchWithRetry, sleep } from "../../src/util/http.js";
+import { fetchWithRetry, sleep, parseRetryAfterMs, MAX_RETRY_AFTER_MS } from "../../src/util/http.js";
 
 /** Stores the original fetch so each test can restore it. */
 let origFetch;
@@ -183,5 +183,26 @@ describe("fetchWithRetry — network error (throwOnError=false)", () => {
       retryBaseMs: 0,
     });
     assert.equal(result, null);
+  });
+});
+
+describe("parseRetryAfterMs", () => {
+  it("caps numeric Retry-After seconds at maxMs", () => {
+    assert.equal(parseRetryAfterMs("5", 1000), 5000);
+    assert.equal(parseRetryAfterMs("99999999", 1000), MAX_RETRY_AFTER_MS);
+    assert.equal(parseRetryAfterMs("120", 1000, 10_000), 10_000);
+  });
+
+  it("parses HTTP-date Retry-After and clamps it to [0, maxMs]", () => {
+    const past = new Date(Date.now() - 10_000).toUTCString();
+    const farFuture = new Date(Date.now() + 3_600_000).toUTCString();
+    assert.equal(parseRetryAfterMs(past, 1000), 0);
+    assert.equal(parseRetryAfterMs(farFuture, 1000), MAX_RETRY_AFTER_MS);
+  });
+
+  it("falls back cleanly when Retry-After is absent or unparseable", () => {
+    assert.equal(parseRetryAfterMs(null, 2000), 2000);
+    assert.equal(parseRetryAfterMs("not-a-number-or-date", 2000), 2000);
+    assert.equal(parseRetryAfterMs("-5", 2000), 2000);
   });
 });

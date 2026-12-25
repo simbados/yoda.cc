@@ -18,6 +18,7 @@ import {
   ECOSYSTEM_ORDER,
   ecosystemForFilename,
   getExamplePreset,
+  safePackageLink,
   describePaths,
   shortenPath,
 } from "../web/app.js";
@@ -767,6 +768,38 @@ describe("getExamplePreset", () => {
     assert.equal(getExamplePreset("nonexistent"), null);
     assert.equal(getExamplePreset("toString"), null);
     assert.equal(getExamplePreset("__proto__"), null);
+  });
+});
+
+describe("safePackageLink", () => {
+  it("allows HTTPS links on known public registry hosts", () => {
+    assert.equal(
+      safePackageLink("https://www.npmjs.com/package/express", "express"),
+      "https://www.npmjs.com/package/express",
+    );
+    assert.equal(
+      safePackageLink("https://pypi.org/project/requests/", "requests"),
+      "https://pypi.org/project/requests/",
+    );
+    assert.equal(
+      safePackageLink("https://pkg.go.dev/golang.org/x/text@v0.14.0", "golang.org/x/text"),
+      "https://pkg.go.dev/golang.org/x/text@v0.14.0",
+    );
+    assert.equal(
+      safePackageLink("https://crates.io/crates/serde", "serde"),
+      "https://crates.io/crates/serde",
+    );
+  });
+
+  it("rejects non-HTTPS schemes and unexpected hosts", () => {
+    assert.equal(safePackageLink("javascript:alert(1)", "x"), "#");
+    assert.equal(safePackageLink("http://pypi.org/project/requests/", "requests"), "#");
+    assert.equal(safePackageLink("https://evil.invalid/phish", "requests"), "#");
+  });
+
+  it("builds an encoded PyPI fallback when link is missing", () => {
+    assert.equal(safePackageLink(null, "my pkg/1"), "https://pypi.org/project/my%20pkg%2F1/");
+    assert.equal(safePackageLink(null), "#");
   });
 });
 

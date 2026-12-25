@@ -57,7 +57,24 @@ function parseRequirementsTxt(
   visited = new Set(),
   includeTests = false,
 ) {
-  visited.add(filePath);
+  const realRoot = projectRoot
+    ? (() => {
+        try {
+          return fs.realpathSync(projectRoot);
+        } catch {
+          return path.resolve(projectRoot);
+        }
+      })()
+    : null;
+  const realFilePath = (() => {
+    try {
+      return fs.realpathSync(filePath);
+    } catch {
+      return path.resolve(filePath);
+    }
+  })();
+
+  visited.add(realFilePath);
   const deps = [];
   const dangerousDeps = [];
   const dir = path.dirname(filePath);
@@ -78,26 +95,39 @@ function parseRequirementsTxt(
 
       const fullPath = path.resolve(dir, includePath);
 
-      // Security: skip includes that escape the project root (path traversal guard)
-      if (projectRoot && !fullPath.startsWith(projectRoot + path.sep) && fullPath !== projectRoot)
+      // Security: resolve symlinks so an in-repo symlink cannot escape projectRoot
+      let realIncludePath;
+      try {
+        realIncludePath = fs.realpathSync(fullPath);
+      } catch {
+        /* missing or unreadable include — skip silently */
+        continue;
+      }
+
+      // Security: skip includes that escape the project root (path traversal + symlink guard)
+      if (
+        realRoot &&
+        !realIncludePath.startsWith(realRoot + path.sep) &&
+        realIncludePath !== realRoot
+      )
         continue;
 
       // Security: skip already-visited files (circular include guard)
-      if (visited.has(fullPath)) continue;
+      if (visited.has(realIncludePath)) continue;
 
       try {
-        const includeContent = fs.readFileSync(fullPath, "utf8");
+        const includeContent = fs.readFileSync(realIncludePath, "utf8");
         const sub = parseRequirementsTxt(
           includeContent,
           fullPath,
-          projectRoot,
+          realRoot,
           visited,
           includeTests,
         );
         deps.push(...sub.deps);
         dangerousDeps.push(...sub.dangerousDeps);
       } catch {
-        /* missing include — skip silently */
+        /* unreadable include — skip silently */
       }
       continue;
     }
@@ -172,9 +202,15 @@ function parseRequirementsFiles(projectPath, includeTests) {
   for (const file of REQUIREMENTS_FILES) {
     const fullPath = path.join(projectPath, file);
     if (!fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) continue;
+    let realFullPath;
+    try {
+      realFullPath = fs.realpathSync(fullPath);
+    } catch {
+      realFullPath = path.resolve(fullPath);
+    }
     // Already pulled in via a `-r` include from an earlier requirements file —
     // don't parse it again as a standalone source.
-    if (visited.has(fullPath)) continue;
+    if (visited.has(realFullPath)) continue;
     try {
       const content = fs.readFileSync(fullPath, "utf8");
       const { deps, dangerousDeps } = parseRequirementsTxt(
