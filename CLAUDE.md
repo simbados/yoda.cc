@@ -8,7 +8,7 @@ yoda/
   brewview/    Homebrew formula browser (web)
   shared/      Shared CSS theme (style.css)
   landing/     Landing page that links the apps
-  scripts/     Repo-wide dev utilities (e.g. sync-seo.js — sitemap lastmod + JSON-LD CSP hash sync)
+  scripts/     Repo-wide dev utilities (sync-seo.js for SEO/CSP hash sync, build-site.js for clean dist/ builds)
   .githooks/   Repo-tracked git hooks (enable per clone with `git config core.hooksPath .githooks`)
 ```
 

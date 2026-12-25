@@ -10,7 +10,7 @@ Monorepo for [yoda.cc](https://yoda.cc) — a collection of browser-based develo
 | [`depsview/`](depsview/)   | Multi-ecosystem dependency viewer — analyses Python, npm, and Go dependencies from any public GitHub repository or by package name           |
 | [`landing/`](landing/)     | Landing page served at the root domain (`yoda.cc`)                                                                                           |
 | [`shared/`](shared/)       | Shared assets — `style.css` is symlinked into `brewview/web/`, `depsview/web/` and `landing/`, so all pages share one stylesheet                         |
-| [`scripts/`](scripts/)     | Repo-wide dev utilities (no runtime dependencies). `sync-seo.js` keeps sitemap `<lastmod>` and JSON-LD CSP hashes in sync with the page HTML |
+| [`scripts/`](scripts/)     | Repo-wide dev utilities (no runtime dependencies). `sync-seo.js` keeps sitemap `<lastmod>` and JSON-LD CSP hashes in sync with the page HTML; `build-site.js` emits clean `dist/` directories containing only public web assets |
 | [`.githooks/`](.githooks/) | Repo-tracked git hooks. `pre-commit` runs `scripts/sync-seo.js` against staged files                                                         |
 
 ## One-time clone setup
@@ -29,4 +29,8 @@ node scripts/sync-seo.js
 
 ## Security files
 
-Each site has its own `_headers`, `404.html` and `.well-known/security.txt`. `node --test scripts/` checks that the headers stay complete, that the CSP hashes match the pages, and that `security.txt` has not expired.
+Each site has its own `_headers`, `404.html` and `.well-known/security.txt`. `node --test 'scripts/*.test.js'` checks that the headers stay complete, that the CSP hashes match the pages, that `security.txt` has not expired, and that `npm run build` outputs only public files into `dist/`.
+
+## Cloudflare Pages builds
+
+Each site's `npm run build` writes a self-contained `dist/` directory (`landing/dist`, `depsview/dist`, `brewview/dist`) containing only public web assets and browser-imported JS modules. Configure each Cloudflare Pages project's **Build output directory** to `dist` (relative to its root directory).

@@ -2,7 +2,7 @@
   "name": "yoda-landing",
   "version": "1.0.0",
   "scripts": {
-    "build": "rm style.css && cp ../shared/style.css style.css",
+    "build": "node ../scripts/build-site.js landing",
     "prepare": "[ -L style.css ] || ln -sf ../shared/style.css style.css"
   },
   "engines": {
