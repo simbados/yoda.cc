@@ -23,7 +23,7 @@ import { NPM_LOCK_FILES } from "./npm/lockRegistry.js";
 import { parsePackageJson } from "./npm/parserCore.js";
 import { partitionNpmPackages } from "./npm/registryFilter.js";
 import { stripTrailingCommas } from "./npm/bunLockParser.js";
-import { parseGoSum, parseGoMod, parseGoModReplaces } from "./go/parserCore.js";
+import { parseGoSum, parseGoMod, parseGoModReplaces, getGoModNote } from "./go/parserCore.js";
 import { partitionGoModules } from "./go/moduleFilter.js";
 import { parseCargoLock, parseCargoToml } from "./rust/parserCore.js";
 import { partitionCargoPackages } from "./rust/crateFilter.js";
@@ -97,9 +97,52 @@ function detectNpmFormat(content) {
   return null;
 }
 
+/** One go.mod requirement without its `require` keyword: `<host.tld/path> v1.2.3` (comment already stripped). */
+const BARE_GO_REQUIREMENT = /^(?=[^\s/]*\.)\S+\s+v\d+\.\d+\.\d\S*$/;
+
+/** Lines that may surround bare requirements in a partial go.mod copy. */
+const GO_MOD_FILLER = /^(?:\)|(?:go|toolchain)\s+\S+)$/;
+
+/**
+ * Returns true when the text was copied from inside a `require ( ... )` block:
+ * at least one bare requirement, and otherwise only comments, a closing `)`,
+ * or `go` / `toolchain` lines.
+ * @param {string} content
+ * @returns {boolean}
+ */
+function isBareGoRequireList(content) {
+  const lines = content
+    .split("\n")
+    .map((l) => l.split("//")[0].trim())
+    .filter((l) => l && !GO_MOD_FILLER.test(l));
+  return lines.length > 0 && lines.every((l) => BARE_GO_REQUIREMENT.test(l));
+}
+
+/**
+ * Makes a partial go.mod copy readable for parseGoMod by adding the missing
+ * `require` keyword to bare requirements that sit outside any `( ... )` block.
+ * A complete go.mod has no such lines and is returned unchanged.
+ * @param {string} content
+ * @returns {string}
+ */
+function completeGoModFragment(content) {
+  let inBlock = false;
+  return content
+    .split("\n")
+    .map((rawLine) => {
+      const line = rawLine.split("//")[0].trim();
+      if (line === ")") inBlock = false;
+      else if (/^[a-z]+\s*\($/.test(line)) inBlock = true;
+      else if (!inBlock && BARE_GO_REQUIREMENT.test(line)) return `require ${rawLine.trim()}`;
+      return rawLine;
+    })
+    .join("\n");
+}
+
 /**
  * Detects whether pasted text is a go.mod or go.sum file.
- * go.mod starts with a `module <path>` line; go.sum's line format is rigid
+ * go.mod starts with a `module <path>` line; fragments of one are accepted too
+ * (a `require` directive, or the bare lines from inside a block). go.sum's line format is rigid
  * enough (`<module> <version>[/go.mod] h1:<hash>`) that every non-blank line
  * must match for the content to be accepted as go.sum.
  * @param {string} content
@@ -108,6 +151,8 @@ function detectNpmFormat(content) {
 function detectGoFormat(content) {
   const firstLine = firstNonBlankLine(content);
   if (firstLine && /^module\s+\S+/.test(firstLine)) return "go.mod";
+  if (/^[ \t]*require[ \t]*(?:\(|[^\s(]+[ \t]+v\d+\.\d+\.\d)/m.test(content)) return "go.mod";
+  if (isBareGoRequireList(content)) return "go.mod";
 
   const lines = content
     .split("\n")
@@ -272,19 +317,21 @@ function parsePastedNpm(content, format, includeTests) {
  * Parses pasted Go content once its format has been detected. Mirrors
  * parseGithubGoDependencies's dispatch: go.mod `replace` directives are only
  * inspected when go.mod is the source (no extra fetch needed, unlike GitHub
- * mode, since there is nothing else to fetch here either).
+ * mode, since there is nothing else to fetch here either). Partial
+ * go.mod copies are completed first so no requirement is lost.
  * @param {string} content
  * @param {string} format
- * @returns {{ deps: Array, source: string, note: null, warning: null, privateCount: number, privatePkgs: Array, dangerousDeps: Array }}
+ * @returns {{ deps: Array, source: string, note: string|null, warning: null, privateCount: number, privatePkgs: Array, dangerousDeps: Array }}
  */
 function parsePastedGo(content, format) {
-  const rawDeps = format === "go.sum" ? parseGoSum(content) : parseGoMod(content);
+  const rawDeps =
+    format === "go.sum" ? parseGoSum(content) : parseGoMod(completeGoModFragment(content));
   const { publicMods, privateCount, privateMods } = partitionGoModules(rawDeps);
   const dangerousDeps = format === "go.mod" ? parseGoModReplaces(content).dangerousDeps : [];
   return {
     deps: publicMods,
     source: format,
-    note: null,
+    note: format === "go.mod" ? getGoModNote(content) : null,
     warning: null,
     privateCount,
     privatePkgs: privateMods,

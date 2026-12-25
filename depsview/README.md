@@ -130,7 +130,7 @@ The same applies to `--deps-dev`: one batched `POST` to deps.dev covers every ec
 | `--python`                       | Restrict the run to Python sections                                                                                                                                                                                                                                                                       |
 | `--go`                           | Restrict the run to Go sections                                                                                                                                                                                                                                                                           |
 | `--rust`                         | Restrict the run to Rust sections                                                                                                                                                                                                                                                                         |
-| `--package <name>` / `-p <name>` | Resolve a single package by name instead of reading dep files. Requires exactly one ecosystem flag. Accepts `name`, `name@version`, PEP 440 specifiers for Python, `module@version` for Go, and Cargo requirements (`crate@^1.2`) for Rust. Transitive dependencies are followed for all four ecosystems. |
+| `--package <name>` / `-p <name>` | Resolve a single package by name instead of reading dep files. Requires exactly one ecosystem flag. Accepts `name`, `name@version`, PEP 440 specifiers for Python, `module@version` (or `"module version"`) for Go, and Cargo requirements (`crate@^1.2`) for Rust. Transitive dependencies are followed for all four ecosystems. |
 | `--include-tests`                | Include dev/test dependencies (npm / Python / Rust `[dev-dependencies]`, Cargo.toml source only)                                                                                                                                                                                                          |
 | `--json`                         | Machine-readable JSON output                                                                                                                                                                                                                                                                              |
 | `--download-stats` / `--ds`      | Fetch Python download counts from pypistats.org (Python only)                                                                                                                                                                                                                                             |
@@ -312,7 +312,7 @@ When both `go.sum` and `go.mod` are present, the matching `go.mod` is read along
 
 ### go.mod fallback
 
-When only `go.mod` is present, every `require` entry is resolved. Entries marked `// indirect` are flagged as transitive in the footer; entries without the marker are reported as direct.
+When only `go.mod` is present, exactly its `require` entries are resolved; nothing is followed recursively. Since Go 1.17 the file lists every module needed for the build. For an older `go.mod`, or one without a `go` directive, a note says that the list may be incomplete. Entries marked `// indirect` are flagged as transitive in the footer; entries without the marker are reported as direct.
 
 `module`, `go`, `toolchain`, `exclude`, and `retract` directives are ignored. `replace` directives are parsed: local-path replacements (`=> ./path` or `=> ../path`) are flagged as non-standard sources (⚠), while module-to-module fork redirects are noted informally.
 
@@ -323,6 +323,8 @@ For each module, depsview queries the [Go module proxy](https://proxy.golang.org
 - `/{module}/@v/{version}.info` for the release date of the pinned version
 - `/{module}/@v/list` for the total number of tagged releases
 - `/{module}/@v/{version}.mod` for transitive dependency discovery (package-search mode only)
+
+Package search follows each module's `go.mod`. When that file targets Go 1.17 or later it already lists the module's full dependency set, so its requirements are shown but not expanded further. Older modules are followed recursively, which can take a while for large dependency trees.
 
 Module paths with uppercase letters are encoded per the GOPROXY protocol (e.g. `github.com/BurntSushi/toml` → `github.com/!burnt!sushi/toml`). The "First Release" column is reported as **unknown** for Go modules to avoid one extra request per package; the "Downloads/mo" column does not apply because the proxy does not expose install counts. The `--include-tests` flag has no effect on Go projects — `go.sum` and `go.mod` do not distinguish test-only dependencies.
 
@@ -578,6 +580,8 @@ When a specific ecosystem is selected, you can type a package name directly inst
 | npm       | `eslint` · `eslint@8` · `@babel/core@7`                                                            |
 | Python    | `requests` · `requests>=2.0` · `requests==2.31.0`                                                  |
 | Go        | `github.com/gin-gonic/gin` · `github.com/gin-gonic/gin@v1.9.1` · `golang.org/x/lint/golint@latest` |
+
+Go also accepts lines copied from a `go.mod`, such as `github.com/gin-gonic/gin v1.9.1 // indirect`, one per line. This works in **Paste file contents** as well: there only the listed modules are looked up, while package search also shows their dependencies. In package search, pasted `go.mod` lines on hosts that are not known to be public are listed as skipped and never sent to `proxy.golang.org`; type `module@version` to look one up anyway.
 
 For Go, tool package paths (e.g. `golang.org/x/lint/golint`) are automatically resolved to their containing module root (`golang.org/x/lint`), mirroring what `go install` does.
 

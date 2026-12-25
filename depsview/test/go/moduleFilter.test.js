@@ -108,6 +108,18 @@ describe("isPublicGoModule — known public hosts", () => {
   it("returns true for dario.cat module", () => {
     assert.equal(isPublicGoModule("dario.cat/mergo"), true);
   });
+
+  it("returns true for go.step.sm module", () => {
+    assert.equal(isPublicGoModule("go.step.sm/crypto"), true);
+  });
+
+  it("returns true for go.yaml.in module", () => {
+    assert.equal(isPublicGoModule("go.yaml.in/yaml/v3"), true);
+  });
+
+  it("returns true for howett.net module", () => {
+    assert.equal(isPublicGoModule("howett.net/plist"), true);
+  });
 });
 
 describe("isPublicGoModule — private / unknown hosts", () => {

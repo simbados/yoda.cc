@@ -7,7 +7,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { parseGoSum, parseGoMod, parseGoModReplaces } from "./parserCore.js";
+import { parseGoSum, parseGoMod, parseGoModReplaces, getGoModNote } from "./parserCore.js";
 import { partitionGoModules } from "./moduleFilter.js";
 
 /**
@@ -26,6 +26,7 @@ import { partitionGoModules } from "./moduleFilter.js";
  * @returns {{
  *   deps: Array<{ name: string, version: string, indirect?: boolean }>,
  *   source: string,
+ *   note: string|null,
  *   privateCount: number,
  *   privatePkgs: Array<{ name: string, url: string }>,
  *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>
@@ -59,6 +60,7 @@ export function parseDependencyFile(projectPath) {
       return {
         deps: publicMods,
         source: file,
+        note: file === "go.mod" ? getGoModNote(content) : null,
         privateCount,
         privatePkgs: privateMods,
         dangerousDeps,

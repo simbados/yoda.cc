@@ -35,16 +35,24 @@ function parsePython(input) {
 
 /**
  * Parses a raw Go module identifier into { name, version }.
- * The version is separated from the module path by "@".
+ * The version is separated from the module path by "@", or by whitespace as in a
+ * go.mod line. A leading `require` and a trailing `// comment` are ignored.
  * Returns version 'latest' when no version is specified.
- * @param {string} input - trimmed user input, e.g. "github.com/gin-gonic/gin", "github.com/gin-gonic/gin@v1.9.1"
+ * @param {string} input - trimmed user input, e.g. "github.com/gin-gonic/gin", "github.com/gin-gonic/gin@v1.9.1", "github.com/gin-gonic/gin v1.9.1 // indirect"
  * @returns {{ name: string, version: string }}
  */
 function parseGo(input) {
-  const atIdx = input.indexOf("@");
-  if (atIdx === -1) return { name: input, version: "latest" };
-  const version = input.slice(atIdx + 1);
-  return { name: input.slice(0, atIdx), version: version || "latest" };
+  const spec = input
+    .replace(/\s\/\/[\s\S]*$/, "")
+    .replace(/^require\s+/, "")
+    .trim();
+  const goModLine = spec.match(/^([^\s@]+)\s+(v\d\S*|latest)$/);
+  if (goModLine) return { name: goModLine[1], version: goModLine[2] };
+
+  const atIdx = spec.indexOf("@");
+  if (atIdx === -1) return { name: spec, version: "latest" };
+  const version = spec.slice(atIdx + 1);
+  return { name: spec.slice(0, atIdx), version: version || "latest" };
 }
 
 /**

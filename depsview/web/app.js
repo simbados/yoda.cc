@@ -26,7 +26,7 @@ import { resolveDependencies as resolveGo } from "./src/go/depResolver.js";
 import { resolveDependencies as resolveRust } from "./src/rust/depResolver.js";
 import { setGithubToken } from "./src/github/client.js";
 import { listDirectory } from "./src/github/client.js";
-import { parseMultiPackageInput } from "./src/multiPackageParser.js";
+import { parseMultiPackageInput, parseGoPackageSearch } from "./src/multiPackageParser.js";
 import { parsePastedDependencies } from "./src/pastedDepsParser.js";
 import { fetchSocketScores } from "./src/socket/client.js";
 import { scoreKey } from "./src/util/scoreKey.js";
@@ -673,11 +673,18 @@ function showWarningDialog(warning) {
  *
  * @param {'npm'|'python'|'go'|'rust'} ecosystem
  * @param {object|null} githubRef
- * @param {{ includeTests: boolean, onProgress: (msg: string) => void, packageInputs?: Array<{ name: string, version: string|null }>, pastedSection?: object, downloadStats?: boolean }} opts
+ * @param {{ includeTests: boolean, onProgress: (msg: string) => void, packageInputs?: Array<{ name: string, version: string|null }>, skippedPkgs?: Array<{ name: string, url: string }>, pastedSection?: object, downloadStats?: boolean }} opts
  * @returns {Promise<object>}
  */
 async function resolveEcosystem(ecosystem, githubRef, opts) {
-  const { includeTests, onProgress, packageInputs, pastedSection, downloadStats = false } = opts;
+  const {
+    includeTests,
+    onProgress,
+    packageInputs,
+    skippedPkgs = [],
+    pastedSection,
+    downloadStats = false,
+  } = opts;
 
   let deps,
     source,
@@ -696,8 +703,10 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
       onProgress(
         `[${ecosystem}] Skipped ${privateCount} private package${privateCount === 1 ? "" : "s"} (not on public registry).\n`,
       );
-  } else if (packageInputs && packageInputs.length > 0) {
+  } else if (packageInputs) {
     source = "package search";
+    privatePkgs = skippedPkgs;
+    privateCount = skippedPkgs.length;
     deps = packageInputs.map((p) =>
       ecosystem === "go"
         ? { name: p.name, version: p.version }
@@ -715,7 +724,7 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
         `[npm] Skipped ${privateCount} private package${privateCount === 1 ? "" : "s"} (not on public registry).\n`,
       );
   } else if (ecosystem === "go") {
-    ({ deps, source, privateCount, privatePkgs, dangerousDeps } =
+    ({ deps, source, note, privateCount, privatePkgs, dangerousDeps } =
       await parseGithubGoDependencies(githubRef));
     if (privateCount > 0)
       onProgress(
@@ -742,7 +751,11 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
   if (ecosystem === "npm") {
     results = await resolveNpm(deps, { onProgress: (msg) => onProgress(`[npm] ${msg}\n`) });
   } else if (ecosystem === "go") {
-    results = await resolveGo(deps, { onProgress: (msg) => onProgress(`[go] ${msg}\n`) });
+    results = await resolveGo(deps, {
+      onProgress: (msg) => onProgress(`[go] ${msg}\n`),
+      // go.mod / go.sum already list the modules to show; only package search expands them.
+      followTransitive: source === "package search",
+    });
   } else if (ecosystem === "rust") {
     results = await resolveRust(deps, { onProgress: (msg) => onProgress(`[rust] ${msg}\n`) });
   } else {
@@ -1054,6 +1067,7 @@ if (typeof document !== "undefined") {
       let ecosystems;
       let githubRef = null;
       let packageInputs = null;
+      let skippedPkgs = [];
       let pastedSection = null;
 
       if (inputSource === "paste") {
@@ -1128,8 +1142,13 @@ if (typeof document !== "undefined") {
           appendProgress(`Using: ${ecosystemFilter}. Resolving…\n`);
         } else {
           // Package search mode: one or more package names.
-          packageInputs = parseMultiPackageInput(rawText, ecosystemFilter);
-          if (packageInputs.length === 0) {
+          if (ecosystemFilter === "go") {
+            // Private modules in pasted go.mod lines are listed, never looked up.
+            ({ packages: packageInputs, privatePkgs: skippedPkgs } = parseGoPackageSearch(rawText));
+          } else {
+            packageInputs = parseMultiPackageInput(rawText, ecosystemFilter);
+          }
+          if (packageInputs.length === 0 && skippedPkgs.length === 0) {
             showError("Enter at least one package name.");
             setSubmitting(false);
             return;
@@ -1152,6 +1171,7 @@ if (typeof document !== "undefined") {
             includeTests,
             onProgress: appendProgress,
             packageInputs,
+            skippedPkgs,
             pastedSection,
             downloadStats,
           })

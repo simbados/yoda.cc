@@ -17,6 +17,46 @@ function mockResponse(status, body) {
   };
 }
 
+/**
+ * Builds a mocked Go proxy that serves the given modules and logs every URL.
+ * @param {Record<string, string>} mods - "module@version" → go.mod text
+ * @param {Record<string, string>} [latest] - module → version served by /@latest
+ * @returns {{ urls: string[], fetch: (url: string) => Promise<object> }}
+ */
+function mockProxy(mods, latest = {}) {
+  const urls = [];
+  const base = "https://proxy.golang.org/";
+  const info = (version) =>
+    mockResponse(200, JSON.stringify({ Version: version, Time: "2024-01-01T00:00:00Z" }));
+  const fetch = async (url) => {
+    urls.push(url);
+    const latestMatch = url.slice(base.length).match(/^(.+)\/@latest$/);
+    if (latestMatch) {
+      const version = latest[latestMatch[1]];
+      return version ? info(version) : mockResponse(404, "");
+    }
+    const [name, file] = url.slice(base.length).split("/@v/");
+    if (file === "list") return mockResponse(200, "v1.0.0\n");
+    const [, version, kind] = file.match(/^(.*)\.(info|mod)$/);
+    const mod = mods[`${name}@${version}`];
+    if (mod === undefined) return mockResponse(404, "");
+    return kind === "info" ? info(version) : mockResponse(200, mod);
+  };
+  return { urls, fetch };
+}
+
+/**
+ * Builds go.mod text for a module.
+ * @param {string} name
+ * @param {string|null} goVersion - null omits the `go` directive
+ * @param {string[]} [requires] - "module version" strings
+ * @returns {string}
+ */
+function goMod(name, goVersion, requires = []) {
+  const directive = goVersion ? `go ${goVersion}\n\n` : "";
+  return `module ${name}\n\n${directive}${requires.map((r) => `require ${r}\n`).join("")}`;
+}
+
 describe("go resolveDependencies", () => {
   afterEach(() => {
     delete globalThis.fetch;
@@ -229,5 +269,197 @@ describe("go resolveDependencies", () => {
     assert.equal(results.size, 1);
     const r = [...results.values()][0];
     assert.ok(r.error);
+  });
+
+  describe("followTransitive: false", () => {
+    it("returns only the input modules and never fetches a .mod URL", async () => {
+      const proxy = mockProxy({
+        "example.com/a@v1.0.0": goMod("example.com/a", "1.16", ["example.com/c v1.0.0"]),
+        "example.com/b@v1.0.0": goMod("example.com/b", "1.21", ["example.com/c v1.0.0"]),
+        "example.com/c@v1.0.0": goMod("example.com/c", "1.21"),
+      });
+      globalThis.fetch = proxy.fetch;
+
+      const results = await resolveDependencies(
+        [
+          { name: "example.com/a", version: "v1.0.0" },
+          { name: "example.com/b", version: "v1.0.0" },
+        ],
+        { followTransitive: false },
+      );
+
+      assert.deepEqual([...results.keys()].sort(), ["example.com/a@v1.0.0", "example.com/b@v1.0.0"]);
+      assert.equal(results.get("example.com/a@v1.0.0").releaseDate, "2024-01-01");
+      assert.deepEqual(
+        proxy.urls.filter((url) => url.endsWith(".mod")),
+        [],
+      );
+    });
+  });
+
+  describe("transitive expansion by go directive", () => {
+    /**
+     * Resolves example.com/root, whose go.mod requires child, which requires grandchild.
+     * @param {string|null} rootGoVersion - go directive of the root module
+     * @returns {Promise<{ keys: string[], urls: string[] }>}
+     */
+    async function resolveChain(rootGoVersion) {
+      const proxy = mockProxy({
+        "example.com/root@v1.0.0": goMod("example.com/root", rootGoVersion, [
+          "example.com/child v1.0.0",
+        ]),
+        "example.com/child@v1.0.0": goMod("example.com/child", "1.21", [
+          "example.com/grandchild v1.0.0",
+        ]),
+        "example.com/grandchild@v1.0.0": goMod("example.com/grandchild", "1.21"),
+      });
+      globalThis.fetch = proxy.fetch;
+      const results = await resolveDependencies([{ name: "example.com/root", version: "v1.0.0" }]);
+      return { keys: [...results.keys()].sort(), urls: proxy.urls };
+    }
+
+    const ALL = ["example.com/child@v1.0.0", "example.com/grandchild@v1.0.0", "example.com/root@v1.0.0"];
+
+    it("records the requires of a Go 1.17 module without expanding them", async () => {
+      const { keys, urls } = await resolveChain("1.17");
+      assert.deepEqual(keys, ["example.com/child@v1.0.0", "example.com/root@v1.0.0"]);
+      assert.deepEqual(
+        urls.filter((url) => url.endsWith(".mod")),
+        ["https://proxy.golang.org/example.com/root/@v/v1.0.0.mod"],
+      );
+    });
+
+    it("follows the requires of a Go 1.16 module deeper", async () => {
+      const { keys } = await resolveChain("1.16");
+      assert.deepEqual(keys, ALL);
+    });
+
+    it("follows the requires of a go.mod with no go directive deeper", async () => {
+      const { keys } = await resolveChain(null);
+      assert.deepEqual(keys, ALL);
+    });
+
+    it("terminates when two pre-1.17 modules require each other", async () => {
+      const proxy = mockProxy({
+        "example.com/a@v1.0.0": goMod("example.com/a", "1.16", ["example.com/b v1.0.0"]),
+        "example.com/b@v1.0.0": goMod("example.com/b", "1.16", ["example.com/a v1.0.0"]),
+      });
+      globalThis.fetch = proxy.fetch;
+      const results = await resolveDependencies([{ name: "example.com/a", version: "v1.0.0" }]);
+      assert.equal(results.size, 2);
+      assert.equal(proxy.urls.length, 6);
+      assert.equal(new Set(proxy.urls).size, 6);
+    });
+  });
+
+  describe("module reached both as a leaf and as an expandable dependency", () => {
+    const MODS = {
+      "example.com/modern@v1.0.0": goMod("example.com/modern", "1.21", ["example.com/shared v1.0.0"]),
+      "example.com/legacy@v1.0.0": goMod("example.com/legacy", "1.16", ["example.com/shared v1.0.0"]),
+      "example.com/shared@v1.0.0": goMod("example.com/shared", "1.21", ["example.com/deep v1.0.0"]),
+      "example.com/deep@v1.0.0": goMod("example.com/deep", "1.21"),
+    };
+    const modern = { name: "example.com/modern", version: "v1.0.0" };
+    const legacy = { name: "example.com/legacy", version: "v1.0.0" };
+    const shared = { name: "example.com/shared", version: "v1.0.0" };
+
+    for (const [label, deps] of [
+      ["after", [modern, shared]],
+      ["before", [shared, modern]],
+    ]) {
+      it(`expands a direct dep listed ${label} the module that has it as a leaf`, async () => {
+        const proxy = mockProxy(MODS);
+        globalThis.fetch = proxy.fetch;
+        const results = await resolveDependencies(deps);
+        assert.deepEqual([...results.keys()].sort(), [
+          "example.com/deep@v1.0.0",
+          "example.com/modern@v1.0.0",
+          "example.com/shared@v1.0.0",
+        ]);
+        assert.equal(new Set(proxy.urls).size, proxy.urls.length);
+      });
+    }
+
+    it("expands a module whose leaf lookup finished before the expandable path reached it", async () => {
+      const proxy = mockProxy(MODS);
+      let sharedLookedUp;
+      const leafDone = new Promise((resolve) => {
+        sharedLookedUp = resolve;
+      });
+      globalThis.fetch = async (url) => {
+        if (url.endsWith("/example.com/legacy/@v/v1.0.0.mod")) await leafDone;
+        return proxy.fetch(url);
+      };
+      const results = await resolveDependencies([modern, legacy], {
+        onProgress: (msg) => {
+          if (msg.includes("example.com/shared")) sharedLookedUp();
+        },
+      });
+      assert.ok(results.has("example.com/deep@v1.0.0"));
+      assert.equal(results.size, 4);
+    });
+  });
+
+  describe("invalid module path", () => {
+    it("returns an error row without fetching or matching a parent module when the name contains whitespace", async () => {
+      const proxy = mockProxy(
+        { "github.com/caddyserver/caddy@v1.0.5": goMod("github.com/caddyserver/caddy", "1.13") },
+        { "github.com/caddyserver/caddy": "v1.0.5" },
+      );
+      globalThis.fetch = proxy.fetch;
+      const name = "github.com/caddyserver/caddy/v2 v2.11.9";
+      const messages = [];
+
+      const results = await resolveDependencies([{ name, version: "latest" }], {
+        onProgress: (msg) => messages.push(msg),
+      });
+
+      assert.deepEqual([...results.keys()], [`${name}@latest`]);
+      const row = results.get(`${name}@latest`);
+      assert.equal(row.error, "Invalid Go module path");
+      assert.equal(row.name, name);
+      assert.equal(row.version, "latest");
+      assert.equal(row.releaseDate, "unknown");
+      assert.equal(row.releaseCount, 0);
+      assert.deepEqual(proxy.urls, []);
+      assert.deepEqual(messages, [`  [warn] Invalid Go module path: ${name}`]);
+    });
+
+    it("still resolves the valid modules in the same call", async () => {
+      const proxy = mockProxy({ "example.com/ok@v1.0.0": goMod("example.com/ok", "1.21") });
+      globalThis.fetch = proxy.fetch;
+      const results = await resolveDependencies([
+        { name: "example.com/bad name", version: "v1.0.0" },
+        { name: "example.com/ok", version: "v1.0.0" },
+      ]);
+      assert.equal(results.size, 2);
+      assert.equal(results.get("example.com/bad name@v1.0.0").error, "Invalid Go module path");
+      assert.equal(results.get("example.com/ok@v1.0.0").error, undefined);
+    });
+  });
+});
+
+describe("go resolveDependencies — interrupted go.mod download", () => {
+  afterEach(() => {
+    delete globalThis.fetch;
+  });
+
+  it("keeps the module row when reading the .mod body fails", async () => {
+    globalThis.fetch = async (url) => {
+      if (url.endsWith(".mod")) {
+        return {
+          ...mockResponse(200, ""),
+          text: async () => {
+            throw new Error("terminated");
+          },
+        };
+      }
+      if (url.endsWith(".info")) {
+        return mockResponse(200, JSON.stringify({ Version: "v1.0.0", Time: "2024-01-01T00:00:00Z" }));
+      }
+      return mockResponse(200, "v1.0.0\n");
+    };
+    const results = await resolveDependencies([{ name: "github.com/a/b", version: "v1.0.0" }]);
+    assert.equal(results.get("github.com/a/b@v1.0.0").error, undefined);
   });
 });

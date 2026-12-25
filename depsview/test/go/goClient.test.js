@@ -1,7 +1,12 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 
-import { escapeModulePath, getReleaseDate, fetchModuleMod } from "../../src/go/goClient.js";
+import {
+  escapeModulePath,
+  getReleaseDate,
+  fetchModuleMod,
+  isValidModulePath,
+} from "../../src/go/goClient.js";
 
 // ── escapeModulePath ──────────────────────────────────────────────────────────
 
@@ -117,4 +122,33 @@ describe("getReleaseDate", () => {
   it('returns "unknown" when Time is missing', () => {
     assert.equal(getReleaseDate({ Version: "v1.0.0" }), "unknown");
   });
+});
+
+// ── isValidModulePath ─────────────────────────────────────────────────────────
+
+describe("isValidModulePath", () => {
+  for (const name of [
+    "github.com/caddyserver/caddy/v2",
+    "github.com/BurntSushi/toml",
+    "gopkg.in/yaml.v3",
+    "git.sr.ht/~user/my_pkg",
+  ]) {
+    it(`returns true for ${name}`, () => {
+      assert.equal(isValidModulePath(name), true);
+    });
+  }
+
+  for (const [label, char] of [
+    ["a space", " "],
+    ["a tab", "\t"],
+    ["a newline", "\n"],
+    ["a question mark", "?"],
+    ["a hash", "#"],
+    ["a percent sign", "%"],
+    ["a double quote", '"'],
+  ]) {
+    it(`returns false when the path contains ${label}`, () => {
+      assert.equal(isValidModulePath(`example.com/a${char}b`), false);
+    });
+  }
 });

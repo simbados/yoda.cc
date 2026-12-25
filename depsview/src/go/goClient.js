@@ -25,6 +25,16 @@ export function escapeModulePath(name) {
 }
 
 /**
+ * Returns true when a module path contains no characters that are illegal in Go
+ * module paths and would break proxy URL semantics (whitespace, '?', '#', '%', '"').
+ * @param {string} name
+ * @returns {boolean}
+ */
+export function isValidModulePath(name) {
+  return !/[?#%\s"]/.test(name);
+}
+
+/**
  * Validates and encodes a Go module path for safe interpolation into a GOPROXY URL.
  * Valid Go module paths contain only alphanumeric characters, dots, hyphens, underscores,
  * tildes, and slashes. Characters like '?', '#', '%', or whitespace cannot appear in a
@@ -34,7 +44,7 @@ export function escapeModulePath(name) {
  * @returns {string|null}
  */
 function encodedModulePath(name) {
-  if (/[?#%\s"]/.test(name)) return null;
+  if (!isValidModulePath(name)) return null;
   return escapeModulePath(name);
 }
 

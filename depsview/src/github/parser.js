@@ -22,7 +22,7 @@ import {
 } from "../python/parserCore.js";
 import { normalizePackageName } from "../python/pypiClient.js";
 import { isTestDirectory, isTestRequirementsFile } from "../python/testFilter.js";
-import { parseGoSum, parseGoMod, parseGoModReplaces } from "../go/parserCore.js";
+import { parseGoSum, parseGoMod, parseGoModReplaces, getGoModNote } from "../go/parserCore.js";
 import { parseCargoLock, parseCargoToml } from "../rust/parserCore.js";
 import { partitionNpmPackages } from "../npm/registryFilter.js";
 import { partitionGoModules } from "../go/moduleFilter.js";
@@ -384,7 +384,7 @@ async function parseGithubNpmDependencies({ owner, repo, ref, subpath }, options
  * pass a subpath to point at a nested module root.
  *
  * @param {{ owner: string, repo: string, ref: string, subpath: string }} githubRef
- * @returns {Promise<{ deps: Array<{ name: string, version: string, indirect?: boolean }>, source: string }>}
+ * @returns {Promise<{ deps: Array<{ name: string, version: string, indirect?: boolean }>, source: string, note: string|null, privateCount: number, privatePkgs: Array, dangerousDeps: Array }>}
  */
 async function parseGithubGoDependencies({ owner, repo, ref, subpath }) {
   const listing = await listDirectory(owner, repo, subpath, ref);
@@ -417,6 +417,7 @@ async function parseGithubGoDependencies({ owner, repo, ref, subpath }) {
   return {
     deps: publicMods,
     source: preferred,
+    note: preferred === "go.mod" ? getGoModNote(content) : null,
     privateCount,
     privatePkgs: privateMods,
     dangerousDeps,

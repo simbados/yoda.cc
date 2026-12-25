@@ -170,3 +170,39 @@ export function parseGoMod(content) {
 
   return deps;
 }
+
+/**
+ * Extracts the Go version from a go.mod file's `go` directive.
+ * @param {string} content - raw go.mod file content
+ * @returns {{ major: number, minor: number }|null} null when there is no directive
+ */
+function parseGoDirective(content) {
+  const m = content.match(/^[ \t]*go[ \t]+(\d+)\.(\d+)/m);
+  return m ? { major: Number(m[1]), minor: Number(m[2]) } : null;
+}
+
+/**
+ * Returns true when a go.mod lists every module needed to build its packages.
+ * The Go toolchain records all indirect requirements from Go 1.17 onwards;
+ * older files, and files without a `go` directive, may omit some.
+ * @param {string} content - raw go.mod file content
+ * @returns {boolean}
+ */
+export function listsAllRequirements(content) {
+  const version = parseGoDirective(content);
+  if (!version) return false;
+  return version.major > 1 || (version.major === 1 && version.minor >= 17);
+}
+
+/**
+ * Builds the note shown when a go.mod may not list every indirect dependency.
+ * @param {string} content - raw go.mod file content
+ * @returns {string|null} null when the file is known to be complete
+ */
+export function getGoModNote(content) {
+  if (listsAllRequirements(content)) return null;
+  const version = parseGoDirective(content);
+  return version
+    ? `This go.mod targets Go ${version.major}.${version.minor}. Before Go 1.17, go.mod does not list every indirect dependency, so this list may be incomplete.`
+    : "No Go version found in this go.mod content, so this list may not include every indirect dependency.";
+}
