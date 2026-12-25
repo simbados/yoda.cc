@@ -15,6 +15,12 @@ import { parsePackageLock } from "./lockParser.js";
 import { parsePnpmLock, getPnpmMajorVersion, parsePnpmDangerousDeps } from "./pnpmLockParser.js";
 import { parseBunLock, parseBunDangerousDeps } from "./bunLockParser.js";
 import { parseYarnLock, getYarnMajorVersion } from "./yarnLockParser.js";
+import {
+  readBunLockGraph,
+  readPackageLockGraph,
+  readPnpmLockGraph,
+  readYarnLockGraph,
+} from "./lockGraph.js";
 
 /**
  * Ordered list of npm lock file descriptors. Priority = array order; first
@@ -36,10 +42,13 @@ import { parseYarnLock, getYarnMajorVersion } from "./yarnLockParser.js";
  *                                  github:/tarball entries from a lock file).
  *                                  Defaults to () => [] for formats whose lockfile
  *                                  cannot encode non-registry deps inline.
+ *   getGraph    {Function} - getGraph(content, includeTests) → dependency graph
+ *                            (see util/dependencyPaths.js) used for dependency paths.
  */
 export const NPM_LOCK_FILES = [
   {
     filename: "package-lock.json",
+    getGraph: readPackageLockGraph,
     parse: parsePackageLock,
     getNote: () => null,
     getWarning: () => null,
@@ -47,6 +56,7 @@ export const NPM_LOCK_FILES = [
   },
   {
     filename: "pnpm-lock.yaml",
+    getGraph: readPnpmLockGraph,
     parse: parsePnpmLock,
     getNote: (content) =>
       getPnpmMajorVersion(content) >= 9
@@ -57,6 +67,7 @@ export const NPM_LOCK_FILES = [
   },
   {
     filename: "bun.lock",
+    getGraph: readBunLockGraph,
     parse: parseBunLock,
     getNote: () => null,
     getWarning: () => null,
@@ -64,6 +75,7 @@ export const NPM_LOCK_FILES = [
   },
   {
     filename: "yarn.lock",
+    getGraph: readYarnLockGraph,
     parse: parseYarnLock,
     getNote: () =>
       "yarn.lock does not flag packages as dev-only — all installed packages are listed, including test and dev dependencies.",
@@ -81,3 +93,20 @@ export const NPM_LOCK_FILES = [
  * hardcoding individual filenames.
  */
 export const NPM_LOCK_FILENAMES = new Set(NPM_LOCK_FILES.map((e) => e.filename));
+
+/**
+ * Reads the dependency graph of a lock file. A file whose links cannot be read still
+ * has a usable package list, so failures give null instead of an error.
+ * @param {string} filename
+ * @param {string} content
+ * @param {boolean} includeTests
+ * @returns {object|null}
+ */
+export function readLockGraph(filename, content, includeTests) {
+  try {
+    const entry = NPM_LOCK_FILES.find((e) => e.filename === filename);
+    return entry ? entry.getGraph(content, includeTests) : null;
+  } catch {
+    return null;
+  }
+}

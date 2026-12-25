@@ -13,6 +13,7 @@
  * without a DOM. DOM-manipulation code runs only when `document` is available.
  */
 
+import { createPathFinder, graphFromResults, packageId } from "./src/util/dependencyPaths.js";
 import { parseGithubUrl } from "./src/github/url.js";
 import {
   parseGithubDependencies,
@@ -100,6 +101,16 @@ const DEPSDEV_CLASS = {
 
 /** Most lines kept in the progress log. */
 const MAX_PROGRESS_LINES = 200;
+
+/** Paths shown at once in an opened row. */
+const PATHS_SHOWN = 5;
+const PATHS_PER_CLICK = 50;
+
+/** Steps shown at each end of a very long path. */
+const PATH_END_STEPS = 15;
+
+/** Packages named in an opened row before the rest is only counted. */
+const DEPENDENTS_NAMED = 8;
 
 /** Columns whose cells and header are right-aligned so digits line up. */
 const NUMERIC_COLUMNS = new Set([
@@ -329,6 +340,159 @@ function addCell(row, text) {
 }
 
 /**
+ * Describes in one line how a package got into the project.
+ *
+ * Example: { kind: "direct", starts: ["express@5.3.0"], dependents: ["send@1.2.1"] }
+ *   → "Needed by 1 package: send@1.2.1. Brought in by 1 direct dependency."
+ *
+ * @param {string} id - package id
+ * @param {{ kind: 'direct'|'dev'|'top', starts: string[], dependents: string[] }} found - result of a path lookup
+ * @returns {string}
+ */
+export function describePaths(id, found) {
+  const count = (n, one, many) => `${formatNumber(n)} ${n === 1 ? one : many}`;
+  const total = found.dependents.length;
+  const named = found.dependents.slice(0, DEPENDENTS_NAMED).join(", ");
+  const rest = total - DEPENDENTS_NAMED;
+  const needed = total
+    ? `Needed by ${count(total, "package", "packages")}: ${named}${rest > 0 ? ` and ${formatNumber(rest)} more` : ""}.`
+    : "";
+  if (found.kind === "top") {
+    if (found.starts.includes(id))
+      return "No other package needs it, so it is probably a direct dependency.";
+    if (found.starts.length === 0)
+      return `${needed} These packages only need each other, so there is no path to show.`;
+    return `${needed} This file does not mark direct dependencies, so paths start at packages nothing else needs.`;
+  }
+  const label = found.kind === "dev" ? "development dependency" : "direct dependency";
+  const labels = found.kind === "dev" ? "development dependencies" : "direct dependencies";
+  const isStart = found.starts.includes(id);
+  const others = found.starts.length - (isStart ? 1 : 0);
+  return [
+    isStart ? `${label[0].toUpperCase()}${label.slice(1)}.` : "",
+    needed,
+    others ? `${isStart ? "Also brought" : "Brought"} in by ${count(others, label, labels)}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
+ * Shortens a very long path by replacing its middle with a count.
+ * Example with 2 steps per end: ["a", "b", "c", "d", "e"] → ["a", "b", "… 1 more …", "d", "e"]
+ * @param {string[]} path
+ * @param {number} [ends] - steps to keep at each end
+ * @returns {string[]}
+ */
+export function shortenPath(path, ends = PATH_END_STEPS) {
+  const left = path.length - 2 * ends;
+  if (left <= 0) return path;
+  return [...path.slice(0, ends), `… ${formatNumber(left)} more …`, ...path.slice(-ends)];
+}
+
+/**
+ * Creates the content of an opened row: a summary line and the shortest path from
+ * each direct dependency. Long lists are shown step by step.
+ * @param {string} id - package id
+ * @param {object|null} found - result of a path lookup, null when no path is known
+ * @returns {HTMLDivElement}
+ */
+function createPathDetails(id, found) {
+  const box = document.createElement("div");
+  box.className = "paths";
+  const summary = document.createElement("p");
+  summary.textContent = found
+    ? describePaths(id, found)
+    : "No path from a direct dependency was found.";
+  box.appendChild(summary);
+  if (!found) return box;
+
+  const starts = found.starts.filter((start) => start !== id);
+  const list = document.createElement("ol");
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "paths-more";
+
+  const show = (count) => {
+    const shown = list.children.length;
+    for (const start of starts.slice(shown, shown + count)) {
+      const item = document.createElement("li");
+      shortenPath(found.pathFrom(start)).forEach((step, i, path) => {
+        if (i > 0) item.append(" → ");
+        const name = document.createElement(i === path.length - 1 ? "strong" : "span");
+        name.textContent = step;
+        item.appendChild(name);
+      });
+      list.appendChild(item);
+    }
+    const left = starts.length - list.children.length;
+    more.hidden = left === 0;
+    more.textContent = `Show ${formatNumber(Math.min(left, PATHS_PER_CLICK))} more`;
+    return list.children[shown];
+  };
+  more.addEventListener("click", () => {
+    const firstNew = show(PATHS_PER_CLICK);
+    // The button disappears with the last paths, so keep the keyboard position.
+    if (more.hidden) {
+      firstNew.tabIndex = -1;
+      firstNew.focus();
+    }
+  });
+
+  if (starts.length) {
+    show(PATHS_SHOWN);
+    box.append(list, more);
+  }
+  return box;
+}
+
+/**
+ * Creates the button that opens a package's paths.
+ * @param {string} id - package id
+ * @returns {HTMLButtonElement}
+ */
+function createPathToggle(id) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "path-toggle";
+  button.setAttribute("aria-expanded", "false");
+  button.setAttribute("aria-label", `Why is ${id} here?`);
+  return button;
+}
+
+/**
+ * Lets table rows be opened to show dependency paths. A click anywhere in the row
+ * works, except on links and while text is being selected.
+ * @param {HTMLTableSectionElement} tbody
+ * @param {Map<HTMLTableRowElement, object>} packagesByRow
+ * @param {{ find: (id: string) => object|null }} pathFinder
+ * @returns {void}
+ */
+function enablePathRows(tbody, packagesByRow, pathFinder) {
+  tbody.addEventListener("click", (event) => {
+    const row = event.target.closest("tr");
+    const pkg = packagesByRow.get(row);
+    if (!pkg || event.target.closest("a")) return;
+    const toggle = row.querySelector(".path-toggle");
+    if (event.target !== toggle && String(window.getSelection())) return;
+
+    const isOpen = toggle.getAttribute("aria-expanded") === "true";
+    toggle.setAttribute("aria-expanded", String(!isOpen));
+    if (isOpen) {
+      row.nextElementSibling.remove();
+      return;
+    }
+    const id = packageId(pkg.name, pkg.version);
+    const detailRow = document.createElement("tr");
+    detailRow.className = "row-paths";
+    const cell = detailRow.insertCell();
+    cell.colSpan = [...row.cells].reduce((sum, c) => sum + c.colSpan, 0);
+    cell.appendChild(createPathDetails(id, pathFinder.find(id)));
+    row.after(detailRow);
+  });
+}
+
+/**
  * Renders one ecosystem section (heading + summary + sortable table) into the
  * given container. Returns the section element so the caller can attach
  * per-section sort handlers.
@@ -356,6 +520,7 @@ function addCell(row, text) {
  * @param {boolean}     [cfg.showDownloads]    - when true, render a downloads column (label depends on ecosystem)
  * @param {boolean}     [cfg.showDepsDev]      - when true, render the deps.dev label column and, if any
  *                                               package is malicious or pulled, a red banner above the table
+ * @param {object|null}  [cfg.pathFinder]      - from createPathFinder; when set, rows open to show paths
  * @returns {HTMLElement} the section element
  */
 function renderSection(container, cfg) {
@@ -428,6 +593,16 @@ function renderSection(container, cfg) {
     }
   }
 
+  if (total > 0) {
+    const hintEl = document.createElement("p");
+    hintEl.className = "source-files";
+    if (cfg.pathFinder) hintEl.textContent = "Click a package to see why it is here.";
+    else if (cfg.ecosystem === "npm")
+      hintEl.textContent = "The links between packages could not be read from this file.";
+    else hintEl.textContent = "Why a package is here can only be shown for npm so far.";
+    sectionEl.appendChild(hintEl);
+  }
+
   if (total === 0) {
     const msg = document.createElement("p");
     msg.textContent = "No dependencies found.";
@@ -465,6 +640,7 @@ function renderSection(container, cfg) {
   }
 
   const tbody = table.createTBody();
+  const packagesByRow = new Map();
   for (const pkg of cfg.sorted) {
     const tr = tbody.insertRow();
 
@@ -475,10 +651,15 @@ function renderSection(container, cfg) {
     a.target = "_blank";
     a.rel = "noopener noreferrer";
     a.textContent = pkg.name;
+    if (cfg.pathFinder) {
+      nameTd.appendChild(createPathToggle(packageId(pkg.name, pkg.version)));
+      packagesByRow.set(tr, pkg);
+      tr.classList.add("has-paths");
+    }
     nameTd.appendChild(a);
 
     if (pkg.error) {
-      tr.className = "row-error";
+      tr.classList.add("row-error");
       const td = addCell(tr, pkg.version ?? "error");
       td.colSpan = COL_DEFS.length - 1;
       td.title = pkg.error;
@@ -532,6 +713,8 @@ function renderSection(container, cfg) {
       if (NUMERIC_COLUMNS.has(col)) tr.cells[i].classList.add("num");
     });
   }
+
+  if (cfg.pathFinder) enablePathRows(tbody, packagesByRow, cfg.pathFinder);
 
   const tableWrapper = document.createElement("div");
   tableWrapper.className = "table-scroll";
@@ -703,9 +886,11 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
     warning = null,
     privateCount = 0,
     privatePkgs = [],
-    dangerousDeps = [];
+    dangerousDeps = [],
+    graph = null;
   if (pastedSection) {
-    ({ deps, source, note, warning, privateCount, privatePkgs, dangerousDeps } = pastedSection);
+    ({ deps, source, note, warning, privateCount, privatePkgs, dangerousDeps, graph } =
+      pastedSection);
     if (warning) {
       const confirmed = await showWarningDialog(warning);
       if (!confirmed) return null;
@@ -724,7 +909,7 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
         : { name: p.name, versionSpec: p.version },
     );
   } else if (ecosystem === "npm") {
-    ({ deps, source, note, warning, privateCount, privatePkgs, dangerousDeps } =
+    ({ deps, source, note, warning, privateCount, privatePkgs, dangerousDeps, graph } =
       await parseGithubNpmDependencies(githubRef, { includeTests }));
     if (warning) {
       const confirmed = await showWarningDialog(warning);
@@ -776,13 +961,16 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
   }
 
   // Direct-count computation (post-resolution so the names line up):
-  // - Lock files: npm = unknown (need package.json), go.sum = unknown (need go.mod)
+  // - Lock files: npm = from the graph, unless the format omits it; go.sum = unknown (need go.mod)
   // - package.json / go.mod / requirements.txt etc.: every parsed dep is direct,
   //   except go.mod where `// indirect` deps are explicitly flagged.
   let directCount = 0;
   if (ecosystem === "npm") {
     // One package can be listed in several versions; the resolver marks the direct ones.
-    if (!isLockFile) directCount = [...results.values()].filter((r) => r.direct).length;
+    if (!isLockFile) graph = graphFromResults(results);
+    directCount = [...results.values()].filter((r) =>
+      isLockFile ? graph?.direct?.has(packageId(r.name, r.version)) : r.direct,
+    ).length;
   } else if (ecosystem === "go") {
     if (source === "go.mod") {
       const directNames = new Set(deps.filter((d) => !d.indirect).map((d) => d.name.toLowerCase()));
@@ -819,6 +1007,7 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
     privateCount,
     privatePkgs,
     dangerousDeps,
+    pathFinder: graph ? createPathFinder(graph) : null,
   };
 }
 
@@ -1294,6 +1483,7 @@ if (typeof document !== "undefined") {
             sortDir,
             showDownloads: section.ecosystem === "rust" || section.ecosystem === "npm",
             showDepsDev,
+            pathFinder: section.pathFinder,
           });
           if (priorNextSibling) resultsDiv.insertBefore(sectionEl, priorNextSibling);
           renderedEl = sectionEl;

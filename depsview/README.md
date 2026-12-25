@@ -246,6 +246,15 @@ Versions are chosen the way npm does it:
 
 Peer and optional dependencies are not followed.
 
+### Why is this package here?
+
+In the web UI, click an npm package to see the shortest path to it from each direct dependency, for example `express@5.3.0 → body-parser@2.4.0 → qs@6.17.2`. This works for package search, `package.json` and every supported lock file. The links are read from the file or the lookups already made, so opening a row sends no requests.
+
+- `package-lock.json` v1 and Yarn Classic do not mark direct dependencies. Paths there start at packages that nothing else needs, and no direct count is shown.
+- If the same version is installed in several places, its copies are treated as one. A path can then combine links from different copies.
+- Yarn Berry does not tell development dependencies apart, so they count as direct.
+- Python, Go and Rust are not supported yet, and the CLI does not show paths.
+
 ### Download counts
 
 A **"Downloads/mo"** column is shown for npm packages (npm, pnpm, bun, and yarn projects all use the same resolver). The figure is the last-month download count from the [npm downloads API](https://github.com/npm/registry/blob/main/docs/download-counts.md) (`api.npmjs.org`). It is displayed **always** — no flag is required. Unlike Python's `--download-stats` opt-in, the fetch is cheap: unscoped packages are batched through the bulk endpoint (up to 128 names per request), so an entire tree resolves in a handful of extra calls.

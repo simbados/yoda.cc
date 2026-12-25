@@ -12,7 +12,7 @@
 
 import { listDirectory, fetchFileContent } from "./client.js";
 import { parsePackageJson } from "../npm/parserCore.js";
-import { NPM_LOCK_FILES, NPM_LOCK_FILENAMES } from "../npm/lockRegistry.js";
+import { NPM_LOCK_FILES, NPM_LOCK_FILENAMES, readLockGraph } from "../npm/lockRegistry.js";
 import {
   parseDependencyString,
   parsePyprojectToml,
@@ -361,6 +361,7 @@ async function parseGithubNpmDependencies({ owner, repo, ref, subpath }, options
       privateCount,
       privatePkgs,
       dangerousDeps,
+      graph: readLockGraph(preferred, content, includeTests),
     };
   }
 
