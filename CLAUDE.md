@@ -13,7 +13,7 @@ yoda/
   .githooks/   Repo-tracked git hooks (enable per clone with `git config core.hooksPath .githooks`)
 ```
 
-Each subproject keeps its source, tests and README in its own directory. **If a subproject has its own `CLAUDE.md` (currently `depsview/`), read it before working there.** It holds that subproject's architecture and may add rules, but must not contradict this file.
+Each subproject keeps its source, tests and README in its own directory. **If a subproject has its own `CLAUDE.md` (currently `depsview/`), read it before working there.** It may add rules, but must not contradict this file.
 
 # Working rules
 
@@ -33,4 +33,3 @@ Each subproject keeps its source, tests and README in its own directory. **If a 
 1. New and changed behaviour is covered by tests, and the subproject's tests pass (`npm test` in `depsview/` or `brewview/`).
 2. The change is checked for security issues: XSS via registry data, URL injection, prototype pollution, path traversal, ReDoS.
 3. The subproject's `README.md` describes new flags, behaviour, file formats and limitations.
-4. The `# Architecture` section of the subproject's `CLAUDE.md`, if it has one, still matches the code.
