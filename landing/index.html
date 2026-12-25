@@ -83,49 +83,145 @@
     </header>
 
     <main class="landing">
-      <h1>Developer Tools</h1>
-      <p class="intro">
-        Two open-source tools for seeing what your software depends on. They run in your browser and
-        read public registries directly. Nothing to install, no account needed.
-      </p>
+      <div class="lead">
+        <h1>You install one package. You get 65.</h1>
+        <p class="intro">
+          Two open-source tools that show you what the other 64 are. They run in your browser, with
+          nothing to install and no account.
+        </p>
 
-      <section class="tool">
-        <h2>depsview</h2>
-        <div>
+        <section class="tool">
+          <h2><a href="https://deps.yoda.cc">depsview</a></h2>
           <p>
-            Lists every dependency of an npm, Python, Go or Rust project, with versions and release
-            dates, plus download counts where the registry offers them. It can also check packages for malware,
-            pulled versions and critical vulnerabilities.
+            Every dependency of an npm, Python, Go or Rust project and how old each release is. It can
+            also check for known malware and critical vulnerabilities.
           </p>
-          <p class="reads">
-            Reads a GitHub repository, package names or a pasted file: <code>package.json</code>,
-            <code>package-lock.json</code>,
-            <code>pnpm-lock.yaml</code>, <code>yarn.lock</code>, <code>bun.lock</code>,
-            <code>requirements.txt</code>, <code>pyproject.toml</code>, <code>setup.cfg</code>,
-            <code>Pipfile</code>, <code>go.sum</code>, <code>go.mod</code>, <code>Cargo.lock</code>,
-            <code>Cargo.toml</code>
-          </p>
-          <a class="open" href="https://deps.yoda.cc">Open depsview</a>
-        </div>
-      </section>
+        </section>
 
-      <section class="tool pg-brew">
-        <h2>brewview</h2>
-        <div>
+        <section class="tool pg-brew">
+          <h2><a href="https://brew.yoda.cc">brewview</a></h2>
           <p>
-            Lists everything a macOS Homebrew formula pulls in, with versions, last-updated dates and
-            yearly install counts. Casks are listed without their dependencies.
+            Everything a macOS Homebrew formula pulls in, when each part was last updated and how
+            often it is installed.
           </p>
-          <p class="reads">
-            Reads formula and cask names, or the output of <code>brew outdated</code>
-          </p>
-          <a class="open" href="https://brew.yoda.cc">Open brewview</a>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      <footer class="site-footer">
-        Built by <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">simbados</a>
-      </footer>
+      <figure>
+          <svg class="tree" viewBox="-362 -452 1160 1091" role="img" aria-labelledby="tree-caption">
+            <g class="d1"><path pathLength="1" d="M31.1,21.8L106.5,74.6" /><circle cx="106.5" cy="74.6" r="3" />
+              <g class="d2"><path pathLength="1" d="M106.5,74.6C155.6,109 162.1,99.1 213.3,130.4" /><circle cx="213.3" cy="130.4" r="3" />
+                <g class="d3"><path pathLength="1" d="M213.3,130.4C260.2,159.1 304.4,18.4 359.3,21.7" /><circle cx="359.3" cy="21.7" r="3" /><text transform="translate(359.3 21.7) rotate(3.5)" x="9" dy=".32em">es-errors</text></g>
+                <g class="d3"><path pathLength="1" d="M213.3,130.4C260.2,159.1 300.8,50.4 355.1,59.4" /><circle cx="355.1" cy="59.4" r="3" /><text transform="translate(355.1 59.4) rotate(9.5)" x="9" dy=".32em">object-inspect</text></g>
+                <g class="d3"><path pathLength="1" d="M213.3,130.4C260.2,159.1 293.8,81.7 346.8,96.5" /><circle cx="346.8" cy="96.5" r="3" /><text transform="translate(346.8 96.5) rotate(15.5)" x="9" dy=".32em">side-channel-list</text></g>
+                <g class="d3"><path pathLength="1" d="M213.3,130.4C260.2,159.1 242,185.6 285.7,219.1" /><circle cx="285.7" cy="219.1" r="3" />
+                  <g class="d4"><path pathLength="1" d="M285.7,219.1C342,262.3 401.9,155.6 468.1,181.2" /><circle cx="468.1" cy="181.2" r="3" />
+                    <g class="d5"><path pathLength="1" d="M468.1,181.2C532.5,206.1 532.5,206.1 596.8,231.1" /><circle cx="596.8" cy="231.1" r="3" /><text transform="translate(596.8 231.1) rotate(21.2)" x="9" dy=".32em">call-bind-apply-helpers</text></g>
+                    <text transform="translate(468.1 181.2) rotate(21.2)" x="9" dy=".32em">call-bound</text>
+                  </g>
+                  <g class="d4"><path pathLength="1" d="M285.7,219.1C342,262.3 329.8,277.5 384.1,323.2" /><circle cx="384.1" cy="323.2" r="3" />
+                    <g class="d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 512.8,251.2 574.8,281.5" /><circle cx="574.8" cy="281.5" r="3" /><text transform="translate(574.8 281.5) rotate(26.1)" x="9" dy=".32em">gopd</text></g>
+                    <g class="d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 490.7,292 550,327.3" /><circle cx="550" cy="327.3" r="3" /><text transform="translate(550 327.3) rotate(30.8)" x="9" dy=".32em">hasown</text></g>
+                    <g class="d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 465.3,330.9 521.6,370.9" /><circle cx="521.6" cy="370.9" r="3" />
+                      <g class="d6"><path pathLength="1" d="M521.6,370.9C562.3,399.9 562.3,399.9 603,428.9" /><circle cx="603" cy="428.9" r="3" /><text transform="translate(603 428.9) rotate(35.4)" x="9" dy=".32em">dunder-proto</text></g>
+                      <text transform="translate(521.6 370.9) rotate(35.4)" x="9" dy=".32em">get-proto</text>
+                    </g>
+                    <g class="d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 436.9,367.7 489.7,412.1" /><circle cx="489.7" cy="412.1" r="3" /><text transform="translate(489.7 412.1) rotate(40.1)" x="9" dy=".32em">has-symbols</text></g>
+                    <g class="d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 405.6,402 454.6,450.5" /><circle cx="454.6" cy="450.5" r="3" /><text transform="translate(454.6 450.5) rotate(44.7)" x="9" dy=".32em">function-bind</text></g>
+                    <g class="d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 371.5,433.6 416.4,486" /><circle cx="416.4" cy="486" r="3" /><text transform="translate(416.4 486) rotate(49.4)" x="9" dy=".32em">es-object-atoms</text></g>
+                    <g class="d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 335.1,462.4 375.6,518.2" /><circle cx="375.6" cy="518.2" r="3" /><text transform="translate(375.6 518.2) rotate(54.1)" x="9" dy=".32em">math-intrinsics</text></g>
+                    <text transform="translate(384.1 323.2) rotate(40.1)" x="9" dy=".32em">get-intrinsic</text>
+                  </g>
+                  <text transform="translate(285.7 219.1) rotate(37.5)" x="9" dy=".32em">side-channel-map</text>
+                </g>
+                <g class="d3"><path pathLength="1" d="M213.3,130.4C260.2,159.1 155.2,262.6 183.1,309.9" /><circle cx="183.1" cy="309.9" r="3" /><text transform="translate(183.1 309.9) rotate(59.4)" x="9" dy=".32em">side-channel-weakmap</text></g>
+                <text transform="translate(213.3 130.4) rotate(31.4)" x="9" dy=".32em">side-channel</text>
+              </g>
+              <g class="d2"><path pathLength="1" d="M106.5,74.6C155.6,109 77.3,173.6 101.7,228.4" /><circle cx="101.7" cy="228.4" r="3" /><text transform="translate(101.7 228.4) rotate(66)" x="9" dy=".32em">es-define-property</text></g>
+              <text transform="translate(106.5 74.6) rotate(35)" x="9" dy=".32em">qs</text>
+            </g>
+            <g class="d1"><path pathLength="1" d="M10.3,36.6L35.1,125.2" /><circle cx="35.1" cy="125.2" r="3" /><text transform="translate(35.1 125.2) rotate(74.3)" x="9" dy=".32em">depd</text></g>
+            <g class="d1"><path pathLength="1" d="M4,37.8L13.8,129.3" /><circle cx="13.8" cy="129.3" r="3" /><text transform="translate(13.8 129.3) rotate(83.9)" x="9" dy=".32em">etag</text></g>
+            <g class="d1"><path pathLength="1" d="M-2.3,37.9L-7.8,129.8" /><circle cx="-7.8" cy="129.8" r="3" />
+              <g class="d2"><path pathLength="1" d="M-7.8,129.8C-11.4,189.7 -11.4,189.7 -15,249.5" /><circle cx="-15" cy="249.5" r="3" /><text transform="translate(-15 249.5) rotate(273.4)" x="-9" dy=".32em" text-anchor="end">wrappy</text></g>
+              <text transform="translate(-7.8 129.8) rotate(273.4)" x="-9" dy=".32em" text-anchor="end">once</text>
+            </g>
+            <g class="d1"><path pathLength="1" d="M-8.5,37L-29.2,126.7" /><circle cx="-29.2" cy="126.7" r="3" />
+              <g class="d2"><path pathLength="1" d="M-29.2,126.7C-42.7,185.1 -42.7,185.1 -56.2,243.6" /><circle cx="-56.2" cy="243.6" r="3" /><text transform="translate(-56.2 243.6) rotate(283)" x="-9" dy=".32em" text-anchor="end">ms</text></g>
+              <text transform="translate(-29.2 126.7) rotate(283)" x="-9" dy=".32em" text-anchor="end">send</text>
+            </g>
+            <g class="d1"><path pathLength="1" d="M-14.6,35.1L-49.8,120.1" /><circle cx="-49.8" cy="120.1" r="3" /><text transform="translate(-49.8 120.1) rotate(292.5)" x="-9" dy=".32em" text-anchor="end">vary</text></g>
+            <g class="d1"><path pathLength="1" d="M-20.2,32.2L-69.1,110.1" /><circle cx="-69.1" cy="110.1" r="3" /><text transform="translate(-69.1 110.1) rotate(302.1)" x="-9" dy=".32em" text-anchor="end">debug</text></g>
+            <g class="d1"><path pathLength="1" d="M-25.3,28.4L-86.4,97.1" /><circle cx="-86.4" cy="97.1" r="3" /><text transform="translate(-86.4 97.1) rotate(311.7)" x="-9" dy=".32em" text-anchor="end">fresh</text></g>
+            <g class="d1"><path pathLength="1" d="M-29.6,23.8L-101.3,81.5" /><circle cx="-101.3" cy="81.5" r="3" /><text transform="translate(-101.3 81.5) rotate(321.2)" x="-9" dy=".32em" text-anchor="end">cookie</text></g>
+            <g class="d1"><path pathLength="1" d="M-33.9,17.2L-115.9,58.8" /><circle cx="-115.9" cy="58.8" r="3" />
+              <g class="d2"><path pathLength="1" d="M-115.9,58.8C-169.4,86 -163.8,96.3 -215.5,126.7" /><circle cx="-215.5" cy="126.7" r="3" /><text transform="translate(-215.5 126.7) rotate(329.5)" x="-9" dy=".32em" text-anchor="end">is-promise</text></g>
+              <g class="d2"><path pathLength="1" d="M-115.9,58.8C-169.4,86 -174.4,75.3 -229.5,99.1" /><circle cx="-229.5" cy="99.1" r="3" /><text transform="translate(-229.5 99.1) rotate(336.7)" x="-9" dy=".32em" text-anchor="end">path-to-regexp</text></g>
+              <text transform="translate(-115.9 58.8) rotate(333.1)" x="-9" dy=".32em" text-anchor="end">router</text>
+            </g>
+            <g class="d1"><path pathLength="1" d="M-36.7,9.8L-125.6,33.7" /><circle cx="-125.6" cy="33.7" r="3" />
+              <g class="d2"><path pathLength="1" d="M-125.6,33.7C-183.5,49.2 -183.5,49.2 -241.5,64.7" /><circle cx="-241.5" cy="64.7" r="3" /><text transform="translate(-241.5 64.7) rotate(345)" x="-9" dy=".32em" text-anchor="end">negotiator</text></g>
+              <text transform="translate(-125.6 33.7) rotate(345)" x="-9" dy=".32em" text-anchor="end">accepts</text>
+            </g>
+            <g class="d1"><path pathLength="1" d="M-37.8,3.6L-129.4,12.4" /><circle cx="-129.4" cy="12.4" r="3" />
+              <g class="d2"><path pathLength="1" d="M-129.4,12.4C-189.1,18.1 -189.1,18.1 -248.9,23.8" /><circle cx="-248.9" cy="23.8" r="3" /><text transform="translate(-248.9 23.8) rotate(354.5)" x="-9" dy=".32em" text-anchor="end">media-typer</text></g>
+              <text transform="translate(-129.4 12.4) rotate(354.5)" x="-9" dy=".32em" text-anchor="end">type-is</text>
+            </g>
+            <g class="d1"><path pathLength="1" d="M-37.9,-2.7L-129.7,-9.3" /><circle cx="-129.7" cy="-9.3" r="3" /><text transform="translate(-129.7 -9.3) rotate(364.1)" x="-9" dy=".32em" text-anchor="end">parseurl</text></g>
+            <g class="d1"><path pathLength="1" d="M-36.9,-9L-126.3,-30.7" /><circle cx="-126.3" cy="-30.7" r="3" /><text transform="translate(-126.3 -30.7) rotate(373.6)" x="-9" dy=".32em" text-anchor="end">statuses</text></g>
+            <g class="d1"><path pathLength="1" d="M-34.9,-15L-119.5,-51.2" /><circle cx="-119.5" cy="-51.2" r="3" /><text transform="translate(-119.5 -51.2) rotate(383.2)" x="-9" dy=".32em" text-anchor="end">encodeurl</text></g>
+            <g class="d1"><path pathLength="1" d="M-32,-20.6L-109.3,-70.3" /><circle cx="-109.3" cy="-70.3" r="3" />
+              <g class="d2"><path pathLength="1" d="M-109.3,-70.3C-159.8,-102.8 -159.8,-102.8 -210.3,-135.3" /><circle cx="-210.3" cy="-135.3" r="3" /><text transform="translate(-210.3 -135.3) rotate(392.8)" x="-9" dy=".32em" text-anchor="end">mime-db</text></g>
+              <text transform="translate(-109.3 -70.3) rotate(392.8)" x="-9" dy=".32em" text-anchor="end">mime-types</text>
+            </g>
+            <g class="d1"><path pathLength="1" d="M-27,-26.7L-92.5,-91.4" /><circle cx="-92.5" cy="-91.4" r="3" />
+              <g class="d2"><path pathLength="1" d="M-92.5,-91.4C-135.2,-133.5 -143.2,-124.9 -188.4,-164.3" /><circle cx="-188.4" cy="-164.3" r="3" /><text transform="translate(-188.4 -164.3) rotate(401.1)" x="-9" dy=".32em" text-anchor="end">forwarded</text></g>
+              <g class="d2"><path pathLength="1" d="M-92.5,-91.4C-135.2,-133.5 -126.6,-141.7 -166.6,-186.4" /><circle cx="-166.6" cy="-186.4" r="3" /><text transform="translate(-166.6 -186.4) rotate(408.2)" x="-9" dy=".32em" text-anchor="end">ipaddr.js</text></g>
+              <text transform="translate(-92.5 -91.4) rotate(404.6)" x="-9" dy=".32em" text-anchor="end">proxy-addr</text>
+            </g>
+            <g class="d1"><path pathLength="1" d="M-17.6,-33.7L-60.1,-115.2" /><circle cx="-60.1" cy="-115.2" r="3" />
+              <g class="d2"><path pathLength="1" d="M-60.1,-115.2C-87.9,-168.4 -108.1,-156.3 -142.2,-205.6" /><circle cx="-142.2" cy="-205.6" r="3" /><text transform="translate(-142.2 -205.6) rotate(415.3)" x="-9" dy=".32em" text-anchor="end">bytes</text></g>
+              <g class="d2"><path pathLength="1" d="M-60.1,-115.2C-87.9,-168.4 -87.9,-168.4 -115.7,-221.6" /><circle cx="-115.7" cy="-221.6" r="3" />
+                <g class="d3"><path pathLength="1" d="M-115.7,-221.6C-141.1,-270.4 -141.1,-270.4 -166.6,-319.2" /><circle cx="-166.6" cy="-319.2" r="3" /><text transform="translate(-166.6 -319.2) rotate(422.4)" x="-9" dy=".32em" text-anchor="end">unpipe</text></g>
+                <text transform="translate(-115.7 -221.6) rotate(422.4)" x="-9" dy=".32em" text-anchor="end">raw-body</text>
+              </g>
+              <g class="d2"><path pathLength="1" d="M-60.1,-115.2C-87.9,-168.4 -66.4,-178 -87.3,-234.3" /><circle cx="-87.3" cy="-234.3" r="3" />
+                <g class="d3"><path pathLength="1" d="M-87.3,-234.3C-106.5,-285.8 -106.5,-285.8 -125.7,-337.3" /><circle cx="-125.7" cy="-337.3" r="3" /><text transform="translate(-125.7 -337.3) rotate(429.6)" x="-9" dy=".32em" text-anchor="end">safer-buffer</text></g>
+                <text transform="translate(-87.3 -234.3) rotate(429.6)" x="-9" dy=".32em" text-anchor="end">iconv-lite</text>
+              </g>
+              <text transform="translate(-60.1 -115.2) rotate(422.4)" x="-9" dy=".32em" text-anchor="end">body-parser</text>
+            </g>
+            <g class="d1"><path pathLength="1" d="M-8,-37.2L-27.3,-127.1" /><circle cx="-27.3" cy="-127.1" r="3" /><text transform="translate(-27.3 -127.1) rotate(437.9)" x="-9" dy=".32em" text-anchor="end">escape-html</text></g>
+            <g class="d1"><path pathLength="1" d="M2.2,-37.9L7.6,-129.8" /><circle cx="7.6" cy="-129.8" r="3" />
+              <g class="d2"><path pathLength="1" d="M7.6,-129.8C11.1,-189.7 -12.5,-189.6 -16.4,-249.5" /><circle cx="-16.4" cy="-249.5" r="3" /><text transform="translate(-16.4 -249.5) rotate(446.2)" x="-9" dy=".32em" text-anchor="end">inherits</text></g>
+              <g class="d2"><path pathLength="1" d="M7.6,-129.8C11.1,-189.7 11.1,-189.7 14.6,-249.6" /><circle cx="14.6" cy="-249.6" r="3" /><text transform="translate(14.6 -249.6) rotate(273.3)" x="9" dy=".32em">setprototypeof</text></g>
+              <g class="d2"><path pathLength="1" d="M7.6,-129.8C11.1,-189.7 34.5,-186.8 45.4,-245.8" /><circle cx="45.4" cy="-245.8" r="3" /><text transform="translate(45.4 -245.8) rotate(280.5)" x="9" dy=".32em">toidentifier</text></g>
+              <text transform="translate(7.6 -129.8) rotate(273.3)" x="9" dy=".32em">http-errors</text>
+            </g>
+            <g class="d1"><path pathLength="1" d="M12.2,-36L41.9,-123.1" /><circle cx="41.9" cy="-123.1" r="3" />
+              <g class="d2"><path pathLength="1" d="M41.9,-123.1C61.2,-179.9 61.2,-179.9 80.6,-236.7" /><circle cx="80.6" cy="-236.7" r="3" /><text transform="translate(80.6 -236.7) rotate(288.8)" x="9" dy=".32em">ee-first</text></g>
+              <text transform="translate(41.9 -123.1) rotate(288.8)" x="9" dy=".32em">on-finished</text>
+            </g>
+            <g class="d1"><path pathLength="1" d="M18,-33.4L61.7,-114.4" /><circle cx="61.7" cy="-114.4" r="3" /><text transform="translate(61.7 -114.4) rotate(298.3)" x="9" dy=".32em">content-type</text></g>
+            <g class="d1"><path pathLength="1" d="M23.3,-30L79.9,-102.6" /><circle cx="79.9" cy="-102.6" r="3" /><text transform="translate(79.9 -102.6) rotate(307.9)" x="9" dy=".32em">finalhandler</text></g>
+            <g class="d1"><path pathLength="1" d="M28,-25.7L95.8,-87.9" /><circle cx="95.8" cy="-87.9" r="3" /><text transform="translate(95.8 -87.9) rotate(317.5)" x="9" dy=".32em">range-parser</text></g>
+            <g class="d1"><path pathLength="1" d="M31.9,-20.7L109,-70.8" /><circle cx="109" cy="-70.8" r="3" /><text transform="translate(109 -70.8) rotate(327)" x="9" dy=".32em">serve-static</text></g>
+            <g class="d1"><path pathLength="1" d="M34.9,-15.1L119.3,-51.7" /><circle cx="119.3" cy="-51.7" r="3" /><text transform="translate(119.3 -51.7) rotate(336.6)" x="9" dy=".32em">cookie-signature</text></g>
+            <g class="d1"><path pathLength="1" d="M36.9,-9.1L126.2,-31.2" /><circle cx="126.2" cy="-31.2" r="3" /><text transform="translate(126.2 -31.2) rotate(346.1)" x="9" dy=".32em">merge-descriptors</text></g>
+            <g class="d1"><path pathLength="1" d="M37.9,-2.9L129.6,-9.8" /><circle cx="129.6" cy="-9.8" r="3" /><text transform="translate(129.6 -9.8) rotate(355.7)" x="9" dy=".32em">content-disposition</text></g>
+            <circle class="root" r="38" /><text class="root-name" text-anchor="middle" dy=".32em">express</text>
+          </svg>
+        <figcaption>
+          <span id="tree-caption"
+            ><code>express 5.3.0</code> and the 64 packages it brings with it, from npm on 25 December
+          2026.</span>
+          <span class="hover-hint">Point at one to see what pulled it in.</span>
+        </figcaption>
+      </figure>
     </main>
+
+    <footer class="site-footer">
+      Built by <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">simbados</a>
+    </footer>
   </body>
 </html>

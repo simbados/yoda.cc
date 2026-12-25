@@ -17,15 +17,17 @@ Add a new section after the existing ones in `index.html`, and a link in the top
 
 ```html
 <section class="tool">
-  <h2>tool-name</h2>
-  <div>
-    <p>One or two sentences describing what the tool does.</p>
-    <p class="reads">What it takes as input</p>
-    <a class="open" href="https://your-tool.yoda.cc">Open tool-name</a>
-  </div>
+  <h2><a href="https://your-tool.yoda.cc">tool-name</a></h2>
+  <p>One sentence describing what the tool shows.</p>
 </section>
 ```
 
+## Dependency tree
+
+The drawing is an inline SVG of the real npm dependencies of `express` 5.3.0, resolved on 25 December 2026 the way npm does it: the version tagged `latest` if it fits the range, otherwise the highest that fits. It is a snapshot and does not update itself. Each package appears once, under the first package that brings it in at the shallowest level.
+
+A package's `<g>` contains the packages it brought in, so hovering one highlights the chain above it with CSS alone. If you redraw it, update the counts in the headline, the intro and the caption, and the version and date in the caption.
+
 ## Design
 
-Shares its stylesheet, light and dark themes and top bar with depsview and brewview. The theme colours are at the top of `shared/style.css`; the landing page's own rules are in its "Landing page" section.
+Shares its stylesheet, light and dark themes and top bar with depsview and brewview. The theme colours are at the top of `shared/style.css`; the landing page's own rules are in its "Landing page" section. The tree's opening animation is off for visitors who prefer reduced motion.
