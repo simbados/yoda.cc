@@ -6,7 +6,7 @@
     <title>Homebrew Dependency Viewer — brewview</title>
     <meta
       name="description"
-      content="Resolve the full transitive dependency tree of any Homebrew formula or cask. See pinned versions, last-updated dates, and yearly install counts."
+      content="Resolve the full transitive dependency tree of any Homebrew formula. See pinned versions, last-updated dates, and yearly install counts."
     />
     <link rel="canonical" href="https://brew.yoda.cc/" />
     <meta property="og:type" content="website" />
@@ -14,13 +14,13 @@
     <meta property="og:title" content="Homebrew Dependency Viewer — brewview" />
     <meta
       property="og:description"
-      content="Resolve the full transitive dependency tree of any Homebrew formula or cask. See pinned versions, last-updated dates, and yearly install counts."
+      content="Resolve the full transitive dependency tree of any Homebrew formula. See pinned versions, last-updated dates, and yearly install counts."
     />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="Homebrew Dependency Viewer — brewview" />
     <meta
       name="twitter:description"
-      content="Resolve the full transitive dependency tree of any Homebrew formula or cask. See pinned versions, last-updated dates, and yearly install counts."
+      content="Resolve the full transitive dependency tree of any Homebrew formula. See pinned versions, last-updated dates, and yearly install counts."
     />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="style.css" />
@@ -58,93 +58,107 @@
       }
     </script>
   </head>
-  <body class="pg-tool">
-    <main>
-      <header class="site-header">
-        <div class="header-top">
-          <a class="logo" href="https://yoda.cc">~/yoda</a>
-          <a class="header-crosslink" href="https://deps.yoda.cc">depsview ↗</a>
-          <a
-            href="https://github.com/simbados/yoda.cc/tree/main/brewview"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <img src="github-mark.png" alt="GitHub" class="header-github" />
-          </a>
-        </div>
+  <body class="pg-tool pg-brew">
+    <header class="topbar">
+      <a class="home" href="https://yoda.cc">~/yoda</a>
+      <a href="https://deps.yoda.cc">depsview</a>
+      <a href="https://brew.yoda.cc" aria-current="page">brewview</a>
+      <a
+        class="source"
+        href="https://github.com/simbados/yoda.cc/tree/main/brewview"
+        target="_blank"
+        rel="noopener noreferrer"
+        >GitHub</a
+      >
+    </header>
+
+    <main class="workbench">
+      <form id="form" class="controls" autocomplete="off">
         <h1>Brewview</h1>
-      </header>
-      <p class="tagline">Analyse Homebrew formula dependencies.</p>
-      <p class="tagline-sub">
-        All processing happens in your browser. Data is fetched directly from
-        <code>formulae.brew.sh</code> — no data is sent to any other server.
-      </p>
+        <p class="tagline">
+          See everything a Homebrew formula pulls in, and when each part was last updated.
+        </p>
 
-      <form id="form" autocomplete="off">
-        <div class="brew-input-row">
-          <textarea
-            id="formula-input"
-            spellcheck="false"
-            maxlength="4096"
-            placeholder="ffmpeg, wget, openssl@3&#10;vim \&#10;git&#10;fzf (0.72.0) < 0.73.0"
-          ></textarea>
-          <button id="submit-btn" type="submit">Analyse</button>
-        </div>
-        <div class="option-row">
-          <input id="include-build" type="checkbox" />
-          <label for="include-build">Include build dependencies</label>
+        <label class="field-label" for="formula-input">Formulae or casks</label>
+        <textarea
+          id="formula-input"
+          spellcheck="false"
+          maxlength="4096"
+          placeholder="ffmpeg, wget, openssl@3&#10;vim \&#10;git&#10;fzf (0.72.0) < 0.73.0"
+        ></textarea>
+        <div class="run-row">
+          <button id="submit-btn" class="run" type="submit">Analyse</button>
+          <span class="option-hint"
+            >Separate names with commas or new lines, or paste the output of
+            <code>brew outdated</code></span
+          >
         </div>
 
-        <!-- ── GitHub authentication ───────────────────────────────────────── -->
-        <div class="form-card">
-          <p class="form-card-label">
-            GitHub authentication <span class="form-card-optional">optional</span>
-          </p>
-          <div class="input-row token-row">
-            <input
-              id="token-input"
-              type="password"
-              placeholder="Personal access token"
-              spellcheck="false"
-              autocomplete="off"
-            />
-          </div>
-          <div class="option-row">
-            <input id="remember-token" type="checkbox" />
-            <label for="remember-token"
-              >Remember token <span class="option-hint">· local storage only</span></label
-            >
-          </div>
-          <p class="storage-note" id="storage-note" hidden>
-            Saved in your browser's <strong>local storage</strong> — readable by any JavaScript on
-            this page. Uncheck and submit to remove.
-          </p>
-          <p class="form-card-note">
-            60 req/hr without a token · 5 000 req/hr with one · used only for "Updated" date lookups
-            · token sent only to <code>api.github.com</code>
-          </p>
+        <div class="options">
+          <section>
+            <h2>Options</h2>
+            <div class="option-row">
+              <input id="include-build" type="checkbox" />
+              <label for="include-build">Include build dependencies</label>
+            </div>
+          </section>
+
+          <section>
+            <h2>GitHub token <span class="option-hint">(optional)</span></h2>
+            <label class="field-label" for="token-input">Personal access token</label>
+            <input id="token-input" type="password" spellcheck="false" autocomplete="off" />
+            <div class="option-row">
+              <input id="remember-token" type="checkbox" />
+              <label for="remember-token">Remember in this browser</label>
+            </div>
+            <p class="option-note" id="storage-note" hidden>
+              Saved in your browser's local storage, readable by any JavaScript on this page. Uncheck
+              and submit to remove.
+            </p>
+            <p class="option-note">
+              Used only to look up "Updated" dates. Raises the limit from 60 to 5 000 requests per hour.
+              Sent only to <code>api.github.com</code>.
+            </p>
+          </section>
         </div>
       </form>
 
-      <!-- ── What brewview does (indexable copy) ────────────────────────────── -->
-      <section class="supported">
-        <h2>What brewview does</h2>
-        <p>
-          brewview is a browser-based macOS Homebrew dependency tree viewer: paste any formula or
-          cask and it resolves the full transitive dependency graph, pinned versions, and yearly
-          install counts from <code>formulae.brew.sh</code>, with last-updated dates looked up via
-          the GitHub API.
+      <div id="output" class="output">
+        <div id="error" role="alert" hidden></div>
+        <div id="progress" hidden></div>
+        <div id="results" hidden></div>
+        <p class="legend">
+          <span>Updated within</span>
+          <span class="age-new">7 days</span>
+          <span class="age-fresh">30 days</span>
         </p>
-      </section>
 
-      <p class="note">
-        Install counts are sourced from the Homebrew analytics API and reflect the number of
-        installs over the past 365 days across all versions of the formula.
-      </p>
+        <div class="about">
+          <section>
+            <h2>What brewview shows</h2>
+            <dl>
+              <dt>Dependencies</dt>
+              <dd>The full transitive tree of each formula. Casks are listed without dependencies.</dd>
+              <dt>Version</dt>
+              <dd>The version Homebrew currently installs</dd>
+              <dt>Updated</dt>
+              <dd>The latest release or rebuild published by Homebrew's bot, from the GitHub API</dd>
+              <dt>Installs/year</dt>
+              <dd>Homebrew analytics for the past 365 days, across all versions</dd>
+            </dl>
+          </section>
 
-      <div id="error" hidden></div>
-      <div id="progress" hidden></div>
-      <div id="results" hidden></div>
+          <section>
+            <h2>Where your browser connects</h2>
+            <dl>
+              <dt><code>formulae.brew.sh</code></dt>
+              <dd>Dependencies, versions and install counts</dd>
+              <dt><code>api.github.com</code></dt>
+              <dd>"Updated" dates</dd>
+            </dl>
+          </section>
+        </div>
+      </div>
     </main>
 
     <script type="module" src="app.js"></script>

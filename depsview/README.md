@@ -431,7 +431,7 @@ No color codes are emitted when output is piped or redirected.
 
 ### deps.dev security signals
 
-`--deps-dev` (CLI) or the **deps.dev security signals** checkbox (web UI) checks every resolved package version against the [deps.dev GOSSIP findings API](https://blog.deps.dev/gossip/) (`POST https://api.deps.dev/v3alpha/findingsbatch`). It needs no API key and is off by default because it sends the package names and versions to Google's `api.deps.dev`.
+`--deps-dev` (CLI) or the **deps.dev** checkbox (web UI) checks every resolved package version against the [deps.dev GOSSIP findings API](https://blog.deps.dev/gossip/) (`POST https://api.deps.dev/v3alpha/findingsbatch`). It needs no API key and is off by default because it sends the package names and versions to Google's `api.deps.dev`.
 
 Each package gets one label. When several apply, the most severe is shown with a count (e.g. `vulnerable +1`); hover the label in the web UI or the HTML report to see every finding, the deprecation reason, and the recommended version. The label links to the package version on deps.dev.
 
@@ -525,7 +525,7 @@ node src/main.js <path-or-url> --report                 # writes depsview-report
 node src/main.js <path-or-url> --report=custom-name.html
 ```
 
-Generates a self-contained HTML file (all CSS inlined, no external dependencies) that replicates the terminal table with the same dark theme used by the web UI. The report can be opened directly in a browser, attached to a PR, or shared via email. All flags that affect the terminal table (`--download-stats`, `--socket-key`, etc.) are reflected in the report. The `--report` flag can be combined with `--json` — the JSON goes to stdout and the HTML is written to the file.
+Generates a self-contained HTML file (all CSS inlined, no external dependencies) that replicates the terminal table with a dark theme. The report can be opened directly in a browser, attached to a PR, or shared via email. All flags that affect the terminal table (`--download-stats`, `--socket-key`, etc.) are reflected in the report. The `--report` flag can be combined with `--json` — the JSON goes to stdout and the HTML is written to the file.
 
 Every column header is clickable: click once to sort ascending, click again to toggle descending. The default sort is release date descending (newest first) — or deps.dev severity descending when `--deps-dev` is passed (packages with the same severity are ordered by release date, newest first). String columns (Package, Version) default to ascending on first click; all other columns (dates, counts, Supply Chain score) default to descending.
 
@@ -558,7 +558,7 @@ go run server.go -dir ./web   # serve a different directory
 
 The web UI supports the same GitHub URL formats as the CLI. It links each package to its registry page (PyPI or npmjs.com).
 
-**Python download statistics** — pypistats.org does not emit CORS headers, so the browser cannot call it directly. Tick **Show Python download statistics** before analysing; requests are routed through the same Cloudflare Worker proxy (`socket-proxy.yoda.cc`) used for socket.dev, which adds CORS headers and forwards the response unchanged. The Downloads/mo column appears in the Python section only when this option is enabled.
+**Python download statistics** — pypistats.org does not emit CORS headers, so the browser cannot call it directly. Tick **Python download counts** before analysing; requests are routed through the same Cloudflare Worker proxy (`socket-proxy.yoda.cc`) used for socket.dev, which adds CORS headers and forwards the response unchanged. The Downloads/mo column appears in the Python section only when this option is enabled.
 
 **npm download counts** — the npm "Downloads/mo" column appears automatically with no checkbox. `api.npmjs.org` emits CORS headers, so the browser fetches the counts directly (bulk lookups for unscoped packages; scoped packages show `—` since npm's bulk endpoint does not support them); no proxy or opt-in is needed.
 
@@ -566,7 +566,7 @@ The web UI supports the same GitHub URL formats as the CLI. It links each packag
 
 ### Ecosystem filter
 
-Use the **Ecosystem** segmented control to restrict analysis to a single ecosystem:
+Use the ecosystem buttons (**All**, **npm**, **Python**, **Go**, **Rust**) to restrict analysis to a single ecosystem:
 
 - **All** (default) — auto-detects every ecosystem present in the repository, producing one section per ecosystem.
 - **npm / Python / Go** — skips detection and resolves only the chosen ecosystem, even when files from other ecosystems are present.
@@ -581,23 +581,27 @@ When a specific ecosystem is selected, you can type a package name directly inst
 | Python    | `requests` · `requests>=2.0` · `requests==2.31.0`                                                  |
 | Go        | `github.com/gin-gonic/gin` · `github.com/gin-gonic/gin@v1.9.1` · `golang.org/x/lint/golint@latest` |
 
-Go also accepts lines copied from a `go.mod`, such as `github.com/gin-gonic/gin v1.9.1 // indirect`, one per line. This works in **Paste file contents** as well: there only the listed modules are looked up, while package search also shows their dependencies. In package search, pasted `go.mod` lines on hosts that are not known to be public are listed as skipped and never sent to `proxy.golang.org`; type `module@version` to look one up anyway.
+Go also accepts lines copied from a `go.mod`, such as `github.com/gin-gonic/gin v1.9.1 // indirect`, one per line. This works in **Paste file** as well: there only the listed modules are looked up, while package search also shows their dependencies. In package search, pasted `go.mod` lines on hosts that are not known to be public are listed as skipped and never sent to `proxy.golang.org`; type `module@version` to look one up anyway.
 
 For Go, tool package paths (e.g. `golang.org/x/lint/golint`) are automatically resolved to their containing module root (`golang.org/x/lint`), mirroring what `go install` does.
 
 For **All**, only GitHub URLs are accepted.
 
+### Paste a file
+
+**Paste file** reads one lock file or manifest. Paste its contents, use **Choose file**, or drop the file anywhere on the page. A known file name such as `Cargo.lock` also selects the matching ecosystem. The file is read in your browser and not uploaded; only the package names and versions found in it are sent out, to the registries and to any optional checks you turned on.
+
 ### GitHub token in the web UI
 
-Enter a personal access token in the **GitHub token** field. It is used only for `api.github.com` and never sent elsewhere. Check **Remember token** to persist it in `localStorage`.
+Enter a personal access token in the **GitHub token** field. It is used only for `api.github.com` and never sent elsewhere. Check **Remember in this browser** to persist it in `localStorage`.
 
 ### deps.dev security signals in the web UI
 
-Tick **Check packages for malware, pulled versions, critical vulnerabilities and deprecations** in the _deps.dev security signals_ card. The choice is remembered in `localStorage`. The browser calls `api.deps.dev` directly (no proxy, no key); the request is sent as `text/plain` so it is a CORS "simple request", and `https://api.deps.dev` is in the `connect-src` CSP allowlist in `web/_headers`. When deps.dev signals are shown, results open sorted by deps.dev severity (most severe first), then by release age (newest first) within the same severity; click any column header to re-sort.
+Tick **deps.dev** under _Security checks_. The choice is remembered in `localStorage`. The browser calls `api.deps.dev` directly (no proxy, no key); the request is sent as `text/plain` so it is a CORS "simple request", and `https://api.deps.dev` is in the `connect-src` CSP allowlist in `web/_headers`. When deps.dev signals are shown, results open sorted by deps.dev severity (most severe first), then by release age (newest first) within the same severity; click any column header to re-sort.
 
 ### Socket.dev Supply Chain scores in the web UI
 
-Socket.dev is strictly opt-in: the card only shows a **Use Socket.dev supply-chain scores** checkbox. Ticking it reveals the API key, org slug, proxy consent and "remember" fields; the checkbox state is remembered (including unticking it); if no choice was stored yet, it starts ticked when a key or org slug was saved before. While it is unticked, socket.dev is never called, even if the fields still hold values.
+Socket.dev is strictly opt-in: only a **Socket.dev supply-chain scores** checkbox is shown. Ticking it reveals the API key, org slug, proxy consent and "remember" fields; the checkbox state is remembered (including unticking it); if no choice was stored yet, it starts ticked when a key or org slug was saved before. While it is unticked, socket.dev is never called, even if the fields still hold values.
 
 The socket.dev API does not emit CORS headers, so browser requests must go through a Cloudflare Worker proxy. A minimal proxy lives in the `worker/` directory.
 
@@ -622,7 +626,7 @@ After that, all visitors can use the supply chain feature — they only need the
 
 **Using the feature:**
 
-Tick **Use Socket.dev supply-chain scores**, then enter your Socket.dev API key and organisation slug in the fields that appear. When both are provided and `SOCKET_PROXY_BASE` is set, a Supply Chain column is added to the results table. Check **Remember Socket key and org slug** to persist them in `localStorage`.
+Tick **Socket.dev supply-chain scores**, then enter your Socket.dev API key and organisation slug in the fields that appear. When both are provided and `SOCKET_PROXY_BASE` is set, a Supply Chain column is added to the results table. Check **Remember key and organisation in this browser** to persist them in `localStorage`.
 
 Requests flow: **browser → Cloudflare Worker → api.socket.dev**. The API key is forwarded by the Worker and is never stored in it.
 

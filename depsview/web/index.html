@@ -60,276 +60,248 @@
       }
     </script>
   </head>
-  <body class="pg-tool">
-    <main>
-      <header class="site-header">
-        <div class="header-top">
-          <a class="logo" href="https://yoda.cc">~/yoda</a>
-          <a class="header-crosslink" href="https://brew.yoda.cc">brewview ↗</a>
-          <a
-            href="https://github.com/simbados/yoda.cc/tree/main/depsview"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <img src="github-mark.png" alt="GitHub" class="header-github" />
-          </a>
-        </div>
+  <body class="pg-tool pg-deps">
+    <header class="topbar">
+      <a class="home" href="https://yoda.cc">~/yoda</a>
+      <a href="https://deps.yoda.cc" aria-current="page">depsview</a>
+      <a href="https://brew.yoda.cc">brewview</a>
+      <a
+        class="source"
+        href="https://github.com/simbados/yoda.cc/tree/main/depsview"
+        target="_blank"
+        rel="noopener noreferrer"
+        >GitHub</a
+      >
+    </header>
+
+    <main class="workbench">
+      <form id="form" class="controls" autocomplete="off">
         <h1>Dependency Viewer</h1>
-      </header>
+        <p class="tagline">
+          See every npm, Python, Go and Rust dependency of a project, and how old each release is.
+        </p>
 
-      <p class="tagline">
-        Analyse Python, npm, Go, and Rust dependencies from any public GitHub repository.
-      </p>
-      <p class="tagline-sub">
-        External calls go only to <code>api.github.com</code>, <code>pypi.org</code>,
-        <code>registry.npmjs.org</code>, <code>proxy.golang.org</code>, and <code>crates.io</code>.
-        With deps.dev signals enabled, also to <code>api.deps.dev</code>. With Socket.dev or Python
-        download stats enabled, also to the proxy Worker at <code>socket-proxy.yoda.cc</code>.
-      </p>
+        <div class="picker picker-tabs" role="radiogroup" aria-label="Input source">
+          <label
+            ><input type="radio" name="input-source" value="github" checked /><span>GitHub repo</span></label
+          >
+          <label
+            ><input type="radio" name="input-source" value="packages" /><span>Package names</span></label
+          >
+          <label
+            ><input type="radio" name="input-source" value="paste" /><span>Paste file</span></label
+          >
+        </div>
 
-      <form id="form" autocomplete="off">
-        <!-- ── Main action ─────────────────────────────────────────────────── -->
-        <div class="option-row input-source-row">
-          <span class="option-label">Input source:</span>
-          <div class="ecosystem-picker" role="group" aria-label="Input source">
-            <label class="eco-btn"
-              ><input type="radio" name="input-source" value="github" checked /><span
-                >GitHub repo</span
-              ></label
-            >
-            <label class="eco-btn"
-              ><input type="radio" name="input-source" value="packages" /><span
-                >Package name(s)</span
-              ></label
-            >
-            <label class="eco-btn"
-              ><input type="radio" name="input-source" value="paste" /><span
-                >Paste file contents</span
-              ></label
-            >
+        <div class="picker picker-joined" role="radiogroup" aria-label="Ecosystem">
+          <label id="eco-all-option"
+            ><input type="radio" name="ecosystem" value="all" checked /><span>All</span></label
+          >
+          <label
+            ><input type="radio" name="ecosystem" value="npm" /><span>npm</span></label
+          >
+          <label
+            ><input type="radio" name="ecosystem" value="python" /><span>Python</span></label
+          >
+          <label
+            ><input type="radio" name="ecosystem" value="go" /><span>Go</span></label
+          >
+          <label
+            ><input type="radio" name="ecosystem" value="rust" /><span>Rust</span></label
+          >
+        </div>
+
+        <div id="url-row">
+          <label class="field-label" for="url-input">Repository URL</label>
+          <div class="inline-field">
+            <input
+              id="url-input"
+              type="text"
+              placeholder="https://github.com/owner/repo"
+              spellcheck="false"
+            />
+            <button id="submit-btn" class="run" type="submit">Analyse</button>
           </div>
         </div>
 
-        <div class="option-row ecosystem-row">
-          <span class="option-label">Ecosystem:</span>
-          <div class="ecosystem-picker" role="group" aria-label="Ecosystem filter">
-            <label class="eco-btn" id="eco-all-option"
-              ><input type="radio" name="ecosystem" value="all" checked /><span>All</span></label
-            >
-            <label class="eco-btn"
-              ><input type="radio" name="ecosystem" value="npm" /><span>npm</span></label
-            >
-            <label class="eco-btn"
-              ><input type="radio" name="ecosystem" value="python" /><span>Python</span></label
-            >
-            <label class="eco-btn"
-              ><input type="radio" name="ecosystem" value="go" /><span>Go</span></label
-            >
-            <label class="eco-btn"
-              ><input type="radio" name="ecosystem" value="rust" /><span>Rust</span></label
-            >
-          </div>
-        </div>
-
-        <div class="input-row" id="url-row">
-          <input
-            id="url-input"
-            type="text"
-            placeholder="https://github.com/owner/repo"
-            spellcheck="false"
-          />
-          <button id="submit-btn" type="submit">Analyse</button>
-        </div>
-
-        <div class="pkg-input-row" id="pkg-row" hidden>
+        <div id="pkg-row" hidden>
+          <label class="field-label" for="pkg-input">Packages or repository URL</label>
           <textarea
             id="pkg-input"
             spellcheck="false"
             placeholder="eslint, eslint@9, @babel/core  or  https://github.com/owner/repo"
           ></textarea>
-          <button id="pkg-submit-btn" type="submit">Analyse</button>
+          <div class="run-row">
+            <button id="pkg-submit-btn" class="run" type="submit">Analyse</button>
+          </div>
         </div>
 
-        <div class="pkg-input-row" id="paste-row" hidden>
+        <div id="paste-row" hidden>
+          <label class="field-label" for="paste-input">File contents</label>
           <textarea
             id="paste-input"
             spellcheck="false"
-            placeholder="Paste the contents of package-lock.json, requirements.txt, go.sum, Cargo.toml, etc. — pick the ecosystem above so the format can be detected"
+            placeholder="Paste a package-lock.json, requirements.txt, go.mod, Cargo.toml, … or drop the file here. Pasted text is read as the ecosystem chosen above."
           ></textarea>
-          <button id="paste-submit-btn" type="submit">Analyse</button>
-        </div>
-
-        <div class="option-row">
-          <input id="include-tests" type="checkbox" />
-          <label for="include-tests">Include test &amp; dev dependencies</label>
-        </div>
-
-        <div class="option-row" id="download-stats-row">
-          <input id="download-stats" type="checkbox" />
-          <label for="download-stats"
-            >Show Python download statistics
-            <span class="option-hint">· via pypistats.org proxy</span></label
-          >
-        </div>
-
-        <!-- ── GitHub authentication ───────────────────────────────────────── -->
-        <div class="form-card">
-          <p class="form-card-label">
-            GitHub authentication <span class="form-card-optional">optional</span>
-          </p>
-          <div class="input-row token-row">
-            <input
-              id="token-input"
-              type="password"
-              placeholder="Personal access token"
-              spellcheck="false"
-              autocomplete="off"
-            />
+          <div class="run-row">
+            <button id="paste-submit-btn" class="run" type="submit">Analyse</button>
+            <label class="file-button">Choose file<input id="paste-file" type="file" /></label>
+            <span id="paste-file-name" class="file-name" role="status"></span>
           </div>
-          <div class="option-row">
-            <input id="remember-token" type="checkbox" />
-            <label for="remember-token"
-              >Remember token <span class="option-hint">· local storage only</span></label
-            >
-          </div>
-          <p class="storage-note" id="storage-note" hidden>
-            Saved in your browser's <strong>local storage</strong> — readable by any JavaScript on
-            this page. Uncheck and submit to remove.
-          </p>
-          <p class="form-card-note">
-            60 req/hr without a token · 5 000 req/hr with one · required for private repos · token
-            sent only to <code>api.github.com</code>
-          </p>
         </div>
 
-        <!-- ── deps.dev security signals ──────────────────────────────────── -->
-        <div class="form-card">
-          <p class="form-card-label">
-            deps.dev security signals <span class="form-card-optional">optional</span>
-          </p>
-          <div class="option-row align-top">
-            <input id="depsdev-enable" type="checkbox" />
-            <label for="depsdev-enable"
-              >Check packages for malware, pulled versions, critical vulnerabilities and
-              deprecations <span class="option-hint">· remembered in local storage</span></label
-            >
-          </div>
-          <p class="form-card-note">
-            No key needed · package names and versions are sent to <code>api.deps.dev</code>
-            (Google Open Source Insights) · no finding does not mean a package is safe
-          </p>
-        </div>
-
-        <!-- ── Socket.dev supply chain ─────────────────────────────────────── -->
-        <div class="form-card">
-          <p class="form-card-label">
-            Socket.dev supply chain <span class="form-card-optional">optional</span>
-          </p>
-          <div class="option-row">
-            <input id="socket-enable" type="checkbox" />
-            <label for="socket-enable"
-              >Use Socket.dev supply-chain scores
-              <span class="option-hint">· needs a Socket.dev API key</span></label
-            >
-          </div>
-          <div id="socket-fields" hidden>
-            <div class="input-row token-row">
-              <input
-                id="socket-key-input"
-                type="password"
-                placeholder="API key"
-                spellcheck="false"
-                autocomplete="off"
-              />
+        <div class="options">
+          <section>
+            <h2>Options</h2>
+            <div class="option-row">
+              <input id="include-tests" type="checkbox" />
+              <label for="include-tests">Include test and dev dependencies</label>
             </div>
-            <div class="input-row token-row">
-              <input
-                id="socket-org-input"
-                type="text"
-                placeholder="Org slug"
-                spellcheck="false"
-                autocomplete="off"
-              />
-            </div>
-            <div class="option-row align-top">
-              <input id="socket-proxy-consent" type="checkbox" />
-              <label for="socket-proxy-consent"
-                >I understand my API key is forwarded through the Cloudflare Worker at
-                <code>socket-proxy.yoda.cc</code> to <code>api.socket.dev</code></label
+            <div class="option-row" id="download-stats-row">
+              <input id="download-stats" type="checkbox" />
+              <label for="download-stats"
+                >Python download counts <span class="option-hint">via pypistats.org proxy</span></label
               >
             </div>
+          </section>
+
+          <section>
+            <h2>Security checks <span class="option-hint">(optional)</span></h2>
             <div class="option-row">
-              <input id="remember-socket" type="checkbox" />
-              <label for="remember-socket">Remember key and org</label>
+              <input id="depsdev-enable" type="checkbox" />
+              <label for="depsdev-enable"
+                >deps.dev: malware, pulled versions, critical vulnerabilities, deprecations</label
+              >
             </div>
-            <p class="storage-note" id="socket-storage-note" hidden>
-              Saved in your browser's <strong>local storage</strong>. Your API key is sent only to
-              the configured proxy Worker, which forwards it to <code>api.socket.dev</code>. Uncheck
+            <p class="option-note">
+              Sends package names and versions to <code>api.deps.dev</code> (Google). No key needed. No
+              finding does not mean a package is safe.
+            </p>
+            <div class="option-row">
+              <input id="socket-enable" type="checkbox" />
+              <label for="socket-enable">Socket.dev supply-chain scores, with your own API key</label>
+            </div>
+            <div id="socket-fields" hidden>
+              <label class="field-label" for="socket-key-input">Socket.dev API key</label>
+              <input id="socket-key-input" type="password" spellcheck="false" autocomplete="off" />
+              <label class="field-label" for="socket-org-input">Organisation slug</label>
+              <input id="socket-org-input" type="text" spellcheck="false" autocomplete="off" />
+              <div class="option-row">
+                <input id="socket-proxy-consent" type="checkbox" />
+                <label for="socket-proxy-consent"
+                  >I understand my API key is forwarded through the Cloudflare Worker at
+                  <code>socket-proxy.yoda.cc</code> to <code>api.socket.dev</code></label
+                >
+              </div>
+              <div class="option-row">
+                <input id="remember-socket" type="checkbox" />
+                <label for="remember-socket">Remember key and organisation in this browser</label>
+              </div>
+              <p class="option-note" id="socket-storage-note" hidden>
+                Saved in your browser's local storage. Your API key is sent only to the proxy Worker,
+                which forwards it to <code>api.socket.dev</code>. Uncheck and submit to remove.
+              </p>
+            </div>
+          </section>
+
+          <section>
+            <h2>GitHub token <span class="option-hint">(optional)</span></h2>
+            <label class="field-label" for="token-input">Personal access token</label>
+            <input id="token-input" type="password" spellcheck="false" autocomplete="off" />
+            <div class="option-row">
+              <input id="remember-token" type="checkbox" />
+              <label for="remember-token">Remember in this browser</label>
+            </div>
+            <p class="option-note" id="storage-note" hidden>
+              Saved in your browser's local storage, readable by any JavaScript on this page. Uncheck
               and submit to remove.
             </p>
-          </div>
+            <p class="option-note">
+              Needed for private repos. Raises the limit from 60 to 5 000 requests per hour. Sent only to
+              <code>api.github.com</code>.
+            </p>
+          </section>
         </div>
       </form>
 
-      <!-- ── Supported lock files (indexable copy) ──────────────────────────── -->
-      <section class="supported">
-        <h2>Supported lock files</h2>
-        <p>
-          depsview reads npm lock files (<code>package-lock.json</code>,
-          <code>pnpm-lock.yaml</code>, <code>yarn.lock</code>, <code>bun.lock</code>), Python
-          manifests (<code>requirements.txt</code>, <code>pyproject.toml</code>,
-          <code>setup.cfg</code>, <code>Pipfile</code>), Go modules (<code>go.mod</code>,
-          <code>go.sum</code>), and Rust crates (<code>Cargo.lock</code>, <code>Cargo.toml</code>)
-          straight from any public GitHub repository.
+      <div id="output" class="output">
+        <div id="error" role="alert" hidden></div>
+        <div id="progress" hidden></div>
+        <div id="results" hidden></div>
+        <p class="legend">
+          <span>Released or first published within</span>
+          <span class="age-new">3 days</span>
+          <span class="age-orange">7 days</span>
+          <span class="age-fresh">30 days</span>
         </p>
-      </section>
 
-      <!-- ── How it works ───────────────────────────────────────────────────── -->
-      <details class="info-details">
-        <summary>How it works</summary>
-        <div class="info-details-body">
-          <p class="note">
-            Polyglot repos (e.g. both <code>package.json</code> and <code>go.mod</code>) are
-            resolved per ecosystem and rendered as separate sections, sorted independently.
-          </p>
-          <p class="note">
-            "Paste file contents" analyses one pasted lockfile/manifest at a time for the selected
-            ecosystem — the exact format is auto-detected from the content. A pasted
-            <code>requirements.txt</code> that uses <code>-r other.txt</code> includes cannot
-            resolve those includes (there is no repository to fetch them from); paste each file's
-            contents together instead, or use GitHub URL mode.
-          </p>
-          <p class="note">
-            npm, Go, and Rust packages from private registries are automatically skipped — the count
-            of excluded entries is shown in the results. Python PEP 508 URL requirements (<code
-              >pkg @ https://…</code
-            >) are silently skipped.
-          </p>
-          <p class="note">
-            deps.dev signals add a deps.dev column with one label per package: red
-            <em>malicious</em> / <em>pulled</em>, orange <em>vulnerable</em> (critical only) /
-            <em>low usage</em>, yellow <em>deprecated</em> / <em>new</em> / <em>unknown</em>, green
-            <em>ok</em>. Hover a label for details. Malicious or pulled packages also get a warning
-            above the table.
-          </p>
-          <p class="note">
-            Supply chain scores are optional: tick "Use Socket.dev supply-chain scores" and enter a
-            Socket.dev API key and org slug to add a Supply Chain column. Python download statistics
-            (Downloads/mo column) are fetched via the same proxy Worker at
-            <code>socket-proxy.yoda.cc</code> — enable with the checkbox above.
-          </p>
+        <div class="about">
+          <section>
+            <h2>Supported files</h2>
+            <dl>
+              <dt>npm</dt>
+              <dd>
+                <code>package-lock.json</code>, <code>pnpm-lock.yaml</code>, <code>yarn.lock</code>,
+                <code>bun.lock</code>, <code>package.json</code>
+              </dd>
+              <dt>Python</dt>
+              <dd>
+                <code>requirements.txt</code>, <code>pyproject.toml</code>, <code>setup.cfg</code>,
+                <code>Pipfile</code>
+              </dd>
+              <dt>Go</dt>
+              <dd><code>go.sum</code>, <code>go.mod</code></dd>
+              <dt>Rust</dt>
+              <dd><code>Cargo.lock</code>, <code>Cargo.toml</code></dd>
+            </dl>
+          </section>
+
+          <section>
+            <h2>Where your browser connects</h2>
+            <dl>
+              <dt><code>api.github.com</code></dt>
+              <dd>Reads files from the repository you enter</dd>
+              <dt>
+                <code>registry.npmjs.org</code><br /><code>api.npmjs.org</code><br /><code
+                  >pypi.org</code
+                ><br /><code>proxy.golang.org</code><br /><code>crates.io</code>
+              </dt>
+              <dd>Release dates, versions and download counts, only for the ecosystems in use</dd>
+              <dt><code>api.deps.dev</code></dt>
+              <dd>Only with deps.dev checks on</dd>
+              <dt><code>socket-proxy.yoda.cc</code></dt>
+              <dd>Only with Socket.dev scores or Python download counts on</dd>
+            </dl>
+          </section>
+
+          <details>
+            <summary>How results are put together</summary>
+            <p>
+              A repository with several ecosystems, for example <code>package.json</code> and
+              <code>go.mod</code>, gets one table per ecosystem, each sorted on its own.
+            </p>
+            <p>
+              Paste file reads one file at a time. A pasted <code>requirements.txt</code> cannot
+              follow <code>-r other.txt</code> lines, because there is no repository to fetch them
+              from. Paste the contents of both files together, or use the repository URL.
+            </p>
+            <p>
+              npm, Go and Rust packages from private registries are skipped, and the results say how
+              many. Python URL requirements (<code>pkg @ https://…</code>) are not
+              looked up; those in
+              <code>requirements.txt</code> that point outside PyPI are listed as non-standard sources.
+            </p>
+            <p>
+              deps.dev adds one label per package: <span class="score-bad">malicious</span> or
+              <span class="score-bad">pulled</span>, <span class="age-orange">vulnerable</span>
+              (critical only) or <span class="age-orange">low usage</span>,
+              <span class="score-warn">deprecated</span>, <span class="score-warn">new</span> or
+              <span class="score-warn">unknown</span>, and <span class="score-good">ok</span>. Hover
+              a label for details. Malicious and pulled packages also get a warning above the table.
+            </p>
+          </details>
         </div>
-      </details>
-
-      <p class="legend">
-        <span class="legend-swatch age-new">■</span> Released or first appeared 3 days ago or less
-        &nbsp;&nbsp; <span class="legend-swatch age-orange">■</span> 7 days or less &nbsp;&nbsp;
-        <span class="legend-swatch age-fresh">■</span> 30 days or less
-      </p>
-
-      <div id="error" hidden></div>
-      <div id="progress" hidden></div>
-      <div id="results" hidden></div>
+      </div>
     </main>
 
     <script type="module" src="app.js"></script>

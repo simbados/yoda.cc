@@ -1,31 +1,33 @@
 # yoda
 
-Landing page for the yoda tools collection. Lists all available tools as clickable cards linking to their respective subdomains.
+Landing page for the yoda tools collection. Describes each tool and links to its subdomain.
 
 ## Structure
 
 ```
 yoda/
 ├── index.html   # Single-page listing of all tools
-├── style.css    # Dark theme (shared color palette with all tools)
+├── style.css    # Symlink to shared/style.css
 └── favicon.svg  # Monogram favicon
 ```
 
 ## Adding a project
 
-Add a new `<a class="project-card">` block inside the `.project-grid` in `index.html`:
+Add a new section after the existing ones in `index.html`, and a link in the top bar:
 
 ```html
-<a class="project-card" href="https://your-tool.simbados.com">
-  <div class="project-header">
-    <span class="project-name">tool-name</span>
-    <span class="project-tag">category</span>
-  </div>
-  <p class="project-desc">One or two sentences describing what the tool does.</p>
-  <span class="project-link">Open tool ↗</span>
-</a>
+<section class="tool">
+  <h2><a href="https://your-tool.yoda.cc">tool-name</a></h2>
+  <p>One sentence describing what the tool shows.</p>
+</section>
 ```
+
+## Dependency tree
+
+The drawing is an inline SVG, in a round version and one with rows for phones, of the real npm dependencies of `express` 5.3.0, resolved the way npm does it: the version tagged `latest` if it fits the range, otherwise the highest that fits. It is a snapshot and does not update itself. Each package appears once, under the first package that brings it in at the shallowest level.
+
+A package's `<g class="pkg">` contains its own `<g class="row">` and the packages it brought in, so hovering or tapping a row highlights the chain above it with CSS alone. Rows must not be nested in each other, or taps on phones land on the wrong one. If you redraw it, update both versions, the counts in the headline, the intro and the caption, and the version in the caption.
 
 ## Design
 
-Uses the shared dark theme (`#0f172a` background, `#818cf8` accent) consistent across all tools in the collection. The project grid uses CSS `auto-fill` so new cards reflow automatically without any layout changes.
+Shares its stylesheet, light and dark themes and top bar with depsview and brewview. The theme colours are at the top of `shared/style.css`; the landing page's own rules are in its "Landing page" section. The tree's opening animation is off for visitors who prefer reduced motion.

@@ -75,6 +75,15 @@ const DEPSDEV_CLASS = {
   green: "score-good",
 };
 
+/** Columns whose cells and header are right-aligned so digits line up. */
+const NUMERIC_COLUMNS = new Set([
+  "releaseDate",
+  "firstReleaseDate",
+  "releaseCount",
+  "downloadsLastMonth",
+  "supplyChain",
+]);
+
 // ── Pure utility functions (exported for testing) ─────────────────────────────
 
 /**
@@ -266,6 +275,16 @@ export function detectEcosystems(listing) {
 }
 
 /**
+ * Returns the ecosystem a dependency file belongs to, judged by its name alone.
+ * @param {string} filename - e.g. "Cargo.lock"
+ * @returns {'npm'|'python'|'go'|'rust'|null} null when the name is not a known dependency file
+ */
+export function ecosystemForFilename(filename) {
+  const [ecosystem = null] = detectEcosystems([{ name: filename, type: "file" }]);
+  return ecosystem;
+}
+
+/**
  * Legacy single-ecosystem detection retained for backwards compatibility with
  * older tests. Returns the first detected ecosystem in priority order
  * (npm → go → python) or null when none are found.
@@ -384,7 +403,7 @@ function renderSection(container, cfg) {
   ].filter(Boolean)) {
     const noteEl = document.createElement("p");
     noteEl.className = "note note-warning";
-    noteEl.textContent = `ⓘ ${noteText}`;
+    noteEl.textContent = noteText;
     sectionEl.appendChild(noteEl);
   }
 
@@ -430,6 +449,7 @@ function renderSection(container, cfg) {
     const th = document.createElement("th");
     th.textContent = label;
     th.dataset.col = col;
+    if (NUMERIC_COLUMNS.has(col)) th.classList.add("num");
     if (col === cfg.sortCol) th.classList.add(`th-sort-${cfg.sortDir}`);
     headerRow.appendChild(th);
   }
@@ -455,7 +475,7 @@ function renderSection(container, cfg) {
       continue;
     }
 
-    addCell(tr, pkg.version);
+    addCell(tr, pkg.version).className = "version";
 
     const relCell = addCell(tr, formatDaysAgo(pkg.releaseDate, "unknown"));
     if (pkg.releaseDate) relCell.title = pkg.releaseDate;
@@ -519,6 +539,10 @@ function renderSection(container, cfg) {
       if (tooltip) ddCell.title = tooltip;
       tr.appendChild(ddCell);
     }
+
+    COL_DEFS.forEach(([, col], i) => {
+      if (NUMERIC_COLUMNS.has(col)) tr.cells[i].classList.add("num");
+    });
   }
 
   const tableWrapper = document.createElement("div");
@@ -596,7 +620,7 @@ function renderSectionError(container, ecosystem, message, showHeader) {
   }
   const errorEl = document.createElement("p");
   errorEl.className = "note note-warning";
-  errorEl.textContent = `ⓘ [${ecosystem}] ${message}`;
+  errorEl.textContent = `[${ecosystem}] ${message}`;
   sectionEl.appendChild(errorEl);
   container.appendChild(sectionEl);
 }
@@ -830,6 +854,8 @@ if (typeof document !== "undefined") {
   const pasteInput = document.getElementById("paste-input");
   const pasteRow = document.getElementById("paste-row");
   const pasteSubmitBtn = document.getElementById("paste-submit-btn");
+  const pasteFileInput = document.getElementById("paste-file");
+  const pasteFileName = document.getElementById("paste-file-name");
   const ecoAllOption = document.getElementById("eco-all-option");
   const tokenInput = document.getElementById("token-input");
   const rememberTokenCb = document.getElementById("remember-token");
@@ -849,6 +875,7 @@ if (typeof document !== "undefined") {
   const errorDiv = document.getElementById("error");
   const progressDiv = document.getElementById("progress");
   const resultsDiv = document.getElementById("results");
+  const outputPane = document.getElementById("output");
 
   const TOKEN_STORAGE_KEY = "depsview.github_token";
   const SOCKET_KEY_STORAGE_KEY = "depsview.socket_key";
@@ -1012,10 +1039,71 @@ if (typeof document !== "undefined") {
     progressDiv.scrollTop = progressDiv.scrollHeight;
   }
 
+  /**
+   * Brings the start of the output, which sits below the form, into view.
+   * @returns {void}
+   */
+  function showOutput() {
+    outputPane.scrollIntoView({ block: "start" });
+  }
+
   function showError(message) {
     errorDiv.textContent = message;
     errorDiv.hidden = false;
   }
+
+  /**
+   * Loads a chosen or dropped file into the paste field and, when its name is a
+   * known dependency file, selects the matching ecosystem. The file is only read
+   * locally.
+   * @param {File} file
+   * @returns {Promise<void>}
+   */
+  async function loadPasteFile(file) {
+    errorDiv.hidden = true;
+    try {
+      pasteInput.value = await file.text();
+    } catch (err) {
+      showError(`Could not read ${file.name}: ${err.message}`);
+      showOutput();
+      return;
+    }
+    pasteInput.scrollTop = 0;
+    pasteFileName.textContent = file.name;
+    const ecosystem = ecosystemForFilename(file.name);
+    if (ecosystem) {
+      form.elements["ecosystem"].value = ecosystem;
+      applyRowVisibility();
+    }
+  }
+
+  pasteFileInput.addEventListener("change", async () => {
+    const [file] = pasteFileInput.files;
+    if (file) await loadPasteFile(file);
+    // Cleared so that choosing the same file again fires another change event.
+    pasteFileInput.value = "";
+  });
+  pasteInput.addEventListener("input", () => {
+    pasteFileName.textContent = "";
+  });
+  // Handled on the whole page: a file dropped next to the field would otherwise
+  // replace the page and lose everything typed so far.
+  document.addEventListener("dragover", (e) => {
+    if (pasteRow.hidden || !e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    pasteRow.classList.add("drop-target");
+  });
+  document.addEventListener("dragleave", (e) => {
+    // relatedTarget is null only when the pointer leaves the window.
+    if (!e.relatedTarget) pasteRow.classList.remove("drop-target");
+  });
+  document.addEventListener("drop", async (e) => {
+    pasteRow.classList.remove("drop-target");
+    if (pasteRow.hidden || !e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    const [file] = e.dataTransfer.files;
+    if (file) await loadPasteFile(file);
+  });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1062,6 +1150,7 @@ if (typeof document !== "undefined") {
 
     setGithubToken(token || null);
     setSubmitting(true);
+    showOutput();
 
     try {
       let ecosystems;
@@ -1323,6 +1412,7 @@ if (typeof document !== "undefined") {
       }
 
       resultsDiv.hidden = false;
+      showOutput();
     } catch (err) {
       showError(err.message);
     } finally {

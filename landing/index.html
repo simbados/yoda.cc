@@ -6,7 +6,7 @@
     <title>Yoda — Developer Tools</title>
     <meta
       name="description"
-      content="Open-source developer tools by simbados — dependency analysis for Python, npm, and Go, and a Homebrew dependency viewer with supply chain scores."
+      content="Open-source developer tools by simbados: dependency analysis for npm, Python, Go and Rust projects, and a Homebrew dependency viewer."
     />
     <link rel="canonical" href="https://yoda.cc/" />
     <meta property="og:type" content="website" />
@@ -14,13 +14,13 @@
     <meta property="og:title" content="Yoda — Developer Tools" />
     <meta
       property="og:description"
-      content="Open-source developer tools by simbados — dependency analysis for Python, npm, and Go, and a Homebrew dependency viewer with supply chain scores."
+      content="Open-source developer tools by simbados: dependency analysis for npm, Python, Go and Rust projects, and a Homebrew dependency viewer."
     />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="Yoda — Developer Tools" />
     <meta
       name="twitter:description"
-      content="Open-source developer tools by simbados — dependency analysis for Python, npm, and Go, and a Homebrew dependency viewer with supply chain scores."
+      content="Open-source developer tools by simbados: dependency analysis for npm, Python, Go and Rust projects, and a Homebrew dependency viewer."
     />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="style.css" />
@@ -33,7 +33,7 @@
             "@id": "https://yoda.cc/#website",
             "url": "https://yoda.cc/",
             "name": "Yoda — Developer Tools",
-            "description": "Open-source developer tools by simbados — dependency analysis for Python, npm, and Go, and a Homebrew dependency viewer with supply chain scores.",
+            "description": "Open-source developer tools by simbados: dependency analysis for npm, Python, Go and Rust projects, and a Homebrew dependency viewer.",
             "inLanguage": "en",
             "publisher": { "@id": "https://yoda.cc/#person" }
           },
@@ -53,7 +53,7 @@
                 "position": 1,
                 "url": "https://deps.yoda.cc/",
                 "name": "depsview",
-                "description": "Analyse Python, npm, and Go dependencies from any public GitHub repository."
+                "description": "Analyse npm, Python, Go and Rust dependencies from any public GitHub repository."
               },
               {
                 "@type": "ListItem",
@@ -68,85 +68,248 @@
       }
     </script>
   </head>
-  <body class="pg-landing">
-    <header class="site-header">
-      <div class="container">
-        <a class="logo" href="/">~/yoda</a>
-        <nav class="header-links">
-          <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">portfolio</a>
-          <a href="https://github.com/simbados" target="_blank" rel="noopener noreferrer">github</a>
-        </nav>
-      </div>
+  <body>
+    <header class="topbar">
+      <a class="home" href="/" aria-current="page">~/yoda</a>
+      <a href="https://deps.yoda.cc">depsview</a>
+      <a href="https://brew.yoda.cc">brewview</a>
+      <a
+        class="source"
+        href="https://github.com/simbados/yoda.cc"
+        target="_blank"
+        rel="noopener noreferrer"
+        >GitHub</a
+      >
     </header>
 
-    <main class="container">
-      <section class="hero">
-        <h1>Developer Tools</h1>
-        <p class="tagline">
-          Open-source tools built by
-          <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">simbados</a> —
-          focused on security, transparency, and keeping your data in your browser.
-        </p>
-      </section>
-
-      <section>
-        <p class="section-label">Projects</p>
-        <h2 class="section-heading">What's inside</h2>
-        <p class="section-intro">
-          Two zero-dependency developer tools that run entirely in your browser: a multi-ecosystem
-          dependency analyser for npm, Python, and Go projects, and a macOS Homebrew dependency tree
-          viewer. No installs and no accounts — everything is computed client-side from public
-          registry data.
-        </p>
-        <div class="project-grid">
-          <a class="project-card" href="https://deps.yoda.cc">
-            <div class="project-header">
-              <span class="project-name">depsview</span>
-              <span class="project-tag">dependency analysis</span>
-            </div>
-            <p class="project-desc">
-              Analyse Python, npm, and Go dependencies from any public GitHub repository. See
-              release dates, supply chain security scores (cli), and download statistics (cli) — all
-              in your browser, with no install and no account required.
-            </p>
-            <p class="card-formats">
-              package-lock.json · pnpm-lock.yaml · yarn.lock · bun.lock · requirements.txt ·
-              pyproject.toml · setup.cfg · Pipfile · go.mod · go.sum
-            </p>
-            <span class="project-link">Open tool ↗</span>
-          </a>
-
-          <a class="project-card" href="https://brew.yoda.cc">
-            <div class="project-header">
-              <span class="project-name">brewview</span>
-              <span class="project-tag">homebrew dependencies</span>
-            </div>
-            <p class="project-desc">
-              Resolve the full transitive dependency tree of any Homebrew formula. See pinned
-              versions, last-updated dates, and yearly install counts — fetched directly from
-              formulae.brew.sh in your browser.
-            </p>
-            <p class="card-formats">
-              macOS Homebrew dependency tree viewer · formulae &amp; casks · transitive deps ·
-              install counts
-            </p>
-            <span class="project-link">Open tool ↗</span>
-          </a>
+    <main class="landing">
+      <div class="lead">
+        <div>
+          <h1>You install one package. You get 65.</h1>
+          <p class="intro">
+            Two open-source tools that show you what the other 64 are. They run in your browser, with
+            nothing to install and no account.
+          </p>
         </div>
-      </section>
+
+        <div class="tools">
+          <section class="tool">
+            <h2><a href="https://deps.yoda.cc">depsview</a></h2>
+            <p>
+              Every dependency of an npm, Python, Go or Rust project and how old each release is. It can
+              also check for known malware and critical vulnerabilities.
+            </p>
+          </section>
+
+          <section class="tool pg-brew">
+            <h2><a href="https://brew.yoda.cc">brewview</a></h2>
+            <p>
+              Everything a macOS Homebrew formula pulls in, when each part was last updated and how
+              often it is installed.
+            </p>
+          </section>
+        </div>
+      </div>
+
+      <figure>
+          <svg class="tree tree-round" viewBox="-362 -452 1160 1091" role="group" aria-labelledby="tree-caption">
+            <g class="pkg d1"><path pathLength="1" d="M31.1,21.8L106.5,74.6" />
+              <g class="pkg d2"><path pathLength="1" d="M106.5,74.6C155.6,109 162.1,99.1 213.3,130.4" />
+                <g class="pkg d3"><path pathLength="1" d="M213.3,130.4C260.2,159.1 304.4,18.4 359.3,21.7" /><g class="row" tabindex="-1"><circle cx="359.3" cy="21.7" r="3" /><text transform="translate(359.3 21.7) rotate(3.5)" x="9" dy=".32em">es-errors</text></g></g>
+                <g class="pkg d3"><path pathLength="1" d="M213.3,130.4C260.2,159.1 300.8,50.4 355.1,59.4" /><g class="row" tabindex="-1"><circle cx="355.1" cy="59.4" r="3" /><text transform="translate(355.1 59.4) rotate(9.5)" x="9" dy=".32em">object-inspect</text></g></g>
+                <g class="pkg d3"><path pathLength="1" d="M213.3,130.4C260.2,159.1 293.8,81.7 346.8,96.5" /><g class="row" tabindex="-1"><circle cx="346.8" cy="96.5" r="3" /><text transform="translate(346.8 96.5) rotate(15.5)" x="9" dy=".32em">side-channel-list</text></g></g>
+                <g class="pkg d3"><path pathLength="1" d="M213.3,130.4C260.2,159.1 242,185.6 285.7,219.1" />
+                  <g class="pkg d4"><path pathLength="1" d="M285.7,219.1C342,262.3 401.9,155.6 468.1,181.2" />
+                    <g class="pkg d5"><path pathLength="1" d="M468.1,181.2C532.5,206.1 532.5,206.1 596.8,231.1" /><g class="row" tabindex="-1"><circle cx="596.8" cy="231.1" r="3" /><text transform="translate(596.8 231.1) rotate(21.2)" x="9" dy=".32em">call-bind-apply-helpers</text></g></g>
+                    <g class="row" tabindex="-1"><circle cx="468.1" cy="181.2" r="3" /><text transform="translate(468.1 181.2) rotate(21.2)" x="9" dy=".32em">call-bound</text></g>
+                  </g>
+                  <g class="pkg d4"><path pathLength="1" d="M285.7,219.1C342,262.3 329.8,277.5 384.1,323.2" />
+                    <g class="pkg d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 512.8,251.2 574.8,281.5" /><g class="row" tabindex="-1"><circle cx="574.8" cy="281.5" r="3" /><text transform="translate(574.8 281.5) rotate(26.1)" x="9" dy=".32em">gopd</text></g></g>
+                    <g class="pkg d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 490.7,292 550,327.3" /><g class="row" tabindex="-1"><circle cx="550" cy="327.3" r="3" /><text transform="translate(550 327.3) rotate(30.8)" x="9" dy=".32em">hasown</text></g></g>
+                    <g class="pkg d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 465.3,330.9 521.6,370.9" />
+                      <g class="pkg d6"><path pathLength="1" d="M521.6,370.9C562.3,399.9 562.3,399.9 603,428.9" /><g class="row" tabindex="-1"><circle cx="603" cy="428.9" r="3" /><text transform="translate(603 428.9) rotate(35.4)" x="9" dy=".32em">dunder-proto</text></g></g>
+                      <g class="row" tabindex="-1"><circle cx="521.6" cy="370.9" r="3" /><text transform="translate(521.6 370.9) rotate(35.4)" x="9" dy=".32em">get-proto</text></g>
+                    </g>
+                    <g class="pkg d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 436.9,367.7 489.7,412.1" /><g class="row" tabindex="-1"><circle cx="489.7" cy="412.1" r="3" /><text transform="translate(489.7 412.1) rotate(40.1)" x="9" dy=".32em">has-symbols</text></g></g>
+                    <g class="pkg d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 405.6,402 454.6,450.5" /><g class="row" tabindex="-1"><circle cx="454.6" cy="450.5" r="3" /><text transform="translate(454.6 450.5) rotate(44.7)" x="9" dy=".32em">function-bind</text></g></g>
+                    <g class="pkg d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 371.5,433.6 416.4,486" /><g class="row" tabindex="-1"><circle cx="416.4" cy="486" r="3" /><text transform="translate(416.4 486) rotate(49.4)" x="9" dy=".32em">es-object-atoms</text></g></g>
+                    <g class="pkg d5"><path pathLength="1" d="M384.1,323.2C436.9,367.7 335.1,462.4 375.6,518.2" /><g class="row" tabindex="-1"><circle cx="375.6" cy="518.2" r="3" /><text transform="translate(375.6 518.2) rotate(54.1)" x="9" dy=".32em">math-intrinsics</text></g></g>
+                    <g class="row" tabindex="-1"><circle cx="384.1" cy="323.2" r="3" /><text transform="translate(384.1 323.2) rotate(40.1)" x="9" dy=".32em">get-intrinsic</text></g>
+                  </g>
+                  <g class="row" tabindex="-1"><circle cx="285.7" cy="219.1" r="3" /><text transform="translate(285.7 219.1) rotate(37.5)" x="9" dy=".32em">side-channel-map</text></g>
+                </g>
+                <g class="pkg d3"><path pathLength="1" d="M213.3,130.4C260.2,159.1 155.2,262.6 183.1,309.9" /><g class="row" tabindex="-1"><circle cx="183.1" cy="309.9" r="3" /><text transform="translate(183.1 309.9) rotate(59.4)" x="9" dy=".32em">side-channel-weakmap</text></g></g>
+                <g class="row" tabindex="-1"><circle cx="213.3" cy="130.4" r="3" /><text transform="translate(213.3 130.4) rotate(31.4)" x="9" dy=".32em">side-channel</text></g>
+              </g>
+              <g class="pkg d2"><path pathLength="1" d="M106.5,74.6C155.6,109 77.3,173.6 101.7,228.4" /><g class="row" tabindex="-1"><circle cx="101.7" cy="228.4" r="3" /><text transform="translate(101.7 228.4) rotate(66)" x="9" dy=".32em">es-define-property</text></g></g>
+              <g class="row" tabindex="-1"><circle cx="106.5" cy="74.6" r="3" /><text transform="translate(106.5 74.6) rotate(35)" x="9" dy=".32em">qs</text></g>
+            </g>
+            <g class="pkg d1"><path pathLength="1" d="M10.3,36.6L35.1,125.2" /><g class="row" tabindex="-1"><circle cx="35.1" cy="125.2" r="3" /><text transform="translate(35.1 125.2) rotate(74.3)" x="9" dy=".32em">depd</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M4,37.8L13.8,129.3" /><g class="row" tabindex="-1"><circle cx="13.8" cy="129.3" r="3" /><text transform="translate(13.8 129.3) rotate(83.9)" x="9" dy=".32em">etag</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M-2.3,37.9L-7.8,129.8" />
+              <g class="pkg d2"><path pathLength="1" d="M-7.8,129.8C-11.4,189.7 -11.4,189.7 -15,249.5" /><g class="row" tabindex="-1"><circle cx="-15" cy="249.5" r="3" /><text transform="translate(-15 249.5) rotate(273.4)" x="-9" dy=".32em" text-anchor="end">wrappy</text></g></g>
+              <g class="row" tabindex="-1"><circle cx="-7.8" cy="129.8" r="3" /><text transform="translate(-7.8 129.8) rotate(273.4)" x="-9" dy=".32em" text-anchor="end">once</text></g>
+            </g>
+            <g class="pkg d1"><path pathLength="1" d="M-8.5,37L-29.2,126.7" />
+              <g class="pkg d2"><path pathLength="1" d="M-29.2,126.7C-42.7,185.1 -42.7,185.1 -56.2,243.6" /><g class="row" tabindex="-1"><circle cx="-56.2" cy="243.6" r="3" /><text transform="translate(-56.2 243.6) rotate(283)" x="-9" dy=".32em" text-anchor="end">ms</text></g></g>
+              <g class="row" tabindex="-1"><circle cx="-29.2" cy="126.7" r="3" /><text transform="translate(-29.2 126.7) rotate(283)" x="-9" dy=".32em" text-anchor="end">send</text></g>
+            </g>
+            <g class="pkg d1"><path pathLength="1" d="M-14.6,35.1L-49.8,120.1" /><g class="row" tabindex="-1"><circle cx="-49.8" cy="120.1" r="3" /><text transform="translate(-49.8 120.1) rotate(292.5)" x="-9" dy=".32em" text-anchor="end">vary</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M-20.2,32.2L-69.1,110.1" /><g class="row" tabindex="-1"><circle cx="-69.1" cy="110.1" r="3" /><text transform="translate(-69.1 110.1) rotate(302.1)" x="-9" dy=".32em" text-anchor="end">debug</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M-25.3,28.4L-86.4,97.1" /><g class="row" tabindex="-1"><circle cx="-86.4" cy="97.1" r="3" /><text transform="translate(-86.4 97.1) rotate(311.7)" x="-9" dy=".32em" text-anchor="end">fresh</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M-29.6,23.8L-101.3,81.5" /><g class="row" tabindex="-1"><circle cx="-101.3" cy="81.5" r="3" /><text transform="translate(-101.3 81.5) rotate(321.2)" x="-9" dy=".32em" text-anchor="end">cookie</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M-33.9,17.2L-115.9,58.8" />
+              <g class="pkg d2"><path pathLength="1" d="M-115.9,58.8C-169.4,86 -163.8,96.3 -215.5,126.7" /><g class="row" tabindex="-1"><circle cx="-215.5" cy="126.7" r="3" /><text transform="translate(-215.5 126.7) rotate(329.5)" x="-9" dy=".32em" text-anchor="end">is-promise</text></g></g>
+              <g class="pkg d2"><path pathLength="1" d="M-115.9,58.8C-169.4,86 -174.4,75.3 -229.5,99.1" /><g class="row" tabindex="-1"><circle cx="-229.5" cy="99.1" r="3" /><text transform="translate(-229.5 99.1) rotate(336.7)" x="-9" dy=".32em" text-anchor="end">path-to-regexp</text></g></g>
+              <g class="row" tabindex="-1"><circle cx="-115.9" cy="58.8" r="3" /><text transform="translate(-115.9 58.8) rotate(333.1)" x="-9" dy=".32em" text-anchor="end">router</text></g>
+            </g>
+            <g class="pkg d1"><path pathLength="1" d="M-36.7,9.8L-125.6,33.7" />
+              <g class="pkg d2"><path pathLength="1" d="M-125.6,33.7C-183.5,49.2 -183.5,49.2 -241.5,64.7" /><g class="row" tabindex="-1"><circle cx="-241.5" cy="64.7" r="3" /><text transform="translate(-241.5 64.7) rotate(345)" x="-9" dy=".32em" text-anchor="end">negotiator</text></g></g>
+              <g class="row" tabindex="-1"><circle cx="-125.6" cy="33.7" r="3" /><text transform="translate(-125.6 33.7) rotate(345)" x="-9" dy=".32em" text-anchor="end">accepts</text></g>
+            </g>
+            <g class="pkg d1"><path pathLength="1" d="M-37.8,3.6L-129.4,12.4" />
+              <g class="pkg d2"><path pathLength="1" d="M-129.4,12.4C-189.1,18.1 -189.1,18.1 -248.9,23.8" /><g class="row" tabindex="-1"><circle cx="-248.9" cy="23.8" r="3" /><text transform="translate(-248.9 23.8) rotate(354.5)" x="-9" dy=".32em" text-anchor="end">media-typer</text></g></g>
+              <g class="row" tabindex="-1"><circle cx="-129.4" cy="12.4" r="3" /><text transform="translate(-129.4 12.4) rotate(354.5)" x="-9" dy=".32em" text-anchor="end">type-is</text></g>
+            </g>
+            <g class="pkg d1"><path pathLength="1" d="M-37.9,-2.7L-129.7,-9.3" /><g class="row" tabindex="-1"><circle cx="-129.7" cy="-9.3" r="3" /><text transform="translate(-129.7 -9.3) rotate(364.1)" x="-9" dy=".32em" text-anchor="end">parseurl</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M-36.9,-9L-126.3,-30.7" /><g class="row" tabindex="-1"><circle cx="-126.3" cy="-30.7" r="3" /><text transform="translate(-126.3 -30.7) rotate(373.6)" x="-9" dy=".32em" text-anchor="end">statuses</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M-34.9,-15L-119.5,-51.2" /><g class="row" tabindex="-1"><circle cx="-119.5" cy="-51.2" r="3" /><text transform="translate(-119.5 -51.2) rotate(383.2)" x="-9" dy=".32em" text-anchor="end">encodeurl</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M-32,-20.6L-109.3,-70.3" />
+              <g class="pkg d2"><path pathLength="1" d="M-109.3,-70.3C-159.8,-102.8 -159.8,-102.8 -210.3,-135.3" /><g class="row" tabindex="-1"><circle cx="-210.3" cy="-135.3" r="3" /><text transform="translate(-210.3 -135.3) rotate(392.8)" x="-9" dy=".32em" text-anchor="end">mime-db</text></g></g>
+              <g class="row" tabindex="-1"><circle cx="-109.3" cy="-70.3" r="3" /><text transform="translate(-109.3 -70.3) rotate(392.8)" x="-9" dy=".32em" text-anchor="end">mime-types</text></g>
+            </g>
+            <g class="pkg d1"><path pathLength="1" d="M-27,-26.7L-92.5,-91.4" />
+              <g class="pkg d2"><path pathLength="1" d="M-92.5,-91.4C-135.2,-133.5 -143.2,-124.9 -188.4,-164.3" /><g class="row" tabindex="-1"><circle cx="-188.4" cy="-164.3" r="3" /><text transform="translate(-188.4 -164.3) rotate(401.1)" x="-9" dy=".32em" text-anchor="end">forwarded</text></g></g>
+              <g class="pkg d2"><path pathLength="1" d="M-92.5,-91.4C-135.2,-133.5 -126.6,-141.7 -166.6,-186.4" /><g class="row" tabindex="-1"><circle cx="-166.6" cy="-186.4" r="3" /><text transform="translate(-166.6 -186.4) rotate(408.2)" x="-9" dy=".32em" text-anchor="end">ipaddr.js</text></g></g>
+              <g class="row" tabindex="-1"><circle cx="-92.5" cy="-91.4" r="3" /><text transform="translate(-92.5 -91.4) rotate(404.6)" x="-9" dy=".32em" text-anchor="end">proxy-addr</text></g>
+            </g>
+            <g class="pkg d1"><path pathLength="1" d="M-17.6,-33.7L-60.1,-115.2" />
+              <g class="pkg d2"><path pathLength="1" d="M-60.1,-115.2C-87.9,-168.4 -108.1,-156.3 -142.2,-205.6" /><g class="row" tabindex="-1"><circle cx="-142.2" cy="-205.6" r="3" /><text transform="translate(-142.2 -205.6) rotate(415.3)" x="-9" dy=".32em" text-anchor="end">bytes</text></g></g>
+              <g class="pkg d2"><path pathLength="1" d="M-60.1,-115.2C-87.9,-168.4 -87.9,-168.4 -115.7,-221.6" />
+                <g class="pkg d3"><path pathLength="1" d="M-115.7,-221.6C-141.1,-270.4 -141.1,-270.4 -166.6,-319.2" /><g class="row" tabindex="-1"><circle cx="-166.6" cy="-319.2" r="3" /><text transform="translate(-166.6 -319.2) rotate(422.4)" x="-9" dy=".32em" text-anchor="end">unpipe</text></g></g>
+                <g class="row" tabindex="-1"><circle cx="-115.7" cy="-221.6" r="3" /><text transform="translate(-115.7 -221.6) rotate(422.4)" x="-9" dy=".32em" text-anchor="end">raw-body</text></g>
+              </g>
+              <g class="pkg d2"><path pathLength="1" d="M-60.1,-115.2C-87.9,-168.4 -66.4,-178 -87.3,-234.3" />
+                <g class="pkg d3"><path pathLength="1" d="M-87.3,-234.3C-106.5,-285.8 -106.5,-285.8 -125.7,-337.3" /><g class="row" tabindex="-1"><circle cx="-125.7" cy="-337.3" r="3" /><text transform="translate(-125.7 -337.3) rotate(429.6)" x="-9" dy=".32em" text-anchor="end">safer-buffer</text></g></g>
+                <g class="row" tabindex="-1"><circle cx="-87.3" cy="-234.3" r="3" /><text transform="translate(-87.3 -234.3) rotate(429.6)" x="-9" dy=".32em" text-anchor="end">iconv-lite</text></g>
+              </g>
+              <g class="row" tabindex="-1"><circle cx="-60.1" cy="-115.2" r="3" /><text transform="translate(-60.1 -115.2) rotate(422.4)" x="-9" dy=".32em" text-anchor="end">body-parser</text></g>
+            </g>
+            <g class="pkg d1"><path pathLength="1" d="M-8,-37.2L-27.3,-127.1" /><g class="row" tabindex="-1"><circle cx="-27.3" cy="-127.1" r="3" /><text transform="translate(-27.3 -127.1) rotate(437.9)" x="-9" dy=".32em" text-anchor="end">escape-html</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M2.2,-37.9L7.6,-129.8" />
+              <g class="pkg d2"><path pathLength="1" d="M7.6,-129.8C11.1,-189.7 -12.5,-189.6 -16.4,-249.5" /><g class="row" tabindex="-1"><circle cx="-16.4" cy="-249.5" r="3" /><text transform="translate(-16.4 -249.5) rotate(446.2)" x="-9" dy=".32em" text-anchor="end">inherits</text></g></g>
+              <g class="pkg d2"><path pathLength="1" d="M7.6,-129.8C11.1,-189.7 11.1,-189.7 14.6,-249.6" /><g class="row" tabindex="-1"><circle cx="14.6" cy="-249.6" r="3" /><text transform="translate(14.6 -249.6) rotate(273.3)" x="9" dy=".32em">setprototypeof</text></g></g>
+              <g class="pkg d2"><path pathLength="1" d="M7.6,-129.8C11.1,-189.7 34.5,-186.8 45.4,-245.8" /><g class="row" tabindex="-1"><circle cx="45.4" cy="-245.8" r="3" /><text transform="translate(45.4 -245.8) rotate(280.5)" x="9" dy=".32em">toidentifier</text></g></g>
+              <g class="row" tabindex="-1"><circle cx="7.6" cy="-129.8" r="3" /><text transform="translate(7.6 -129.8) rotate(273.3)" x="9" dy=".32em">http-errors</text></g>
+            </g>
+            <g class="pkg d1"><path pathLength="1" d="M12.2,-36L41.9,-123.1" />
+              <g class="pkg d2"><path pathLength="1" d="M41.9,-123.1C61.2,-179.9 61.2,-179.9 80.6,-236.7" /><g class="row" tabindex="-1"><circle cx="80.6" cy="-236.7" r="3" /><text transform="translate(80.6 -236.7) rotate(288.8)" x="9" dy=".32em">ee-first</text></g></g>
+              <g class="row" tabindex="-1"><circle cx="41.9" cy="-123.1" r="3" /><text transform="translate(41.9 -123.1) rotate(288.8)" x="9" dy=".32em">on-finished</text></g>
+            </g>
+            <g class="pkg d1"><path pathLength="1" d="M18,-33.4L61.7,-114.4" /><g class="row" tabindex="-1"><circle cx="61.7" cy="-114.4" r="3" /><text transform="translate(61.7 -114.4) rotate(298.3)" x="9" dy=".32em">content-type</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M23.3,-30L79.9,-102.6" /><g class="row" tabindex="-1"><circle cx="79.9" cy="-102.6" r="3" /><text transform="translate(79.9 -102.6) rotate(307.9)" x="9" dy=".32em">finalhandler</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M28,-25.7L95.8,-87.9" /><g class="row" tabindex="-1"><circle cx="95.8" cy="-87.9" r="3" /><text transform="translate(95.8 -87.9) rotate(317.5)" x="9" dy=".32em">range-parser</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M31.9,-20.7L109,-70.8" /><g class="row" tabindex="-1"><circle cx="109" cy="-70.8" r="3" /><text transform="translate(109 -70.8) rotate(327)" x="9" dy=".32em">serve-static</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M34.9,-15.1L119.3,-51.7" /><g class="row" tabindex="-1"><circle cx="119.3" cy="-51.7" r="3" /><text transform="translate(119.3 -51.7) rotate(336.6)" x="9" dy=".32em">cookie-signature</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M36.9,-9.1L126.2,-31.2" /><g class="row" tabindex="-1"><circle cx="126.2" cy="-31.2" r="3" /><text transform="translate(126.2 -31.2) rotate(346.1)" x="9" dy=".32em">merge-descriptors</text></g></g>
+            <g class="pkg d1"><path pathLength="1" d="M37.9,-2.9L129.6,-9.8" /><g class="row" tabindex="-1"><circle cx="129.6" cy="-9.8" r="3" /><text transform="translate(129.6 -9.8) rotate(355.7)" x="9" dy=".32em">content-disposition</text></g></g>
+            <circle class="root" r="38" /><text class="root-name" text-anchor="middle" dy=".32em">express</text>
+          </svg>
+          <svg class="tree tree-rows" viewBox="0 0 350 1568" role="group" aria-labelledby="tree-caption">
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,16V40" /><path pathLength="1" d="M12,40H32" /><g class="row" tabindex="-1"><rect y="28" width="350" height="24" /><circle cx="32" cy="40" r="3.5" /><text x="43" y="40" dy=".32em">qs</text></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,40V64" /><path pathLength="1" d="M32,64H52" /><g class="row" tabindex="-1"><rect y="52" width="350" height="24" /><circle cx="52" cy="64" r="3.5" /><text x="63" y="64" dy=".32em">side-channel</text></g>
+                <g class="pkg d3"><path class="trunk" pathLength="1" d="M52,64V88" /><path pathLength="1" d="M52,88H72" /><g class="row" tabindex="-1"><rect y="76" width="350" height="24" /><circle cx="72" cy="88" r="3.5" /><text x="83" y="88" dy=".32em">es-errors</text></g></g>
+                <g class="pkg d3"><path class="trunk" pathLength="1" d="M52,88V112" /><path pathLength="1" d="M52,112H72" /><g class="row" tabindex="-1"><rect y="100" width="350" height="24" /><circle cx="72" cy="112" r="3.5" /><text x="83" y="112" dy=".32em">object-inspect</text></g></g>
+                <g class="pkg d3"><path class="trunk" pathLength="1" d="M52,112V136" /><path pathLength="1" d="M52,136H72" /><g class="row" tabindex="-1"><rect y="124" width="350" height="24" /><circle cx="72" cy="136" r="3.5" /><text x="83" y="136" dy=".32em">side-channel-list</text></g></g>
+                <g class="pkg d3"><path class="trunk" pathLength="1" d="M52,136V160" /><path pathLength="1" d="M52,160H72" /><g class="row" tabindex="-1"><rect y="148" width="350" height="24" /><circle cx="72" cy="160" r="3.5" /><text x="83" y="160" dy=".32em">side-channel-map</text></g>
+                  <g class="pkg d4"><path class="trunk" pathLength="1" d="M72,160V184" /><path pathLength="1" d="M72,184H92" /><g class="row" tabindex="-1"><rect y="172" width="350" height="24" /><circle cx="92" cy="184" r="3.5" /><text x="103" y="184" dy=".32em">call-bound</text></g>
+                    <g class="pkg d5"><path class="trunk" pathLength="1" d="M92,184V208" /><path pathLength="1" d="M92,208H112" /><g class="row" tabindex="-1"><rect y="196" width="350" height="24" /><circle cx="112" cy="208" r="3.5" /><text x="123" y="208" dy=".32em">call-bind-apply-helpers</text></g></g>
+                  </g>
+                  <g class="pkg d4"><path class="trunk" pathLength="1" d="M72,184V232" /><path pathLength="1" d="M72,232H92" /><g class="row" tabindex="-1"><rect y="220" width="350" height="24" /><circle cx="92" cy="232" r="3.5" /><text x="103" y="232" dy=".32em">get-intrinsic</text></g>
+                    <g class="pkg d5"><path class="trunk" pathLength="1" d="M92,232V256" /><path pathLength="1" d="M92,256H112" /><g class="row" tabindex="-1"><rect y="244" width="350" height="24" /><circle cx="112" cy="256" r="3.5" /><text x="123" y="256" dy=".32em">gopd</text></g></g>
+                    <g class="pkg d5"><path class="trunk" pathLength="1" d="M92,256V280" /><path pathLength="1" d="M92,280H112" /><g class="row" tabindex="-1"><rect y="268" width="350" height="24" /><circle cx="112" cy="280" r="3.5" /><text x="123" y="280" dy=".32em">hasown</text></g></g>
+                    <g class="pkg d5"><path class="trunk" pathLength="1" d="M92,280V304" /><path pathLength="1" d="M92,304H112" /><g class="row" tabindex="-1"><rect y="292" width="350" height="24" /><circle cx="112" cy="304" r="3.5" /><text x="123" y="304" dy=".32em">get-proto</text></g>
+                      <g class="pkg d6"><path class="trunk" pathLength="1" d="M112,304V328" /><path pathLength="1" d="M112,328H132" /><g class="row" tabindex="-1"><rect y="316" width="350" height="24" /><circle cx="132" cy="328" r="3.5" /><text x="143" y="328" dy=".32em">dunder-proto</text></g></g>
+                    </g>
+                    <g class="pkg d5"><path class="trunk" pathLength="1" d="M92,304V352" /><path pathLength="1" d="M92,352H112" /><g class="row" tabindex="-1"><rect y="340" width="350" height="24" /><circle cx="112" cy="352" r="3.5" /><text x="123" y="352" dy=".32em">has-symbols</text></g></g>
+                    <g class="pkg d5"><path class="trunk" pathLength="1" d="M92,352V376" /><path pathLength="1" d="M92,376H112" /><g class="row" tabindex="-1"><rect y="364" width="350" height="24" /><circle cx="112" cy="376" r="3.5" /><text x="123" y="376" dy=".32em">function-bind</text></g></g>
+                    <g class="pkg d5"><path class="trunk" pathLength="1" d="M92,376V400" /><path pathLength="1" d="M92,400H112" /><g class="row" tabindex="-1"><rect y="388" width="350" height="24" /><circle cx="112" cy="400" r="3.5" /><text x="123" y="400" dy=".32em">es-object-atoms</text></g></g>
+                    <g class="pkg d5"><path class="trunk" pathLength="1" d="M92,400V424" /><path pathLength="1" d="M92,424H112" /><g class="row" tabindex="-1"><rect y="412" width="350" height="24" /><circle cx="112" cy="424" r="3.5" /><text x="123" y="424" dy=".32em">math-intrinsics</text></g></g>
+                  </g>
+                </g>
+                <g class="pkg d3"><path class="trunk" pathLength="1" d="M52,160V448" /><path pathLength="1" d="M52,448H72" /><g class="row" tabindex="-1"><rect y="436" width="350" height="24" /><circle cx="72" cy="448" r="3.5" /><text x="83" y="448" dy=".32em">side-channel-weakmap</text></g></g>
+              </g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,64V472" /><path pathLength="1" d="M32,472H52" /><g class="row" tabindex="-1"><rect y="460" width="350" height="24" /><circle cx="52" cy="472" r="3.5" /><text x="63" y="472" dy=".32em">es-define-property</text></g></g>
+            </g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,40V496" /><path pathLength="1" d="M12,496H32" /><g class="row" tabindex="-1"><rect y="484" width="350" height="24" /><circle cx="32" cy="496" r="3.5" /><text x="43" y="496" dy=".32em">depd</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,496V520" /><path pathLength="1" d="M12,520H32" /><g class="row" tabindex="-1"><rect y="508" width="350" height="24" /><circle cx="32" cy="520" r="3.5" /><text x="43" y="520" dy=".32em">etag</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,520V544" /><path pathLength="1" d="M12,544H32" /><g class="row" tabindex="-1"><rect y="532" width="350" height="24" /><circle cx="32" cy="544" r="3.5" /><text x="43" y="544" dy=".32em">once</text></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,544V568" /><path pathLength="1" d="M32,568H52" /><g class="row" tabindex="-1"><rect y="556" width="350" height="24" /><circle cx="52" cy="568" r="3.5" /><text x="63" y="568" dy=".32em">wrappy</text></g></g>
+            </g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,544V592" /><path pathLength="1" d="M12,592H32" /><g class="row" tabindex="-1"><rect y="580" width="350" height="24" /><circle cx="32" cy="592" r="3.5" /><text x="43" y="592" dy=".32em">send</text></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,592V616" /><path pathLength="1" d="M32,616H52" /><g class="row" tabindex="-1"><rect y="604" width="350" height="24" /><circle cx="52" cy="616" r="3.5" /><text x="63" y="616" dy=".32em">ms</text></g></g>
+            </g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,592V640" /><path pathLength="1" d="M12,640H32" /><g class="row" tabindex="-1"><rect y="628" width="350" height="24" /><circle cx="32" cy="640" r="3.5" /><text x="43" y="640" dy=".32em">vary</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,640V664" /><path pathLength="1" d="M12,664H32" /><g class="row" tabindex="-1"><rect y="652" width="350" height="24" /><circle cx="32" cy="664" r="3.5" /><text x="43" y="664" dy=".32em">debug</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,664V688" /><path pathLength="1" d="M12,688H32" /><g class="row" tabindex="-1"><rect y="676" width="350" height="24" /><circle cx="32" cy="688" r="3.5" /><text x="43" y="688" dy=".32em">fresh</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,688V712" /><path pathLength="1" d="M12,712H32" /><g class="row" tabindex="-1"><rect y="700" width="350" height="24" /><circle cx="32" cy="712" r="3.5" /><text x="43" y="712" dy=".32em">cookie</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,712V736" /><path pathLength="1" d="M12,736H32" /><g class="row" tabindex="-1"><rect y="724" width="350" height="24" /><circle cx="32" cy="736" r="3.5" /><text x="43" y="736" dy=".32em">router</text></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,736V760" /><path pathLength="1" d="M32,760H52" /><g class="row" tabindex="-1"><rect y="748" width="350" height="24" /><circle cx="52" cy="760" r="3.5" /><text x="63" y="760" dy=".32em">is-promise</text></g></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,760V784" /><path pathLength="1" d="M32,784H52" /><g class="row" tabindex="-1"><rect y="772" width="350" height="24" /><circle cx="52" cy="784" r="3.5" /><text x="63" y="784" dy=".32em">path-to-regexp</text></g></g>
+            </g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,736V808" /><path pathLength="1" d="M12,808H32" /><g class="row" tabindex="-1"><rect y="796" width="350" height="24" /><circle cx="32" cy="808" r="3.5" /><text x="43" y="808" dy=".32em">accepts</text></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,808V832" /><path pathLength="1" d="M32,832H52" /><g class="row" tabindex="-1"><rect y="820" width="350" height="24" /><circle cx="52" cy="832" r="3.5" /><text x="63" y="832" dy=".32em">negotiator</text></g></g>
+            </g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,808V856" /><path pathLength="1" d="M12,856H32" /><g class="row" tabindex="-1"><rect y="844" width="350" height="24" /><circle cx="32" cy="856" r="3.5" /><text x="43" y="856" dy=".32em">type-is</text></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,856V880" /><path pathLength="1" d="M32,880H52" /><g class="row" tabindex="-1"><rect y="868" width="350" height="24" /><circle cx="52" cy="880" r="3.5" /><text x="63" y="880" dy=".32em">media-typer</text></g></g>
+            </g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,856V904" /><path pathLength="1" d="M12,904H32" /><g class="row" tabindex="-1"><rect y="892" width="350" height="24" /><circle cx="32" cy="904" r="3.5" /><text x="43" y="904" dy=".32em">parseurl</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,904V928" /><path pathLength="1" d="M12,928H32" /><g class="row" tabindex="-1"><rect y="916" width="350" height="24" /><circle cx="32" cy="928" r="3.5" /><text x="43" y="928" dy=".32em">statuses</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,928V952" /><path pathLength="1" d="M12,952H32" /><g class="row" tabindex="-1"><rect y="940" width="350" height="24" /><circle cx="32" cy="952" r="3.5" /><text x="43" y="952" dy=".32em">encodeurl</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,952V976" /><path pathLength="1" d="M12,976H32" /><g class="row" tabindex="-1"><rect y="964" width="350" height="24" /><circle cx="32" cy="976" r="3.5" /><text x="43" y="976" dy=".32em">mime-types</text></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,976V1000" /><path pathLength="1" d="M32,1000H52" /><g class="row" tabindex="-1"><rect y="988" width="350" height="24" /><circle cx="52" cy="1000" r="3.5" /><text x="63" y="1000" dy=".32em">mime-db</text></g></g>
+            </g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,976V1024" /><path pathLength="1" d="M12,1024H32" /><g class="row" tabindex="-1"><rect y="1012" width="350" height="24" /><circle cx="32" cy="1024" r="3.5" /><text x="43" y="1024" dy=".32em">proxy-addr</text></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,1024V1048" /><path pathLength="1" d="M32,1048H52" /><g class="row" tabindex="-1"><rect y="1036" width="350" height="24" /><circle cx="52" cy="1048" r="3.5" /><text x="63" y="1048" dy=".32em">forwarded</text></g></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,1048V1072" /><path pathLength="1" d="M32,1072H52" /><g class="row" tabindex="-1"><rect y="1060" width="350" height="24" /><circle cx="52" cy="1072" r="3.5" /><text x="63" y="1072" dy=".32em">ipaddr.js</text></g></g>
+            </g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,1024V1096" /><path pathLength="1" d="M12,1096H32" /><g class="row" tabindex="-1"><rect y="1084" width="350" height="24" /><circle cx="32" cy="1096" r="3.5" /><text x="43" y="1096" dy=".32em">body-parser</text></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,1096V1120" /><path pathLength="1" d="M32,1120H52" /><g class="row" tabindex="-1"><rect y="1108" width="350" height="24" /><circle cx="52" cy="1120" r="3.5" /><text x="63" y="1120" dy=".32em">bytes</text></g></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,1120V1144" /><path pathLength="1" d="M32,1144H52" /><g class="row" tabindex="-1"><rect y="1132" width="350" height="24" /><circle cx="52" cy="1144" r="3.5" /><text x="63" y="1144" dy=".32em">raw-body</text></g>
+                <g class="pkg d3"><path class="trunk" pathLength="1" d="M52,1144V1168" /><path pathLength="1" d="M52,1168H72" /><g class="row" tabindex="-1"><rect y="1156" width="350" height="24" /><circle cx="72" cy="1168" r="3.5" /><text x="83" y="1168" dy=".32em">unpipe</text></g></g>
+              </g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,1144V1192" /><path pathLength="1" d="M32,1192H52" /><g class="row" tabindex="-1"><rect y="1180" width="350" height="24" /><circle cx="52" cy="1192" r="3.5" /><text x="63" y="1192" dy=".32em">iconv-lite</text></g>
+                <g class="pkg d3"><path class="trunk" pathLength="1" d="M52,1192V1216" /><path pathLength="1" d="M52,1216H72" /><g class="row" tabindex="-1"><rect y="1204" width="350" height="24" /><circle cx="72" cy="1216" r="3.5" /><text x="83" y="1216" dy=".32em">safer-buffer</text></g></g>
+              </g>
+            </g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,1096V1240" /><path pathLength="1" d="M12,1240H32" /><g class="row" tabindex="-1"><rect y="1228" width="350" height="24" /><circle cx="32" cy="1240" r="3.5" /><text x="43" y="1240" dy=".32em">escape-html</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,1240V1264" /><path pathLength="1" d="M12,1264H32" /><g class="row" tabindex="-1"><rect y="1252" width="350" height="24" /><circle cx="32" cy="1264" r="3.5" /><text x="43" y="1264" dy=".32em">http-errors</text></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,1264V1288" /><path pathLength="1" d="M32,1288H52" /><g class="row" tabindex="-1"><rect y="1276" width="350" height="24" /><circle cx="52" cy="1288" r="3.5" /><text x="63" y="1288" dy=".32em">inherits</text></g></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,1288V1312" /><path pathLength="1" d="M32,1312H52" /><g class="row" tabindex="-1"><rect y="1300" width="350" height="24" /><circle cx="52" cy="1312" r="3.5" /><text x="63" y="1312" dy=".32em">setprototypeof</text></g></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,1312V1336" /><path pathLength="1" d="M32,1336H52" /><g class="row" tabindex="-1"><rect y="1324" width="350" height="24" /><circle cx="52" cy="1336" r="3.5" /><text x="63" y="1336" dy=".32em">toidentifier</text></g></g>
+            </g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,1264V1360" /><path pathLength="1" d="M12,1360H32" /><g class="row" tabindex="-1"><rect y="1348" width="350" height="24" /><circle cx="32" cy="1360" r="3.5" /><text x="43" y="1360" dy=".32em">on-finished</text></g>
+              <g class="pkg d2"><path class="trunk" pathLength="1" d="M32,1360V1384" /><path pathLength="1" d="M32,1384H52" /><g class="row" tabindex="-1"><rect y="1372" width="350" height="24" /><circle cx="52" cy="1384" r="3.5" /><text x="63" y="1384" dy=".32em">ee-first</text></g></g>
+            </g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,1360V1408" /><path pathLength="1" d="M12,1408H32" /><g class="row" tabindex="-1"><rect y="1396" width="350" height="24" /><circle cx="32" cy="1408" r="3.5" /><text x="43" y="1408" dy=".32em">content-type</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,1408V1432" /><path pathLength="1" d="M12,1432H32" /><g class="row" tabindex="-1"><rect y="1420" width="350" height="24" /><circle cx="32" cy="1432" r="3.5" /><text x="43" y="1432" dy=".32em">finalhandler</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,1432V1456" /><path pathLength="1" d="M12,1456H32" /><g class="row" tabindex="-1"><rect y="1444" width="350" height="24" /><circle cx="32" cy="1456" r="3.5" /><text x="43" y="1456" dy=".32em">range-parser</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,1456V1480" /><path pathLength="1" d="M12,1480H32" /><g class="row" tabindex="-1"><rect y="1468" width="350" height="24" /><circle cx="32" cy="1480" r="3.5" /><text x="43" y="1480" dy=".32em">serve-static</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,1480V1504" /><path pathLength="1" d="M12,1504H32" /><g class="row" tabindex="-1"><rect y="1492" width="350" height="24" /><circle cx="32" cy="1504" r="3.5" /><text x="43" y="1504" dy=".32em">cookie-signature</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,1504V1528" /><path pathLength="1" d="M12,1528H32" /><g class="row" tabindex="-1"><rect y="1516" width="350" height="24" /><circle cx="32" cy="1528" r="3.5" /><text x="43" y="1528" dy=".32em">merge-descriptors</text></g></g>
+            <g class="pkg d1"><path class="trunk" pathLength="1" d="M12,1528V1552" /><path pathLength="1" d="M12,1552H32" /><g class="row" tabindex="-1"><rect y="1540" width="350" height="24" /><circle cx="32" cy="1552" r="3.5" /><text x="43" y="1552" dy=".32em">content-disposition</text></g></g>
+            <circle class="root" cx="12" cy="16" r="7" /><text class="root-label" x="27" y="16" dy=".32em">express</text>
+          </svg>
+        <figcaption>
+          <span id="tree-caption"
+            ><code>express 5.3.0</code> and the 64 packages it brings with it.</span>
+          <span class="hover-hint">Point at or tap one to see what pulled it in.</span>
+        </figcaption>
+      </figure>
     </main>
 
     <footer class="site-footer">
-      <div class="container">
-        <p>
-          built by
-          <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">simbados</a>
-          &nbsp;·&nbsp;
-          <a href="https://github.com/simbados" target="_blank" rel="noopener noreferrer"
-            >github.com/simbados</a
-          >
-        </p>
-      </div>
+      Built by <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">simbados</a>
     </footer>
   </body>
 </html>
