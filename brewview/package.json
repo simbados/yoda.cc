@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "build": "rm web/style.css && cp ../shared/style.css web/style.css"
+    "build": "node ../scripts/build-site.js brewview"
   },
   "engines": {
     "node": "24.22.1"
