@@ -13,6 +13,22 @@ const MAX_PROGRESS_LINES = 200;
 
 // ── Pure utility functions (exported for testing) ─────────────────────────────
 
+/** One-click example inputs shown below the formula box. */
+const BREW_EXAMPLES = Object.freeze({
+  jq: "jq",
+  wget: "wget",
+  "cli-tools": "ripgrep, fd",
+});
+
+/**
+ * Returns the formula input string for a named one-click example, or null if unknown.
+ * @param {string} id - value from a button's `data-example` attribute
+ * @returns {string|null}
+ */
+export function getBrewExample(id) {
+  return Object.hasOwn(BREW_EXAMPLES, id) ? BREW_EXAMPLES[id] : null;
+}
+
 /**
  * Parses a freeform multi-formula input string into an array of lowercase formula names.
  * Supports three input formats:
@@ -281,6 +297,16 @@ if (typeof document !== "undefined") {
       e.preventDefault();
       form.requestSubmit();
     }
+  });
+
+  document.querySelectorAll("[data-example]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (submitBtn.disabled) return;
+      const value = getBrewExample(btn.dataset.example);
+      if (!value) return;
+      formulaInput.value = value;
+      form.requestSubmit();
+    });
   });
 
   /** Lines currently in the progress log, newest last. */

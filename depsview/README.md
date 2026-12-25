@@ -584,6 +584,10 @@ Enter a personal access token in the **GitHub token** field. It is used only for
 
 Tick **deps.dev** under _Security checks_. The choice is remembered in `localStorage`. The browser calls `api.deps.dev` directly (no key); the request is sent as `text/plain` so it is a CORS "simple request", and `https://api.deps.dev` is in the `connect-src` CSP allowlist in `web/_headers`. If deps.dev does not answer for some or all packages, a message above the results says how many were not checked. When deps.dev signals are shown, results open sorted by deps.dev severity (most severe first), then by release age (newest first) within the same severity; click any column header to re-sort.
 
+### One-click examples
+
+Below the input box, example buttons (`express`, `minimist@0.0.8 (with deps.dev)`, `requests`, `expressjs/express`) fill the matching input mode and start a live run. The `minimist@0.0.8` example enables `deps.dev` for that single run only without changing your checkbox or saved preference.
+
 ### Security headers
 
 `web/_headers` sets a deny-by-default Content-Security-Policy with Trusted Types, cross-origin isolation and a Permissions-Policy that turns off every browser feature the page does not use. Because of Trusted Types, code loaded by the web UI must not assign strings to `innerHTML` or similar; use `textContent` and DOM methods. Unknown addresses return `404.html` with status 404, and `/.well-known/security.txt` says how to report a vulnerability. Renew its `Expires` date before 1 December 2027.

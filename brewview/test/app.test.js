@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parseBrewInput, formatDaysAgo } from "../web/app.js";
+import { parseBrewInput, formatDaysAgo, getBrewExample } from "../web/app.js";
 
 describe("parseBrewInput", () => {
   describe("comma-separated input", () => {
@@ -160,5 +160,18 @@ describe("formatDaysAgo", () => {
 
   it("returns the fallback for an unparseable date", () => {
     assert.equal(formatDaysAgo("not-a-date", "fb"), "fb");
+  });
+});
+
+describe("getBrewExample", () => {
+  it("returns formula text for known example ids", () => {
+    assert.equal(getBrewExample("jq"), "jq");
+    assert.equal(getBrewExample("cli-tools"), "ripgrep, fd");
+  });
+
+  it("returns null for unknown or prototype property names", () => {
+    assert.equal(getBrewExample("nonexistent"), null);
+    assert.equal(getBrewExample("toString"), null);
+    assert.equal(getBrewExample("__proto__"), null);
   });
 });

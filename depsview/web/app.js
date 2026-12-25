@@ -44,6 +44,47 @@ import { NPM_LOCK_FILENAMES } from "./src/npm/lockRegistry.js";
 export const ECOSYSTEM_ORDER = ["npm", "python", "go", "rust"];
 
 /**
+ * One-click example presets shown below the input so first-time visitors can
+ * inspect a live dependency tree without hunting for a repo or lock file.
+ */
+const EXAMPLE_PRESETS = Object.freeze({
+  "express-npm": Object.freeze({
+    mode: "packages",
+    ecosystem: "npm",
+    value: "express",
+    depsDev: false,
+  }),
+  "minimist-vuln": Object.freeze({
+    mode: "packages",
+    ecosystem: "npm",
+    value: "minimist@0.0.8",
+    depsDev: true,
+  }),
+  "requests-pypi": Object.freeze({
+    mode: "packages",
+    ecosystem: "python",
+    value: "requests",
+    depsDev: false,
+  }),
+  "express-repo": Object.freeze({
+    mode: "github",
+    ecosystem: "all",
+    value: "https://github.com/expressjs/express",
+    depsDev: false,
+  }),
+});
+
+/**
+ * Returns a fresh copy of a named one-click example preset, or null if unknown.
+ * @param {string} id - value from a button's `data-example` attribute
+ * @returns {{ mode: 'github'|'packages', ecosystem: 'all'|'npm'|'python'|'go'|'rust', value: string, depsDev: boolean }|null}
+ */
+export function getExamplePreset(id) {
+  const preset = Object.hasOwn(EXAMPLE_PRESETS, id) ? EXAMPLE_PRESETS[id] : null;
+  return preset ? { ...preset } : null;
+}
+
+/**
  * Maps the internal ecosystem identifier to the PURL type used for deps.dev lookups.
  * Go modules use 'golang', Python packages use 'pypi', Rust crates use 'cargo'.
  */
@@ -866,6 +907,30 @@ if (typeof document !== "undefined") {
   // Apply the initial state (page load with 'github' input source + 'all' ecosystem pre-selected).
   applyInputSource(form.elements["input-source"].value);
 
+  /** Enables deps.dev for a single example submission without altering the user's checkbox or saved choice. */
+  let oneShotDepsDev = false;
+
+  // One-click examples: fill the matching input, opt into deps.dev for this run
+  // only when the preset explicitly advertises it, and submit.
+  document.querySelectorAll("[data-example]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (submitBtn.disabled) return;
+      const preset = getExamplePreset(btn.dataset.example);
+      if (!preset) return;
+      form.elements["input-source"].value = preset.mode;
+      applyInputSource(preset.mode);
+      form.elements["ecosystem"].value = preset.ecosystem;
+      applyRowVisibility();
+      if (preset.mode === "github" && preset.ecosystem === "all") {
+        urlInput.value = preset.value;
+      } else {
+        pkgInput.value = preset.value;
+      }
+      oneShotDepsDev = preset.depsDev;
+      form.requestSubmit();
+    });
+  });
+
   /** Enables or disables all three submit buttons together. */
   function setSubmitting(disabled) {
     submitBtn.disabled = disabled;
@@ -1022,7 +1087,8 @@ if (typeof document !== "undefined") {
       localStorage.removeItem(TOKEN_STORAGE_KEY);
     }
 
-    const depsDevActive = depsDevEnableCb.checked;
+    const depsDevActive = depsDevEnableCb.checked || oneShotDepsDev;
+    oneShotDepsDev = false;
 
     setGithubToken(token || null);
     setSubmitting(true);

@@ -17,6 +17,7 @@ import {
   detectEcosystems,
   ECOSYSTEM_ORDER,
   ecosystemForFilename,
+  getExamplePreset,
 } from "../web/app.js";
 
 // ── formatNumber ───────────────────────────────────────────────────────────────
@@ -735,5 +736,34 @@ describe("ecosystemForFilename", () => {
   it("returns null for other names", () => {
     assert.equal(ecosystemForFilename("notes.txt"), null);
     assert.equal(ecosystemForFilename(""), null);
+  });
+});
+
+describe("getExamplePreset", () => {
+  it("returns preset configuration for known example ids", () => {
+    assert.deepEqual(getExamplePreset("express-npm"), {
+      mode: "packages",
+      ecosystem: "npm",
+      value: "express",
+      depsDev: false,
+    });
+    assert.deepEqual(getExamplePreset("minimist-vuln"), {
+      mode: "packages",
+      ecosystem: "npm",
+      value: "minimist@0.0.8",
+      depsDev: true,
+    });
+  });
+
+  it("returns a fresh copy so callers cannot mutate the preset table", () => {
+    const first = getExamplePreset("express-npm");
+    first.value = "mutated";
+    assert.equal(getExamplePreset("express-npm").value, "express");
+  });
+
+  it("returns null for unknown or prototype property names", () => {
+    assert.equal(getExamplePreset("nonexistent"), null);
+    assert.equal(getExamplePreset("toString"), null);
+    assert.equal(getExamplePreset("__proto__"), null);
   });
 });
