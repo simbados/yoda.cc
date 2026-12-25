@@ -1,8 +1,8 @@
 /*
   Shared by depsview, brewview (body.pg-tool) and the landing page.
 
-  The tools use two panes on wide screens (controls left, output right) and one
-  column below 960px. Colour carries meaning only: one accent per tool for
+  The tools are one centred column: input, settings in a row below it, then the
+  results. Colour carries meaning only: one accent per tool for
   controls, and status colours in the results table.
 */
 
@@ -27,7 +27,6 @@ html {
 :root {
   color-scheme: light dark;
   --bg: #ffffff;
-  --pane: #f5f6f6;
   --field: #ffffff;
   --line: #dcdfe0;
   --line-strong: #7b8385;
@@ -63,7 +62,6 @@ body {
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #131516;
-    --pane: #1a1d1e;
     --field: #131516;
     --line: #2d3234;
     --line-strong: #6d7678;
@@ -216,43 +214,27 @@ code {
   color: var(--muted);
 }
 
-/* ── Panes ────────────────────────────────────────────────────────────────── */
-.controls {
-  padding: 1.5rem 1.25rem 2rem;
-  background: var(--pane);
-  border-bottom: 1px solid var(--line);
+/* ── Page column ──────────────────────────────────────────────────────────── */
+.workbench {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 4rem;
 }
 
 .output {
-  padding: 1.5rem 1.25rem 3rem;
-  min-width: 0;
+  margin-top: 2.5rem;
+  scroll-margin-top: 1.5rem;
 }
 
 @media (min-width: 960px) {
   .workbench {
-    display: grid;
-    grid-template-columns: 380px minmax(0, 1fr);
-    height: calc(100dvh - var(--bar));
-  }
-
-  .controls,
-  .output {
-    overflow: auto;
-  }
-
-  .controls {
-    border-bottom: 0;
-    border-right: 1px solid var(--line);
-  }
-
-  .output {
-    padding: 1.5rem 2rem 4rem;
+    padding-top: 2.5rem;
   }
 }
 
 /* ── Controls ─────────────────────────────────────────────────────────────── */
 .controls h1 {
-  font-size: 1.375rem;
+  font-size: 1.5rem;
   font-weight: 650;
   line-height: 1.25;
   letter-spacing: -0.015em;
@@ -287,8 +269,72 @@ code {
   resize: vertical;
 }
 
+/* Lock files are long and have long lines, so give them room and no wrapping. */
 #paste-input {
+  height: 50vh;
   min-height: 14rem;
+  overflow: auto;
+  white-space: pre;
+}
+
+/* A placeholder is prose, so it still wraps. */
+#paste-input:placeholder-shown {
+  white-space: pre-wrap;
+}
+
+#paste-row.drop-target textarea {
+  outline: 2px dashed var(--accent);
+  outline-offset: -1px;
+}
+
+.run-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.file-button {
+  position: relative;
+  padding: calc(0.5rem - 1px) 1rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.file-button:hover {
+  background: var(--hover);
+}
+
+.file-button:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.file-button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.file-name {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* A single-line input shares its row with the button. */
+.inline-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.inline-field input {
+  flex: 1 1 18rem;
+  width: auto;
 }
 
 .pg-tool ::placeholder {
@@ -302,9 +348,7 @@ code {
 }
 
 .run {
-  width: 100%;
-  margin-top: 0.625rem;
-  padding: 0.5rem 1rem;
+  padding: 0.5rem 1.5rem;
   border: 0;
   border-radius: 4px;
   background: var(--accent);
@@ -342,7 +386,7 @@ code {
    ecosystem filter as a joined row of choices. */
 .picker {
   display: flex;
-  margin-bottom: 1rem;
+  margin-bottom: 1.25rem;
 }
 
 .picker label {
@@ -371,6 +415,17 @@ code {
   white-space: nowrap;
 }
 
+/* Full width on phones, only as wide as needed elsewhere. */
+@media (min-width: 600px) {
+  .picker label {
+    flex: none;
+  }
+
+  .picker span {
+    padding-inline: 1rem;
+  }
+}
+
 .picker label:hover span {
   color: var(--text);
 }
@@ -382,7 +437,7 @@ code {
 
 @media (max-width: 360px) {
   .topbar {
-    gap: 1rem;
+    gap: 0.75rem;
   }
 
   .picker span {
@@ -463,19 +518,29 @@ code {
   font-size: 13px;
 }
 
-.option-group {
-  margin-top: 1.25rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--line);
+/* Settings sit side by side under the input and stack on narrow screens. */
+.options {
+  display: grid;
+  gap: 1.5rem 2.5rem;
+  margin-top: 2rem;
+  padding: 1.25rem 0 1.5rem;
+  border-block: 1px solid var(--line);
 }
 
-.option-group h2 {
+@media (min-width: 860px) {
+  .options {
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  }
+}
+
+.options h2 {
   font-size: 1rem;
   font-weight: 600;
 }
 
-.option-group .field-label {
-  margin-top: 0.75rem;
+.options .field-label {
+  margin-top: 0.625rem;
+  font-weight: 400;
 }
 
 /* ── Status messages ──────────────────────────────────────────────────────── */
@@ -613,6 +678,14 @@ code {
   font-family: var(--mono);
 }
 
+/* Prerelease and Go pseudo-versions are long enough to widen the table past the
+   page, so they wrap when space runs out. */
+.pg-tool .version {
+  min-width: 8rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .pg-tool td a {
   text-decoration: none;
 }
@@ -651,16 +724,16 @@ code {
   color: var(--green);
 }
 
-/* The output pane scrolls on wide screens, so the header can stick to it. */
-@media (min-width: 960px) {
+/* A scrolling wrapper would trap the sticky header, so it is only dropped where
+   the widest table fits. */
+@media (min-width: 1200px) {
   .table-scroll {
     overflow: visible;
   }
 
   .pg-tool th {
     position: sticky;
-    /* Cancels the pane padding, which sticky offsets are measured from. */
-    top: -1.5rem;
+    top: 0;
   }
 }
 
@@ -674,11 +747,8 @@ code {
     min-width: 9.5rem;
   }
 
-  /* Go pseudo-versions are long enough to push the dates off screen. */
   .pg-tool .version {
     min-width: 5.5rem;
-    white-space: normal;
-    overflow-wrap: anywhere;
   }
 }
 
@@ -723,7 +793,19 @@ code {
 
 /* ── Reference text ───────────────────────────────────────────────────────── */
 .about {
-  max-width: 76ch;
+  display: grid;
+  gap: 2rem 4rem;
+}
+
+@media (min-width: 960px) {
+  .about {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .about details {
+    grid-column: 1 / -1;
+    max-width: 80ch;
+  }
 }
 
 .about h2 {
@@ -732,17 +814,13 @@ code {
   font-weight: 600;
 }
 
-.about section + section,
-.about section + details {
-  margin-top: 2rem;
-}
-
 .about p + p {
   margin-top: 0.75rem;
 }
 
 .about dl {
   display: grid;
+  align-content: start;
   grid-template-columns: max-content minmax(0, 1fr);
   border-top: 1px solid var(--line);
 }

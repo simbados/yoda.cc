@@ -17,6 +17,7 @@ import {
   detectEcosystem,
   detectEcosystems,
   ECOSYSTEM_ORDER,
+  ecosystemForFilename,
 } from "../web/app.js";
 
 // ── formatNumber ───────────────────────────────────────────────────────────────
@@ -772,5 +773,19 @@ describe("collectEnrichmentPackages", () => {
     collectEnrichmentPackages(settled);
     assert.equal(results.size, 1);
     assert.equal(results.get("a"), pkg);
+  });
+});
+
+describe("ecosystemForFilename", () => {
+  it("maps known dependency files to their ecosystem", () => {
+    assert.equal(ecosystemForFilename("package-lock.json"), "npm");
+    assert.equal(ecosystemForFilename("requirements.txt"), "python");
+    assert.equal(ecosystemForFilename("go.mod"), "go");
+    assert.equal(ecosystemForFilename("Cargo.lock"), "rust");
+  });
+
+  it("returns null for other names", () => {
+    assert.equal(ecosystemForFilename("notes.txt"), null);
+    assert.equal(ecosystemForFilename(""), null);
   });
 });

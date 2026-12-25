@@ -587,6 +587,10 @@ For Go, tool package paths (e.g. `golang.org/x/lint/golint`) are automatically r
 
 For **All**, only GitHub URLs are accepted.
 
+### Paste a file
+
+**Paste file** reads one lock file or manifest. Paste its contents, use **Choose file**, or drop the file anywhere on the page. A known file name such as `Cargo.lock` also selects the matching ecosystem. The file is read in your browser and not uploaded; only the package names and versions found in it are sent out, to the registries and to any optional checks you turned on.
+
 ### GitHub token in the web UI
 
 Enter a personal access token in the **GitHub token** field. It is used only for `api.github.com` and never sent elsewhere. Check **Remember in this browser** to persist it in `localStorage`.

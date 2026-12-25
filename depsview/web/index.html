@@ -113,13 +113,15 @@
 
         <div id="url-row">
           <label class="field-label" for="url-input">Repository URL</label>
-          <input
-            id="url-input"
-            type="text"
-            placeholder="https://github.com/owner/repo"
-            spellcheck="false"
-          />
-          <button id="submit-btn" class="run" type="submit">Analyse</button>
+          <div class="inline-field">
+            <input
+              id="url-input"
+              type="text"
+              placeholder="https://github.com/owner/repo"
+              spellcheck="false"
+            />
+            <button id="submit-btn" class="run" type="submit">Analyse</button>
+          </div>
         </div>
 
         <div id="pkg-row" hidden>
@@ -129,7 +131,9 @@
             spellcheck="false"
             placeholder="eslint, eslint@9, @babel/core  or  https://github.com/owner/repo"
           ></textarea>
-          <button id="pkg-submit-btn" class="run" type="submit">Analyse</button>
+          <div class="run-row">
+            <button id="pkg-submit-btn" class="run" type="submit">Analyse</button>
+          </div>
         </div>
 
         <div id="paste-row" hidden>
@@ -137,78 +141,87 @@
           <textarea
             id="paste-input"
             spellcheck="false"
-            placeholder="Paste a package-lock.json, requirements.txt, go.mod, Cargo.toml, … The format is detected for the ecosystem chosen above."
+            placeholder="Paste a package-lock.json, requirements.txt, go.mod, Cargo.toml, … or drop the file here. Pasted text is read as the ecosystem chosen above."
           ></textarea>
-          <button id="paste-submit-btn" class="run" type="submit">Analyse</button>
+          <div class="run-row">
+            <button id="paste-submit-btn" class="run" type="submit">Analyse</button>
+            <label class="file-button">Choose file<input id="paste-file" type="file" /></label>
+            <span id="paste-file-name" class="file-name" role="status"></span>
+          </div>
         </div>
 
-        <div class="option-row">
-          <input id="include-tests" type="checkbox" />
-          <label for="include-tests">Include test and dev dependencies</label>
-        </div>
-        <div class="option-row" id="download-stats-row">
-          <input id="download-stats" type="checkbox" />
-          <label for="download-stats"
-            >Python download counts <span class="option-hint">via pypistats.org proxy</span></label
-          >
-        </div>
-
-        <section class="option-group">
-          <h2>Security checks <span class="option-hint">(optional)</span></h2>
-          <div class="option-row">
-            <input id="depsdev-enable" type="checkbox" />
-            <label for="depsdev-enable"
-              >deps.dev: malware, pulled versions, critical vulnerabilities, deprecations</label
-            >
-          </div>
-          <p class="option-note">
-            Sends package names and versions to <code>api.deps.dev</code> (Google). No key needed. No
-            finding does not mean a package is safe.
-          </p>
-          <div class="option-row">
-            <input id="socket-enable" type="checkbox" />
-            <label for="socket-enable">Socket.dev supply-chain scores, with your own API key</label>
-          </div>
-          <div id="socket-fields" hidden>
-            <label class="field-label" for="socket-key-input">Socket.dev API key</label>
-            <input id="socket-key-input" type="password" spellcheck="false" autocomplete="off" />
-            <label class="field-label" for="socket-org-input">Organisation slug</label>
-            <input id="socket-org-input" type="text" spellcheck="false" autocomplete="off" />
+        <div class="options">
+          <section>
+            <h2>Options</h2>
             <div class="option-row">
-              <input id="socket-proxy-consent" type="checkbox" />
-              <label for="socket-proxy-consent"
-                >I understand my API key is forwarded through the Cloudflare Worker at
-                <code>socket-proxy.yoda.cc</code> to <code>api.socket.dev</code></label
+              <input id="include-tests" type="checkbox" />
+              <label for="include-tests">Include test and dev dependencies</label>
+            </div>
+            <div class="option-row" id="download-stats-row">
+              <input id="download-stats" type="checkbox" />
+              <label for="download-stats"
+                >Python download counts <span class="option-hint">via pypistats.org proxy</span></label
               >
             </div>
-            <div class="option-row">
-              <input id="remember-socket" type="checkbox" />
-              <label for="remember-socket">Remember key and organisation in this browser</label>
-            </div>
-            <p class="option-note" id="socket-storage-note" hidden>
-              Saved in your browser's local storage. Your API key is sent only to the proxy Worker,
-              which forwards it to <code>api.socket.dev</code>. Uncheck and submit to remove.
-            </p>
-          </div>
-        </section>
+          </section>
 
-        <section class="option-group">
-          <h2>GitHub token <span class="option-hint">(optional)</span></h2>
-          <label class="field-label" for="token-input">Personal access token</label>
-          <input id="token-input" type="password" spellcheck="false" autocomplete="off" />
-          <div class="option-row">
-            <input id="remember-token" type="checkbox" />
-            <label for="remember-token">Remember in this browser</label>
-          </div>
-          <p class="option-note" id="storage-note" hidden>
-            Saved in your browser's local storage, readable by any JavaScript on this page. Uncheck
-            and submit to remove.
-          </p>
-          <p class="option-note">
-            Needed for private repos. Raises the limit from 60 to 5 000 requests per hour. Sent only to
-            <code>api.github.com</code>.
-          </p>
-        </section>
+          <section>
+            <h2>Security checks <span class="option-hint">(optional)</span></h2>
+            <div class="option-row">
+              <input id="depsdev-enable" type="checkbox" />
+              <label for="depsdev-enable"
+                >deps.dev: malware, pulled versions, critical vulnerabilities, deprecations</label
+              >
+            </div>
+            <p class="option-note">
+              Sends package names and versions to <code>api.deps.dev</code> (Google). No key needed. No
+              finding does not mean a package is safe.
+            </p>
+            <div class="option-row">
+              <input id="socket-enable" type="checkbox" />
+              <label for="socket-enable">Socket.dev supply-chain scores, with your own API key</label>
+            </div>
+            <div id="socket-fields" hidden>
+              <label class="field-label" for="socket-key-input">Socket.dev API key</label>
+              <input id="socket-key-input" type="password" spellcheck="false" autocomplete="off" />
+              <label class="field-label" for="socket-org-input">Organisation slug</label>
+              <input id="socket-org-input" type="text" spellcheck="false" autocomplete="off" />
+              <div class="option-row">
+                <input id="socket-proxy-consent" type="checkbox" />
+                <label for="socket-proxy-consent"
+                  >I understand my API key is forwarded through the Cloudflare Worker at
+                  <code>socket-proxy.yoda.cc</code> to <code>api.socket.dev</code></label
+                >
+              </div>
+              <div class="option-row">
+                <input id="remember-socket" type="checkbox" />
+                <label for="remember-socket">Remember key and organisation in this browser</label>
+              </div>
+              <p class="option-note" id="socket-storage-note" hidden>
+                Saved in your browser's local storage. Your API key is sent only to the proxy Worker,
+                which forwards it to <code>api.socket.dev</code>. Uncheck and submit to remove.
+              </p>
+            </div>
+          </section>
+
+          <section>
+            <h2>GitHub token <span class="option-hint">(optional)</span></h2>
+            <label class="field-label" for="token-input">Personal access token</label>
+            <input id="token-input" type="password" spellcheck="false" autocomplete="off" />
+            <div class="option-row">
+              <input id="remember-token" type="checkbox" />
+              <label for="remember-token">Remember in this browser</label>
+            </div>
+            <p class="option-note" id="storage-note" hidden>
+              Saved in your browser's local storage, readable by any JavaScript on this page. Uncheck
+              and submit to remove.
+            </p>
+            <p class="option-note">
+              Needed for private repos. Raises the limit from 60 to 5 000 requests per hour. Sent only to
+              <code>api.github.com</code>.
+            </p>
+          </section>
+        </div>
       </form>
 
       <div id="output" class="output">

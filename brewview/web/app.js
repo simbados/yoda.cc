@@ -287,12 +287,10 @@ if (typeof document !== "undefined") {
   }
 
   /**
-   * Brings the start of the output into view. On narrow screens it sits below
-   * the whole form; on wide screens it is a pane with its own scroll position.
+   * Brings the start of the output, which sits below the form, into view.
    * @returns {void}
    */
   function showOutput() {
-    outputPane.scrollTop = 0;
     outputPane.scrollIntoView({ block: "start" });
   }
 

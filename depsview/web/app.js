@@ -275,6 +275,16 @@ export function detectEcosystems(listing) {
 }
 
 /**
+ * Returns the ecosystem a dependency file belongs to, judged by its name alone.
+ * @param {string} filename - e.g. "Cargo.lock"
+ * @returns {'npm'|'python'|'go'|'rust'|null} null when the name is not a known dependency file
+ */
+export function ecosystemForFilename(filename) {
+  const [ecosystem = null] = detectEcosystems([{ name: filename, type: "file" }]);
+  return ecosystem;
+}
+
+/**
  * Legacy single-ecosystem detection retained for backwards compatibility with
  * older tests. Returns the first detected ecosystem in priority order
  * (npm → go → python) or null when none are found.
@@ -844,6 +854,8 @@ if (typeof document !== "undefined") {
   const pasteInput = document.getElementById("paste-input");
   const pasteRow = document.getElementById("paste-row");
   const pasteSubmitBtn = document.getElementById("paste-submit-btn");
+  const pasteFileInput = document.getElementById("paste-file");
+  const pasteFileName = document.getElementById("paste-file-name");
   const ecoAllOption = document.getElementById("eco-all-option");
   const tokenInput = document.getElementById("token-input");
   const rememberTokenCb = document.getElementById("remember-token");
@@ -1028,12 +1040,10 @@ if (typeof document !== "undefined") {
   }
 
   /**
-   * Brings the start of the output into view. On narrow screens it sits below
-   * the whole form; on wide screens it is a pane with its own scroll position.
+   * Brings the start of the output, which sits below the form, into view.
    * @returns {void}
    */
   function showOutput() {
-    outputPane.scrollTop = 0;
     outputPane.scrollIntoView({ block: "start" });
   }
 
@@ -1041,6 +1051,59 @@ if (typeof document !== "undefined") {
     errorDiv.textContent = message;
     errorDiv.hidden = false;
   }
+
+  /**
+   * Loads a chosen or dropped file into the paste field and, when its name is a
+   * known dependency file, selects the matching ecosystem. The file is only read
+   * locally.
+   * @param {File} file
+   * @returns {Promise<void>}
+   */
+  async function loadPasteFile(file) {
+    errorDiv.hidden = true;
+    try {
+      pasteInput.value = await file.text();
+    } catch (err) {
+      showError(`Could not read ${file.name}: ${err.message}`);
+      showOutput();
+      return;
+    }
+    pasteInput.scrollTop = 0;
+    pasteFileName.textContent = file.name;
+    const ecosystem = ecosystemForFilename(file.name);
+    if (ecosystem) {
+      form.elements["ecosystem"].value = ecosystem;
+      applyRowVisibility();
+    }
+  }
+
+  pasteFileInput.addEventListener("change", async () => {
+    const [file] = pasteFileInput.files;
+    if (file) await loadPasteFile(file);
+    // Cleared so that choosing the same file again fires another change event.
+    pasteFileInput.value = "";
+  });
+  pasteInput.addEventListener("input", () => {
+    pasteFileName.textContent = "";
+  });
+  // Handled on the whole page: a file dropped next to the field would otherwise
+  // replace the page and lose everything typed so far.
+  document.addEventListener("dragover", (e) => {
+    if (pasteRow.hidden || !e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    pasteRow.classList.add("drop-target");
+  });
+  document.addEventListener("dragleave", (e) => {
+    // relatedTarget is null only when the pointer leaves the window.
+    if (!e.relatedTarget) pasteRow.classList.remove("drop-target");
+  });
+  document.addEventListener("drop", async (e) => {
+    pasteRow.classList.remove("drop-target");
+    if (pasteRow.hidden || !e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    const [file] = e.dataTransfer.files;
+    if (file) await loadPasteFile(file);
+  });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();

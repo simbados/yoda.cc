@@ -86,33 +86,41 @@
           maxlength="4096"
           placeholder="ffmpeg, wget, openssl@3&#10;vim \&#10;git&#10;fzf (0.72.0) < 0.73.0"
         ></textarea>
-        <button id="submit-btn" class="run" type="submit">Analyse</button>
-        <p class="option-note">
-          Separate names with commas or new lines, or paste the output of
-          <code>brew outdated</code>.
-        </p>
-        <div class="option-row">
-          <input id="include-build" type="checkbox" />
-          <label for="include-build">Include build dependencies</label>
+        <div class="run-row">
+          <button id="submit-btn" class="run" type="submit">Analyse</button>
+          <span class="option-hint"
+            >Separate names with commas or new lines, or paste the output of
+            <code>brew outdated</code></span
+          >
         </div>
 
-        <section class="option-group">
-          <h2>GitHub token <span class="option-hint">(optional)</span></h2>
-          <label class="field-label" for="token-input">Personal access token</label>
-          <input id="token-input" type="password" spellcheck="false" autocomplete="off" />
-          <div class="option-row">
-            <input id="remember-token" type="checkbox" />
-            <label for="remember-token">Remember in this browser</label>
-          </div>
-          <p class="option-note" id="storage-note" hidden>
-            Saved in your browser's local storage, readable by any JavaScript on this page. Uncheck
-            and submit to remove.
-          </p>
-          <p class="option-note">
-            Used only to look up "Updated" dates. Raises the limit from 60 to 5 000 requests per hour.
-            Sent only to <code>api.github.com</code>.
-          </p>
-        </section>
+        <div class="options">
+          <section>
+            <h2>Options</h2>
+            <div class="option-row">
+              <input id="include-build" type="checkbox" />
+              <label for="include-build">Include build dependencies</label>
+            </div>
+          </section>
+
+          <section>
+            <h2>GitHub token <span class="option-hint">(optional)</span></h2>
+            <label class="field-label" for="token-input">Personal access token</label>
+            <input id="token-input" type="password" spellcheck="false" autocomplete="off" />
+            <div class="option-row">
+              <input id="remember-token" type="checkbox" />
+              <label for="remember-token">Remember in this browser</label>
+            </div>
+            <p class="option-note" id="storage-note" hidden>
+              Saved in your browser's local storage, readable by any JavaScript on this page. Uncheck
+              and submit to remove.
+            </p>
+            <p class="option-note">
+              Used only to look up "Updated" dates. Raises the limit from 60 to 5 000 requests per hour.
+              Sent only to <code>api.github.com</code>.
+            </p>
+          </section>
+        </div>
       </form>
 
       <div id="output" class="output">
