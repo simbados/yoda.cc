@@ -24,9 +24,9 @@ Add a new section after the existing ones in `index.html`, and a link in the top
 
 ## Dependency tree
 
-The drawing is an inline SVG of the real npm dependencies of `express` 5.3.0, resolved on 25 December 2026 the way npm does it: the version tagged `latest` if it fits the range, otherwise the highest that fits. It is a snapshot and does not update itself. Each package appears once, under the first package that brings it in at the shallowest level.
+The drawing is an inline SVG, in a round version and one with rows for phones, of the real npm dependencies of `express` 5.3.0, resolved the way npm does it: the version tagged `latest` if it fits the range, otherwise the highest that fits. It is a snapshot and does not update itself. Each package appears once, under the first package that brings it in at the shallowest level.
 
-A package's `<g>` contains the packages it brought in, so hovering one highlights the chain above it with CSS alone. If you redraw it, update the counts in the headline, the intro and the caption, and the version and date in the caption.
+A package's `<g class="pkg">` contains its own `<g class="row">` and the packages it brought in, so hovering or tapping a row highlights the chain above it with CSS alone. Rows must not be nested in each other, or taps on phones land on the wrong one. If you redraw it, update both versions, the counts in the headline, the intro and the caption, and the version in the caption.
 
 ## Design
 

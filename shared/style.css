@@ -150,7 +150,7 @@ code {
   color: var(--muted);
 }
 
-@media (min-width: 1000px) {
+@media (min-width: 1280px) {
   .landing {
     grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
     align-items: center;
@@ -161,6 +161,21 @@ code {
 
   .site-footer {
     padding-inline: 2.5rem;
+  }
+}
+
+/* Between phone and desktop widths the tools sit beside the headline, so the
+   tree below still starts on the first screen. */
+@media (min-width: 720px) and (max-width: 1279px) {
+  .lead {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3rem;
+    align-items: end;
+  }
+
+  .landing .intro {
+    margin-bottom: 0;
   }
 }
 
@@ -228,38 +243,78 @@ code {
 }
 
 /* The dependency tree. Each package's group contains the packages it brought in,
-   so hovering one also matches :hover on every package above it. */
+   so a package lies on the way to the active one when it contains its row. */
 .tree {
   display: block;
   width: 100%;
   font: 14px var(--mono);
+  -webkit-tap-highlight-color: transparent;
 }
 
-@media (min-width: 1000px) {
-  .tree {
-    max-height: 88vh;
-  }
+.pkg {
+  --wire: color-mix(in srgb, var(--accent) 70%, var(--bg));
+  --trunk: var(--wire);
+  --dot: var(--accent);
+  --name: var(--text);
+  --width: 1.25;
+  --trunk-width: var(--width);
+  --weight: 400;
+}
+
+.tree:has(.row:is(:hover, :focus)) .pkg {
+  --wire: var(--line);
+  --dot: var(--line-strong);
+  --name: var(--muted);
+}
+
+/* Tapping focuses a row, for touch screens without a hover state. Hover wins, so
+   only one chain is lit at a time. */
+.tree .pkg:has(.row:hover),
+.tree:not(:has(.row:hover)) .pkg:has(.row:focus) {
+  --wire: var(--accent);
+  --dot: var(--accent);
+  --name: var(--accent);
+  --width: 2.5;
+  --weight: 700;
+}
+
+/* In the rows version siblings share one vertical line, drawn in pieces. Those of
+   earlier siblings are part of the way too. */
+.tree .pkg:has(~ .pkg .row:hover),
+.tree:not(:has(.row:hover)) .pkg:has(~ .pkg .row:focus) {
+  --trunk: var(--accent);
+  --trunk-width: 2.5;
+}
+
+.row {
+  outline: none;
+  cursor: pointer;
 }
 
 .tree path {
   fill: none;
-  stroke: color-mix(in srgb, var(--accent) 70%, var(--bg));
-  stroke-width: 1.25;
+  stroke: var(--wire);
+  stroke-width: var(--width);
   stroke-dasharray: 1;
 }
 
+.tree .trunk {
+  stroke: var(--trunk);
+  stroke-width: var(--trunk-width);
+}
+
 .tree circle {
-  fill: var(--accent);
+  fill: var(--dot, var(--accent));
 }
 
 /* The outline keeps names readable where lines pass behind them. */
 .tree text {
-  fill: var(--text);
+  fill: var(--name, var(--text));
+  font-weight: var(--weight);
   stroke: var(--bg);
   stroke-width: 4;
   stroke-linejoin: round;
   paint-order: stroke;
-  cursor: default;
 }
 
 .tree .root-name {
@@ -268,45 +323,47 @@ code {
   font-weight: 700;
 }
 
-.tree:has(g:hover) g:not(:hover) > path {
-  stroke: var(--line);
-}
-
-.tree:has(g:hover) g:not(:hover) > circle {
-  fill: var(--line-strong);
-}
-
-.tree:has(g:hover) g:not(:hover) > text {
-  fill: var(--muted);
-}
-
-.tree g:hover > path {
-  stroke: var(--accent);
-  stroke-width: 2.5;
-}
-
-.tree g:hover > text {
-  fill: var(--accent);
+.tree .root-label {
   font-weight: 700;
 }
 
-/* Where names would be too small to read, on phones and in a narrow second
-   column, only the shape remains. */
-@media (max-width: 719px), (min-width: 1000px) and (max-width: 1199px) {
-  .tree text {
-    visibility: hidden;
-  }
+/* Makes the whole row respond, not just the letters. */
+.tree rect {
+  fill: none;
+  pointer-events: all;
+}
 
-  .hover-hint {
+@media (min-width: 1280px) {
+  .tree {
+    max-height: 88vh;
+  }
+}
+
+/* Below 900px names in the round tree would be too small to read, so the same tree
+   is drawn as rows. It is long, so the hint goes above it. */
+.tree-rows {
+  display: none;
+  max-width: 420px;
+}
+
+@media (max-width: 899px) {
+  .tree-round {
     display: none;
   }
 
-  .tree path {
-    stroke-width: 2.5;
+  .tree-rows {
+    display: block;
   }
 
-  .tree g circle {
-    r: 6px;
+  .landing figure {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 1.25rem;
+  }
+
+  .landing figcaption {
+    margin: 0;
+    text-align: left;
   }
 }
 
@@ -316,28 +373,32 @@ code {
     animation: draw 0.5s ease-out backwards;
   }
 
-  .tree g circle,
-  .tree g text {
+  .tree .row {
     animation: appear 0.4s ease-out 0.3s backwards;
   }
 
-  .tree .d2 > * {
+  .tree .d2 > path,
+  .tree .d2 > .row {
     animation-delay: 0.35s;
   }
 
-  .tree .d3 > * {
+  .tree .d3 > path,
+  .tree .d3 > .row {
     animation-delay: 0.6s;
   }
 
-  .tree .d4 > * {
+  .tree .d4 > path,
+  .tree .d4 > .row {
     animation-delay: 0.85s;
   }
 
-  .tree .d5 > * {
+  .tree .d5 > path,
+  .tree .d5 > .row {
     animation-delay: 1.1s;
   }
 
-  .tree .d6 > * {
+  .tree .d6 > path,
+  .tree .d6 > .row {
     animation-delay: 1.35s;
   }
 }
