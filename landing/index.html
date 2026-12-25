@@ -6,7 +6,7 @@
     <title>Yoda — Developer Tools</title>
     <meta
       name="description"
-      content="Open-source developer tools by simbados — dependency analysis for Python, npm, and Go, and a Homebrew dependency viewer with supply chain scores."
+      content="Open-source developer tools by simbados: dependency analysis for npm, Python, Go and Rust projects, and a Homebrew dependency viewer."
     />
     <link rel="canonical" href="https://yoda.cc/" />
     <meta property="og:type" content="website" />
@@ -14,13 +14,13 @@
     <meta property="og:title" content="Yoda — Developer Tools" />
     <meta
       property="og:description"
-      content="Open-source developer tools by simbados — dependency analysis for Python, npm, and Go, and a Homebrew dependency viewer with supply chain scores."
+      content="Open-source developer tools by simbados: dependency analysis for npm, Python, Go and Rust projects, and a Homebrew dependency viewer."
     />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="Yoda — Developer Tools" />
     <meta
       name="twitter:description"
-      content="Open-source developer tools by simbados — dependency analysis for Python, npm, and Go, and a Homebrew dependency viewer with supply chain scores."
+      content="Open-source developer tools by simbados: dependency analysis for npm, Python, Go and Rust projects, and a Homebrew dependency viewer."
     />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="style.css" />
@@ -33,7 +33,7 @@
             "@id": "https://yoda.cc/#website",
             "url": "https://yoda.cc/",
             "name": "Yoda — Developer Tools",
-            "description": "Open-source developer tools by simbados — dependency analysis for Python, npm, and Go, and a Homebrew dependency viewer with supply chain scores.",
+            "description": "Open-source developer tools by simbados: dependency analysis for npm, Python, Go and Rust projects, and a Homebrew dependency viewer.",
             "inLanguage": "en",
             "publisher": { "@id": "https://yoda.cc/#person" }
           },
@@ -53,7 +53,7 @@
                 "position": 1,
                 "url": "https://deps.yoda.cc/",
                 "name": "depsview",
-                "description": "Analyse Python, npm, and Go dependencies from any public GitHub repository."
+                "description": "Analyse npm, Python, Go and Rust dependencies from any public GitHub repository."
               },
               {
                 "@type": "ListItem",
@@ -68,85 +68,64 @@
       }
     </script>
   </head>
-  <body class="pg-landing">
-    <header class="site-header">
-      <div class="container">
-        <a class="logo" href="/">~/yoda</a>
-        <nav class="header-links">
-          <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">portfolio</a>
-          <a href="https://github.com/simbados" target="_blank" rel="noopener noreferrer">github</a>
-        </nav>
-      </div>
+  <body>
+    <header class="topbar">
+      <a class="home" href="/" aria-current="page">~/yoda</a>
+      <a href="https://deps.yoda.cc">depsview</a>
+      <a href="https://brew.yoda.cc">brewview</a>
+      <a
+        class="source"
+        href="https://github.com/simbados/yoda.cc"
+        target="_blank"
+        rel="noopener noreferrer"
+        >GitHub</a
+      >
     </header>
 
-    <main class="container">
-      <section class="hero">
-        <h1>Developer Tools</h1>
-        <p class="tagline">
-          Open-source tools built by
-          <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">simbados</a> —
-          focused on security, transparency, and keeping your data in your browser.
-        </p>
-      </section>
+    <main class="landing">
+      <h1>Developer Tools</h1>
+      <p class="intro">
+        Two open-source tools for seeing what your software depends on. They run in your browser and
+        read public registries directly. Nothing to install, no account needed.
+      </p>
 
-      <section>
-        <p class="section-label">Projects</p>
-        <h2 class="section-heading">What's inside</h2>
-        <p class="section-intro">
-          Two zero-dependency developer tools that run entirely in your browser: a multi-ecosystem
-          dependency analyser for npm, Python, and Go projects, and a macOS Homebrew dependency tree
-          viewer. No installs and no accounts — everything is computed client-side from public
-          registry data.
-        </p>
-        <div class="project-grid">
-          <a class="project-card" href="https://deps.yoda.cc">
-            <div class="project-header">
-              <span class="project-name">depsview</span>
-              <span class="project-tag">dependency analysis</span>
-            </div>
-            <p class="project-desc">
-              Analyse Python, npm, and Go dependencies from any public GitHub repository. See
-              release dates, supply chain security scores (cli), and download statistics (cli) — all
-              in your browser, with no install and no account required.
-            </p>
-            <p class="card-formats">
-              package-lock.json · pnpm-lock.yaml · yarn.lock · bun.lock · requirements.txt ·
-              pyproject.toml · setup.cfg · Pipfile · go.mod · go.sum
-            </p>
-            <span class="project-link">Open tool ↗</span>
-          </a>
-
-          <a class="project-card" href="https://brew.yoda.cc">
-            <div class="project-header">
-              <span class="project-name">brewview</span>
-              <span class="project-tag">homebrew dependencies</span>
-            </div>
-            <p class="project-desc">
-              Resolve the full transitive dependency tree of any Homebrew formula. See pinned
-              versions, last-updated dates, and yearly install counts — fetched directly from
-              formulae.brew.sh in your browser.
-            </p>
-            <p class="card-formats">
-              macOS Homebrew dependency tree viewer · formulae &amp; casks · transitive deps ·
-              install counts
-            </p>
-            <span class="project-link">Open tool ↗</span>
-          </a>
+      <section class="tool">
+        <h2>depsview</h2>
+        <div>
+          <p>
+            Lists every dependency of an npm, Python, Go or Rust project, with versions and release
+            dates, plus download counts where the registry offers them. It can also check packages for malware,
+            pulled versions and critical vulnerabilities.
+          </p>
+          <p class="reads">
+            Reads a GitHub repository, package names or a pasted file: <code>package.json</code>,
+            <code>package-lock.json</code>,
+            <code>pnpm-lock.yaml</code>, <code>yarn.lock</code>, <code>bun.lock</code>,
+            <code>requirements.txt</code>, <code>pyproject.toml</code>, <code>setup.cfg</code>,
+            <code>Pipfile</code>, <code>go.sum</code>, <code>go.mod</code>, <code>Cargo.lock</code>,
+            <code>Cargo.toml</code>
+          </p>
+          <a class="open" href="https://deps.yoda.cc">Open depsview</a>
         </div>
       </section>
-    </main>
 
-    <footer class="site-footer">
-      <div class="container">
-        <p>
-          built by
-          <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">simbados</a>
-          &nbsp;·&nbsp;
-          <a href="https://github.com/simbados" target="_blank" rel="noopener noreferrer"
-            >github.com/simbados</a
-          >
-        </p>
-      </div>
-    </footer>
+      <section class="tool pg-brew">
+        <h2>brewview</h2>
+        <div>
+          <p>
+            Lists everything a macOS Homebrew formula pulls in, with versions, last-updated dates and
+            yearly install counts. Casks are listed without their dependencies.
+          </p>
+          <p class="reads">
+            Reads formula and cask names, or the output of <code>brew outdated</code>
+          </p>
+          <a class="open" href="https://brew.yoda.cc">Open brewview</a>
+        </div>
+      </section>
+
+      <footer class="site-footer">
+        Built by <a href="https://simbados.com" target="_blank" rel="noopener noreferrer">simbados</a>
+      </footer>
+    </main>
   </body>
 </html>

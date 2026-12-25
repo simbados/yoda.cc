@@ -1,5 +1,5 @@
 /*
-    Content-Security-Policy: default-src 'none'; script-src 'sha256-CDxkS4bN9GAysLRAGTh7aMBsrf1+HjYuw/Q0ZkAv0gc='; style-src 'self'; img-src 'self'; frame-ancestors 'none'; form-action 'none';
+    Content-Security-Policy: default-src 'none'; script-src 'sha256-vxiIOcATFbVKBNqlj49ctttTF9mCZQExatvC3ogUL6M='; style-src 'self'; img-src 'self'; frame-ancestors 'none'; form-action 'none';
     X-Frame-Options: deny
     X-Content-Type-Options: nosniff
     Referrer-Policy: no-referrer

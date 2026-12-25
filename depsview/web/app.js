@@ -75,6 +75,15 @@ const DEPSDEV_CLASS = {
   green: "score-good",
 };
 
+/** Columns whose cells and header are right-aligned so digits line up. */
+const NUMERIC_COLUMNS = new Set([
+  "releaseDate",
+  "firstReleaseDate",
+  "releaseCount",
+  "downloadsLastMonth",
+  "supplyChain",
+]);
+
 // ── Pure utility functions (exported for testing) ─────────────────────────────
 
 /**
@@ -384,7 +393,7 @@ function renderSection(container, cfg) {
   ].filter(Boolean)) {
     const noteEl = document.createElement("p");
     noteEl.className = "note note-warning";
-    noteEl.textContent = `ⓘ ${noteText}`;
+    noteEl.textContent = noteText;
     sectionEl.appendChild(noteEl);
   }
 
@@ -430,6 +439,7 @@ function renderSection(container, cfg) {
     const th = document.createElement("th");
     th.textContent = label;
     th.dataset.col = col;
+    if (NUMERIC_COLUMNS.has(col)) th.classList.add("num");
     if (col === cfg.sortCol) th.classList.add(`th-sort-${cfg.sortDir}`);
     headerRow.appendChild(th);
   }
@@ -455,7 +465,7 @@ function renderSection(container, cfg) {
       continue;
     }
 
-    addCell(tr, pkg.version);
+    addCell(tr, pkg.version).className = "version";
 
     const relCell = addCell(tr, formatDaysAgo(pkg.releaseDate, "unknown"));
     if (pkg.releaseDate) relCell.title = pkg.releaseDate;
@@ -519,6 +529,10 @@ function renderSection(container, cfg) {
       if (tooltip) ddCell.title = tooltip;
       tr.appendChild(ddCell);
     }
+
+    COL_DEFS.forEach(([, col], i) => {
+      if (NUMERIC_COLUMNS.has(col)) tr.cells[i].classList.add("num");
+    });
   }
 
   const tableWrapper = document.createElement("div");
@@ -596,7 +610,7 @@ function renderSectionError(container, ecosystem, message, showHeader) {
   }
   const errorEl = document.createElement("p");
   errorEl.className = "note note-warning";
-  errorEl.textContent = `ⓘ [${ecosystem}] ${message}`;
+  errorEl.textContent = `[${ecosystem}] ${message}`;
   sectionEl.appendChild(errorEl);
   container.appendChild(sectionEl);
 }
@@ -849,6 +863,7 @@ if (typeof document !== "undefined") {
   const errorDiv = document.getElementById("error");
   const progressDiv = document.getElementById("progress");
   const resultsDiv = document.getElementById("results");
+  const outputPane = document.getElementById("output");
 
   const TOKEN_STORAGE_KEY = "depsview.github_token";
   const SOCKET_KEY_STORAGE_KEY = "depsview.socket_key";
@@ -1012,6 +1027,16 @@ if (typeof document !== "undefined") {
     progressDiv.scrollTop = progressDiv.scrollHeight;
   }
 
+  /**
+   * Brings the start of the output into view. On narrow screens it sits below
+   * the whole form; on wide screens it is a pane with its own scroll position.
+   * @returns {void}
+   */
+  function showOutput() {
+    outputPane.scrollTop = 0;
+    outputPane.scrollIntoView({ block: "start" });
+  }
+
   function showError(message) {
     errorDiv.textContent = message;
     errorDiv.hidden = false;
@@ -1062,6 +1087,7 @@ if (typeof document !== "undefined") {
 
     setGithubToken(token || null);
     setSubmitting(true);
+    showOutput();
 
     try {
       let ecosystems;
@@ -1323,6 +1349,7 @@ if (typeof document !== "undefined") {
       }
 
       resultsDiv.hidden = false;
+      showOutput();
     } catch (err) {
       showError(err.message);
     } finally {

@@ -115,6 +115,9 @@ export function sortResultsBy(resultsMap, column, direction) {
   });
 }
 
+/** Columns whose cells and header are right-aligned so digits line up. */
+const NUMERIC_COLUMNS = new Set(["updatedAt", "installs365"]);
+
 // ── DOM helpers ───────────────────────────────────────────────────────────────
 
 /**
@@ -180,6 +183,7 @@ function renderResults(container, sorted) {
     const th = document.createElement("th");
     th.textContent = label;
     th.dataset.col = col;
+    if (NUMERIC_COLUMNS.has(col)) th.classList.add("num");
     headerRow.appendChild(th);
   }
 
@@ -213,12 +217,16 @@ function renderResults(container, sorted) {
       continue;
     }
 
-    addCell(tr, pkg.version);
+    addCell(tr, pkg.version).className = "version";
     const updatedCell = addCell(tr, formatDaysAgo(pkg.updatedAt, "–"));
     if (pkg.updatedAt) updatedCell.title = pkg.updatedAt;
     if (daysSince(pkg.updatedAt) <= 7) updatedCell.className = "age-new";
     else if (daysSince(pkg.updatedAt) <= 30) updatedCell.className = "age-fresh";
     addCell(tr, formatInstalls(pkg.installs365));
+
+    COL_DEFS.forEach(([, col], i) => {
+      if (NUMERIC_COLUMNS.has(col)) tr.cells[i].classList.add("num");
+    });
   }
 
   const tableScroll = document.createElement("div");
@@ -240,6 +248,7 @@ if (typeof document !== "undefined") {
   const errorDiv = document.getElementById("error");
   const progressDiv = document.getElementById("progress");
   const resultsDiv = document.getElementById("results");
+  const outputPane = document.getElementById("output");
 
   const TOKEN_STORAGE_KEY = "brewview.github_token";
 
@@ -277,6 +286,16 @@ if (typeof document !== "undefined") {
     progressDiv.scrollTop = progressDiv.scrollHeight;
   }
 
+  /**
+   * Brings the start of the output into view. On narrow screens it sits below
+   * the whole form; on wide screens it is a pane with its own scroll position.
+   * @returns {void}
+   */
+  function showOutput() {
+    outputPane.scrollTop = 0;
+    outputPane.scrollIntoView({ block: "start" });
+  }
+
   function showError(message) {
     errorDiv.textContent = message;
     errorDiv.hidden = false;
@@ -291,6 +310,7 @@ if (typeof document !== "undefined") {
     progressDiv.textContent = "";
     resultsDiv.hidden = true;
     resultsDiv.innerHTML = "";
+    showOutput();
 
     const token = tokenInput.value.trim();
     const names = parseBrewInput(formulaInput.value);
@@ -324,7 +344,7 @@ if (typeof document !== "undefined") {
       if (rateLimited) {
         showError(
           'GitHub API rate limit reached — some "Updated" dates could not be fetched. ' +
-            "Add a personal access token above to raise the limit to 5 000 req/hr, or wait for the unauthenticated limit (60/hr) to reset.",
+            "Add a GitHub token to raise the limit to 5 000 req/hr, or wait for the unauthenticated limit (60/hr) to reset.",
         );
       }
 
@@ -351,6 +371,7 @@ if (typeof document !== "undefined") {
       }
 
       rerender();
+      showOutput();
     } catch (err) {
       showError(err.message);
     } finally {
