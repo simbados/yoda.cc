@@ -17,6 +17,7 @@
  * ecosystems are present.
  */
 
+import { countDirect } from "../util/countDirect.js";
 import { domainOf, groupByDomain } from "./nonStandardSources.js";
 import { scoreKey } from "../util/scoreKey.js";
 import { classifyFindings, depsDevCellText, depsDevBannerLines } from "../depsdev/signals.js";
@@ -326,9 +327,7 @@ function formatTable(results, directNames, opts = {}) {
 
   console.log(divider);
   if (directNames.size > 0) {
-    const directCount = rows.filter((r) =>
-      directNames.has(r.name.toLowerCase().replace(/[-_.]+/g, "-")),
-    ).length;
+    const directCount = countDirect(results.values(), directNames);
     const transitiveCount = rows.length - directCount;
     console.log(
       `${rows.length} packages total  (${directCount} direct, ${transitiveCount} transitive)`,

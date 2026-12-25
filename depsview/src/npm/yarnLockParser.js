@@ -19,6 +19,8 @@
  * consistency but has no effect — all installed packages are returned.
  */
 
+import { resolveAlias } from "./parserCore.js";
+
 /**
  * Returns 1 for Yarn Classic or 2 for Yarn Berry.
  * @param {string} content - raw yarn.lock file content
@@ -33,14 +35,15 @@ function getYarnMajorVersion(content) {
 /**
  * Extracts the package name from a Classic specifier like `lodash@^4.17.0` or
  * `"@scope/name@^1.0.0"`. Strips surrounding quotes, then splits on the last `@`.
+ * For an alias such as `my-alias@npm:lodash@^4.17.0` the real name is returned.
  * Returns null when no valid separator is found.
  * @param {string} spec
  * @returns {string|null}
  */
 function parseClassicSpecifier(spec) {
   const s = spec.replace(/^["']|["']$/g, "").trim();
-  const i = s.lastIndexOf("@");
-  return i > 0 ? s.slice(0, i) : null;
+  const i = s.indexOf("@", 1);
+  return i > 0 ? resolveAlias(s.slice(0, i), s.slice(i + 1)).name : null;
 }
 
 /**
@@ -125,6 +128,12 @@ function parseYarnLock(content, includeTests = false) {
         const mVer = trimmed.match(/^version:\s+(\S+)/);
         if (mVer) {
           currentVersion = mVer[1].replace(/^["']|["']$/g, "");
+          continue;
+        }
+        // The resolution carries the real name when the header is an alias.
+        const mName = trimmed.match(/^resolution:\s+"?([^\s"]+?)@npm:/);
+        if (mName) {
+          currentName = mName[1];
           continue;
         }
         const mLink = trimmed.match(/^linkType:\s+(\S+)/);

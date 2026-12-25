@@ -7,6 +7,8 @@
  * Packages flagged dev:true are excluded unless includeTests is true.
  */
 
+import { resolveAlias } from "./parserCore.js";
+
 /**
  * Extracts a package name from a node_modules path key used in v2/v3 lock files.
  * Keys look like "node_modules/lodash" or "node_modules/@scope/pkg".
@@ -39,8 +41,10 @@ function parseV2(data, includeTests) {
   for (const [key, pkg] of Object.entries(packages)) {
     if (!key) continue;
     if (!includeTests && pkg.dev === true) continue;
-    const name = nameFromKey(key);
-    if (!name || !pkg.version) continue;
+    const installedAs = nameFromKey(key);
+    if (!installedAs || !pkg.version) continue;
+    // npm records the real name only when it differs from the folder (an alias).
+    const name = typeof pkg.name === "string" && pkg.name ? pkg.name : installedAs;
     const dedupeKey = `${name.toLowerCase()}@${pkg.version}`;
     if (!seen.has(dedupeKey)) {
       seen.add(dedupeKey);
@@ -61,13 +65,15 @@ function parseV2(data, includeTests) {
  * @param {Array<{ name: string, version: string }>} results - accumulator
  */
 function collectV1(deps, includeTests, seen, results) {
-  for (const [name, pkg] of Object.entries(deps)) {
+  for (const [installedAs, pkg] of Object.entries(deps)) {
     if (!includeTests && pkg.dev === true) continue;
     if (pkg.version) {
-      const dedupeKey = `${name.toLowerCase()}@${pkg.version}`;
+      // An alias is recorded as version "npm:real-name@1.2.3".
+      const { name, versionSpec: version } = resolveAlias(installedAs, pkg.version);
+      const dedupeKey = `${name.toLowerCase()}@${version}`;
       if (!seen.has(dedupeKey)) {
         seen.add(dedupeKey);
-        results.push({ name, version: pkg.version, resolved: pkg.resolved ?? null });
+        results.push({ name, version, resolved: pkg.resolved ?? null });
       }
     }
     if (pkg.dependencies) collectV1(pkg.dependencies, includeTests, seen, results);

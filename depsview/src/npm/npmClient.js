@@ -51,6 +51,25 @@ function getVersionList(packageData) {
 }
 
 /**
+ * Returns the package's dist-tags, e.g. { latest: "1.3.0", next: "2.0.0-rc.1" }.
+ * @param {object} packageData - npm registry package document
+ * @returns {Record<string, string>}
+ */
+function getDistTags(packageData) {
+  return packageData?.["dist-tags"] ?? {};
+}
+
+/**
+ * Returns whether the author marked a version as deprecated.
+ * @param {object} packageData - npm registry package document
+ * @param {string} version
+ * @returns {boolean}
+ */
+function isDeprecated(packageData, version) {
+  return Boolean(packageData?.versions?.[version]?.deprecated);
+}
+
+/**
  * Returns the publish date for a specific version as "YYYY-MM-DD".
  * Uses the `time` object in the registry document.
  * @param {object} packageData
@@ -99,6 +118,8 @@ function _clearCache() {
 export {
   fetchPackageInfo,
   getVersionList,
+  getDistTags,
+  isDeprecated,
   getReleaseDate,
   getFirstReleaseDate,
   getReleaseCount,

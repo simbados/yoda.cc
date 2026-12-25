@@ -57,6 +57,9 @@ const DEPSDEV_CLASS = {
   green: "score-good",
 };
 
+/** Most lines kept in the progress log. */
+const MAX_PROGRESS_LINES = 200;
+
 /** Columns whose cells and header are right-aligned so digits line up. */
 const NUMERIC_COLUMNS = new Set([
   "releaseDate",
@@ -737,12 +740,8 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
   //   except go.mod where `// indirect` deps are explicitly flagged.
   let directCount = 0;
   if (ecosystem === "npm") {
-    if (!isLockFile) {
-      const directNames = new Set(deps.map((d) => d.name.toLowerCase()));
-      directCount = [...results.values()].filter((r) =>
-        directNames.has(r.name.toLowerCase()),
-      ).length;
-    }
+    // One package can be listed in several versions; the resolver marks the direct ones.
+    if (!isLockFile) directCount = [...results.values()].filter((r) => r.direct).length;
   } else if (ecosystem === "go") {
     if (source === "go.mod") {
       const directNames = new Set(deps.filter((d) => !d.indirect).map((d) => d.name.toLowerCase()));
@@ -907,10 +906,34 @@ if (typeof document !== "undefined") {
     else localStorage.removeItem(DEPSDEV_ENABLED_STORAGE_KEY);
   });
 
+  /** Lines currently in the progress log, newest last. */
+  let progressLines = [];
+  let progressFrame = null;
+
+  /**
+   * Adds text to the progress log. The page is updated at most once per frame and
+   * shows only the newest lines, so that thousands of packages do not freeze it.
+   * @param {string} text - one or more lines, each ending in a newline
+   * @returns {void}
+   */
   function appendProgress(text) {
     progressDiv.hidden = false;
-    progressDiv.textContent += text;
-    progressDiv.scrollTop = progressDiv.scrollHeight;
+    progressLines = [...progressLines, ...text.split("\n").filter(Boolean)].slice(-MAX_PROGRESS_LINES);
+    progressFrame ??= requestAnimationFrame(() => {
+      progressFrame = null;
+      progressDiv.textContent = progressLines.join("\n");
+      progressDiv.scrollTop = progressDiv.scrollHeight;
+    });
+  }
+
+  /**
+   * Empties and hides the progress log.
+   * @returns {void}
+   */
+  function clearProgress() {
+    progressLines = [];
+    progressDiv.hidden = true;
+    progressDiv.textContent = "";
   }
 
   /**
@@ -984,8 +1007,7 @@ if (typeof document !== "undefined") {
 
     errorDiv.hidden = true;
     errorDiv.textContent = "";
-    progressDiv.hidden = true;
-    progressDiv.textContent = "";
+    clearProgress();
     resultsDiv.hidden = true;
     resultsDiv.replaceChildren();
 

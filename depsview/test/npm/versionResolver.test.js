@@ -235,3 +235,57 @@ describe("resolveVersion — spaced comparators (thenify regression)", () => {
     assert.equal(version, "3.3.1");
   });
 });
+
+describe("resolveVersion — npm's version choice", () => {
+  const versions = ["1.2.5", "1.3.0", "1.3.1", "2.0.0-rc.1"];
+  const distTags = { latest: "1.3.0", next: "2.0.0-rc.1" };
+  const pick = (spec, opts = { distTags }) => resolveVersion(spec, versions, opts).version;
+
+  it("prefers the version tagged latest over a higher one", () => {
+    assert.equal(pick("^1.2.5"), "1.3.0");
+    assert.equal(pick("*"), "1.3.0");
+    assert.equal(pick("latest"), "1.3.0");
+    assert.equal(pick(null), "1.3.0");
+  });
+  it("takes the highest version when latest does not fit", () => {
+    assert.equal(pick(">1.3.0"), "1.3.1");
+  });
+  it("resolves other dist-tags and rejects unknown ones", () => {
+    assert.equal(pick("next"), "2.0.0-rc.1");
+    assert.equal(pick("nope"), null);
+  });
+  it("ignores a latest tag whose version is not published", () => {
+    assert.equal(pick("^1.2.5", { distTags: { latest: "1.9.9" } }), "1.3.1");
+  });
+  it("avoids deprecated versions unless nothing else fits", () => {
+    const opts = { distTags, isDeprecated: (v) => v !== "1.2.5" };
+    assert.equal(pick("^1.2.5", opts), "1.2.5");
+    assert.equal(pick("^1.3.0", opts), "1.3.1");
+  });
+  it("avoids a deprecated latest when no range is given", () => {
+    const opts = { distTags, isDeprecated: (v) => v === "1.3.0" };
+    assert.equal(pick("", opts), "1.3.1");
+    assert.equal(pick("latest", opts), "1.3.0");
+  });
+  it("reports whether the chosen version is the latest one", () => {
+    assert.equal(resolveVersion("^1.2.5", versions, { distTags }).isLatest, true);
+    assert.equal(resolveVersion("1.3.1", versions, { distTags }).isLatest, false);
+  });
+});
+
+describe("satisfiesRange — pre-releases and hyphen ranges", () => {
+  it("keeps the pre-release part of a caret or tilde range", () => {
+    assert.ok(satisfiesRange("1.0.0-beta.3", "^1.0.0-beta.2"));
+    assert.ok(!satisfiesRange("1.0.0-beta.1", "^1.0.0-beta.2"));
+    assert.ok(!satisfiesRange("1.0.0-beta.1", "~1.0.0-beta.2"));
+  });
+  it("does not let a caret range reach the next major's pre-releases", () => {
+    assert.ok(!satisfiesRange("2.0.0-rc.1", "^1.0.0"));
+  });
+  it("supports hyphen ranges, including partial upper bounds", () => {
+    assert.ok(satisfiesRange("2.3.4", "1.2.3 - 2.3.4"));
+    assert.ok(!satisfiesRange("2.3.5", "1.2.3 - 2.3.4"));
+    assert.ok(satisfiesRange("2.9.0", "1.2.3 - 2"));
+    assert.ok(!satisfiesRange("3.0.0", "1.2.3 - 2"));
+  });
+});

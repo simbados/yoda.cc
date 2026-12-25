@@ -11,6 +11,7 @@
  * `data-section="<id>"` attributes from the `<thead>` rows.
  */
 
+import { countDirect } from "../util/countDirect.js";
 import { randomBytes } from "node:crypto";
 import { sortedResults, ECOSYSTEM_ORDER, purlEcosystem } from "./formatter.js";
 import { groupByDomain } from "./nonStandardSources.js";
@@ -257,9 +258,7 @@ function renderSection(
   // Summary line
   let summaryText;
   if (section.directNames && section.directNames.size > 0) {
-    const directCount = rows.filter((r) =>
-      section.directNames.has(r.name.toLowerCase().replace(/[-_.]+/g, "-")),
-    ).length;
+    const directCount = countDirect(section.results.values(), section.directNames);
     const transitiveCount = total - directCount;
     summaryText = `${total} package${total !== 1 ? "s" : ""} total (${directCount} direct, ${transitiveCount} transitive)`;
   } else {

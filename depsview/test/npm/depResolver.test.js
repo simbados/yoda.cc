@@ -1,6 +1,8 @@
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { resolveDependencies } from "../../src/npm/depResolver.js";
+import { parsePackageJson } from "../../src/npm/parserCore.js";
+import { countDirect } from "../../src/util/countDirect.js";
 import { _clearCache } from "../../src/npm/npmClient.js";
 import { _clearCache as _clearStatsCache } from "../../src/npm/npmStatsClient.js";
 
@@ -251,5 +253,134 @@ describe("resolveDependencies — download counts", () => {
     } finally {
       globalThis.fetch = orig;
     }
+  });
+});
+
+/** Builds a registry document with several versions, each mapped to its dependencies. */
+function makeVersions(name, latest, versions) {
+  return {
+    name,
+    "dist-tags": { latest },
+    versions: Object.fromEntries(
+      Object.entries(versions).map(([v, dependencies]) => [v, { name, version: v, dependencies }]),
+    ),
+    time: {},
+  };
+}
+
+/** Resolves ranges against exact-name documents, with optional per-package delays in ms. */
+async function resolveWith(docs, deps, delays = {}) {
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const name = decodeURIComponent(new URL(url).pathname.slice(1));
+    if (delays[name]) await new Promise((r) => setTimeout(r, delays[name]));
+    return docs[name]
+      ? { ok: true, status: 200, json: async () => docs[name] }
+      : { ok: false, status: 404 };
+  };
+  try {
+    return await resolveDependencies(deps, { downloads: false });
+  } finally {
+    globalThis.fetch = orig;
+  }
+}
+
+describe("resolveDependencies — npm's rules for ranges", () => {
+  it("follows the latest tag, so extra packages of a newer version are not listed", async () => {
+    const docs = {
+      app: makeVersions("app", "1.0.0", { "1.0.0": { lib: "^1.2.5" } }),
+      lib: makeVersions("lib", "1.3.0", { "1.3.0": {}, "1.3.1": { extra: "^1.0.0" } }),
+      extra: makeVersions("extra", "1.0.0", { "1.0.0": {} }),
+    };
+    const results = await resolveWith(docs, [{ name: "app", versionSpec: "latest" }]);
+    assert.equal(results.get("lib").version, "1.3.0");
+    assert.equal(results.has("extra"), false);
+  });
+
+  it("looks up direct and transitive aliases under their real name", async () => {
+    const docs = {
+      app: makeVersions("app", "1.0.0", { "1.0.0": { "@x/lib-1": "npm:@real/lib@^1.0.0" } }),
+      "@real/lib": makeVersions("@real/lib", "1.1.0", { "1.1.0": {} }),
+    };
+    const results = await resolveWith(docs, [{ name: "my-app", versionSpec: "npm:app@^1.0.0" }]);
+    assert.deepEqual([...results.keys()], ["app", "@real/lib"]);
+    assert.ok([...results.values()].every((r) => !r.error));
+  });
+
+  it("lists a second version only when the first does not fit", async () => {
+    const docs = {
+      a: makeVersions("a", "1.0.0", { "1.0.0": { lib: "^2.0.0" } }),
+      b: makeVersions("b", "1.0.0", { "1.0.0": { lib: "^1.0.0" } }),
+      c: makeVersions("c", "1.0.0", { "1.0.0": { lib: ">=1.0.0" } }),
+      lib: makeVersions("lib", "2.0.0", { "1.5.0": {}, "2.0.0": {} }),
+    };
+    const deps = ["a", "b", "c"].map((name) => ({ name, versionSpec: "^1.0.0" }));
+    const results = await resolveWith(docs, deps);
+    assert.deepEqual([...results.keys()].sort(), ["a", "b", "c", "lib", "lib@1.5.0"]);
+    assert.equal(results.get("lib").version, "2.0.0");
+  });
+
+  it("gives the same result whichever response arrives first", async () => {
+    const docs = {
+      a: makeVersions("a", "1.0.0", { "1.0.0": { lib: "^2.0.0" } }),
+      b: makeVersions("b", "1.0.0", { "1.0.0": { lib: "^1.0.0" } }),
+      lib: makeVersions("lib", "2.0.0", { "1.5.0": {}, "2.0.0": {} }),
+    };
+    const deps = ["a", "b"].map((name) => ({ name, versionSpec: "^1.0.0" }));
+    const first = await resolveWith(docs, deps, { a: 20 });
+    _clearCache();
+    const second = await resolveWith(docs, deps, { b: 20 });
+    assert.deepEqual([...first.keys()], [...second.keys()]);
+    assert.equal(first.get("lib").version, "2.0.0");
+  });
+
+  it("keeps a failed range next to a version that did resolve", async () => {
+    const docs = {
+      a: makeVersions("a", "1.0.0", { "1.0.0": { lib: "^9.0.0" } }),
+      lib: makeVersions("lib", "1.0.0", { "1.0.0": {} }),
+    };
+    const results = await resolveWith(docs, [
+      { name: "a", versionSpec: "^1.0.0" },
+      { name: "lib", versionSpec: "^1.0.0" },
+    ]);
+    assert.equal(results.get("lib").version, "1.0.0");
+    assert.match(results.get("lib@^9.0.0").error, /No version matching/);
+  });
+
+  it("does not let an alias satisfy ranges for the real package", async () => {
+    const docs = {
+      ui: makeVersions("ui", "1.0.0", { "1.0.0": { lib: ">=16" } }),
+      lib: makeVersions("lib", "18.3.1", { "17.0.2": {}, "18.3.1": {} }),
+    };
+    const { deps } = parsePackageJson('{"dependencies":{"lib-17":"npm:lib@17.0.2","ui":"1.0.0"}}');
+    const results = await resolveWith(docs, deps);
+    const libs = [...results.values()].filter((r) => r.name === "lib");
+    assert.deepEqual(libs.map((r) => [r.version, r.direct]), [["17.0.2", true], ["18.3.1", false]]);
+  });
+
+  it("marks only the direct version of a package as direct", async () => {
+    const docs = {
+      cx: makeVersions("cx", "1.0.0", { "1.0.0": { lx: "^1.0.0" } }),
+      lx: makeVersions("lx", "2.0.0", { "1.0.0": {}, "2.0.0": {} }),
+    };
+    const results = await resolveWith(docs, [
+      { name: "cx", versionSpec: "^1.0.0" },
+      { name: "lx", versionSpec: "^2.0.0" },
+    ]);
+    assert.equal(countDirect(results.values(), new Set(["cx", "lx"])), 2);
+    assert.equal(results.size, 3);
+  });
+
+  it("does not reuse a pre-release for an ordinary range", async () => {
+    const docs = {
+      app: makeVersions("app", "1.0.0", { "1.0.0": { lib: ">=1.0.0" } }),
+      lib: makeVersions("lib", "1.5.0", { "1.5.0": {}, "2.0.0-rc.1": {} }),
+    };
+    docs.lib["dist-tags"].next = "2.0.0-rc.1";
+    const results = await resolveWith(docs, [
+      { name: "app", versionSpec: "^1.0.0" },
+      { name: "lib", versionSpec: "next" },
+    ]);
+    assert.deepEqual([...results.keys()].sort(), ["app", "lib", "lib@1.5.0"]);
   });
 });

@@ -8,6 +8,9 @@
 import { resolve } from "./src/homebrew/resolver.js";
 import { setGithubToken } from "./src/homebrew/client.js";
 
+/** Most lines kept in the progress log. */
+const MAX_PROGRESS_LINES = 200;
+
 // ── Pure utility functions (exported for testing) ─────────────────────────────
 
 /**
@@ -280,10 +283,34 @@ if (typeof document !== "undefined") {
     }
   });
 
+  /** Lines currently in the progress log, newest last. */
+  let progressLines = [];
+  let progressFrame = null;
+
+  /**
+   * Adds text to the progress log. The page is updated at most once per frame and
+   * shows only the newest lines, so that long lists do not freeze it.
+   * @param {string} text - one or more lines, each ending in a newline
+   * @returns {void}
+   */
   function appendProgress(text) {
     progressDiv.hidden = false;
-    progressDiv.textContent += text;
-    progressDiv.scrollTop = progressDiv.scrollHeight;
+    progressLines = [...progressLines, ...text.split("\n").filter(Boolean)].slice(-MAX_PROGRESS_LINES);
+    progressFrame ??= requestAnimationFrame(() => {
+      progressFrame = null;
+      progressDiv.textContent = progressLines.join("\n");
+      progressDiv.scrollTop = progressDiv.scrollHeight;
+    });
+  }
+
+  /**
+   * Empties and hides the progress log.
+   * @returns {void}
+   */
+  function clearProgress() {
+    progressLines = [];
+    progressDiv.hidden = true;
+    progressDiv.textContent = "";
   }
 
   /**
@@ -304,8 +331,7 @@ if (typeof document !== "undefined") {
 
     errorDiv.hidden = true;
     errorDiv.textContent = "";
-    progressDiv.hidden = true;
-    progressDiv.textContent = "";
+    clearProgress();
     resultsDiv.hidden = true;
     resultsDiv.replaceChildren();
     showOutput();

@@ -37,9 +37,7 @@
  *   - npm:                resolved against the public registry as usual.
  *   - workspace, root:    silently skipped (monorepo cross-link / the project
  *                         itself — not third-party packages).
- *   - npm alias:          silently skipped (the underlying name@version can be
- *                         extracted but cross-registry alias resolution is not
- *                         yet plumbed through depsview).
+ *   - npm alias:          resolved under the real package name.
  *   - file, link, git,
  *     github, tarball:    surfaced via parseBunDangerousDeps() so they appear
  *                         in the "non-standard sources" panel rather than
@@ -54,6 +52,8 @@
  *
  * Binary bun.lockb files (older Bun versions) are not supported.
  */
+
+import { resolveAlias } from "./parserCore.js";
 
 /**
  * Finds the position of the '@' that separates the package name from the
@@ -190,7 +190,7 @@ function stripTrailingCommas(str) {
  *      "name@<spec>" from value[0] (the JSON key is unreliable for non-root
  *      entries — it can be a bare "name" or a "parent/child/name" path).
  *   3. Categorise the entry via detectBunResolution(). Non-npm kinds are
- *      filtered out here — workspace/root/alias entries are silently dropped,
+ *      filtered out here — workspace/root entries are silently dropped,
  *      and file/link/git/github/tarball entries are surfaced separately via
  *      parseBunDangerousDeps so they appear in the non-standard sources block.
  *   4. Extract the resolved tarball URL from value[1] (strings only — value[1]
@@ -220,10 +220,14 @@ function parseBunLock(content, includeTests = false) {
     if (!canonical) continue;
 
     const res = detectBunResolution(canonical);
-    if (!res || res.kind !== "npm") continue;
+    if (!res || (res.kind !== "npm" && res.kind !== "alias")) continue;
+    if (!includeTests && devOnly.has(res.name)) continue;
 
-    const { name, version } = res;
-    if (!includeTests && devOnly.has(name)) continue;
+    const { name, versionSpec: version } =
+      res.kind === "alias"
+        ? resolveAlias(res.name, res.spec)
+        : { name: res.name, versionSpec: res.version };
+    if (!version) continue;
 
     const dedupeKey = `${name}@${version}`;
     if (pkgMap.has(dedupeKey)) continue;
@@ -243,8 +247,8 @@ function parseBunLock(content, includeTests = false) {
  * "non-standard sources" panel. Walks the same `packages` map as parseBunLock,
  * categorises each entry, and emits one row per file/link/git/github/tarball
  * entry. Workspace, root, npm-alias, and plain npm entries are excluded —
- * workspace and root are not third-party sources, npm aliases are skipped for
- * now, and plain npm entries already go through the standard resolver.
+ * workspace and root are not third-party sources, and npm entries and aliases
+ * already go through the standard resolver.
  *
  * Returns an empty array (never throws) when the file cannot be parsed —
  * dangerous-dep detection should never cause the whole npm pipeline to fail.
