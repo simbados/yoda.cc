@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { splitPackageTokens, parseMultiPackageInput } from "../src/multiPackageParser.js";
+import { splitPackageTokens, parseMultiPackageInput, parseGoPackageSearch } from "../src/multiPackageParser.js";
 
 // ── splitPackageTokens ────────────────────────────────────────────────────────
 
@@ -215,6 +215,52 @@ describe("parseMultiPackageInput — go", () => {
   });
 });
 
+const GO_REQUIRE_LINES = [
+  "\tgithub.com/caddy-dns/cloudflare v0.2.4",
+  "\tgithub.com/caddyserver/caddy/v2 v2.11.9",
+  "\tgithub.com/caddyserver/certmagic v0.25.6",
+  "\tgithub.com/miekg/dns v1.1.73",
+  "\tgo.uber.org/zap v1.28.0",
+].join("\n");
+
+const GO_REQUIRE_DEPS = [
+  { name: "github.com/caddy-dns/cloudflare", version: "v0.2.4" },
+  { name: "github.com/caddyserver/caddy/v2", version: "v2.11.9" },
+  { name: "github.com/caddyserver/certmagic", version: "v0.25.6" },
+  { name: "github.com/miekg/dns", version: "v1.1.73" },
+  { name: "go.uber.org/zap", version: "v1.28.0" },
+];
+
+describe("parseMultiPackageInput — go.mod fragments", () => {
+  it("parses five bare go.mod requirement lines to exact names and versions", () => {
+    assert.deepEqual(parseMultiPackageInput(GO_REQUIRE_LINES, "go"), GO_REQUIRE_DEPS);
+  });
+
+  it("parses a require block without entries for its opening and closing lines", () => {
+    assert.deepEqual(
+      parseMultiPackageInput(`require (\n${GO_REQUIRE_LINES}\n)\n`, "go"),
+      GO_REQUIRE_DEPS,
+    );
+  });
+
+  it("parses a require block with Windows line endings", () => {
+    const content = `require (\n${GO_REQUIRE_LINES}\n)\n`.replaceAll("\n", "\r\n");
+    assert.deepEqual(parseMultiPackageInput(content, "go"), GO_REQUIRE_DEPS);
+  });
+
+  it("ignores // indirect comments on requirement lines", () => {
+    const content = "github.com/miekg/dns v1.1.73 // indirect\ngo.uber.org/zap v1.28.0 // indirect";
+    assert.deepEqual(parseMultiPackageInput(content, "go"), GO_REQUIRE_DEPS.slice(3));
+  });
+
+  it("keeps an npm package named require", () => {
+    assert.deepEqual(parseMultiPackageInput("require\neslint", "npm"), [
+      { name: "require", version: "latest" },
+      { name: "eslint", version: "latest" },
+    ]);
+  });
+});
+
 describe("parseMultiPackageInput — edge cases", () => {
   it("returns empty array for blank input", () => {
     assert.deepEqual(parseMultiPackageInput("", "npm"), []);
@@ -222,5 +268,59 @@ describe("parseMultiPackageInput — edge cases", () => {
 
   it("returns single entry for one package", () => {
     assert.deepEqual(parseMultiPackageInput("eslint@8", "npm"), [{ name: "eslint", version: "8" }]);
+  });
+});
+
+describe("parseMultiPackageInput — go comment lines", () => {
+  it("drops comment-only lines", () => {
+    assert.deepEqual(parseMultiPackageInput("// direct\ngithub.com/miekg/dns v1.1.73", "go"), [
+      { name: "github.com/miekg/dns", version: "v1.1.73" },
+    ]);
+  });
+});
+
+describe("parseGoPackageSearch", () => {
+  it("holds back private modules from pasted go.mod lines", () => {
+    const text =
+      "require (\n\tcorp.internal.invalid/secret/lib v1.2.3 // indirect\n\tgithub.com/miekg/dns v1.1.73\n)";
+    assert.deepEqual(parseGoPackageSearch(text), {
+      packages: [{ name: "github.com/miekg/dns", version: "v1.1.73" }],
+      privatePkgs: [
+        { name: "corp.internal.invalid/secret/lib", url: "corp.internal.invalid/secret/lib" },
+      ],
+    });
+  });
+
+  it("keeps deliberately typed modules on unknown hosts", () => {
+    assert.deepEqual(parseGoPackageSearch("vanity.invalid/a, vanity.invalid/b@v1.0.0"), {
+      packages: [
+        { name: "vanity.invalid/a", version: "latest" },
+        { name: "vanity.invalid/b", version: "v1.0.0" },
+      ],
+      privatePkgs: [],
+    });
+  });
+
+  it("returns empty lists for blank input", () => {
+    assert.deepEqual(parseGoPackageSearch(" "), { packages: [], privatePkgs: [] });
+  });
+});
+
+describe("parseGoPackageSearch — pasted go.mod text", () => {
+  it("never turns comment text after a comma into a module", () => {
+    const text =
+      "require git.corp.invalid/x v1.2.3 // pinned, git.corp.invalid/secret\ngithub.com/a/a v1.0.0 // indirect, needed";
+    assert.deepEqual(parseGoPackageSearch(text), {
+      packages: [{ name: "github.com/a/a", version: "v1.0.0" }],
+      privatePkgs: [{ name: "git.corp.invalid/x", url: "git.corp.invalid/x" }],
+    });
+  });
+
+  it("drops module, go and toolchain directives", () => {
+    const text =
+      "module gateway\n\ngo 1.27.5\ntoolchain go1.27.5\n\nrequire (\n\tgithub.com/a/a v1.0.0\n)\n";
+    assert.deepEqual(parseGoPackageSearch(text).packages, [
+      { name: "github.com/a/a", version: "v1.0.0" },
+    ]);
   });
 });

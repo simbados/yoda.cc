@@ -15,6 +15,7 @@
  */
 
 import { parsePackageInput } from "./packageInput.js";
+import { isPublicGoModule } from "./go/moduleFilter.js";
 
 /**
  * Splits raw multi-package text into individual trimmed token strings.
@@ -45,15 +46,63 @@ export function splitPackageTokens(rawText) {
 }
 
 /**
+ * Splits Go package input into module tokens, tolerating pasted go.mod text.
+ * Comments are removed before splitting, because a comma inside a comment would
+ * otherwise turn comment text into a module name. Directives that name no
+ * dependency (`module`, `go`, `toolchain`, block openers) are dropped.
+ * @param {string} rawText
+ * @returns {string[]}
+ */
+function splitGoTokens(rawText) {
+  const withoutComments = String(rawText)
+    .split(/\r\n?|\n/)
+    .map((line) => {
+      const commentIdx = line.search(/(?:^|\s)\/\//);
+      return commentIdx === -1 ? line : line.slice(0, commentIdx);
+    })
+    .join("\n");
+  return splitPackageTokens(withoutComments).filter(
+    (token) =>
+      !/^(?:require|replace|exclude|retract)$/.test(token) &&
+      !/^(?:module|toolchain)\s+\S+$/.test(token) &&
+      !/^go\s+\d\S*$/.test(token),
+  );
+}
+
+/**
+ * Parses Go package-search input, holding back private modules from pasted go.mod lines.
+ * Names typed as `module` or `module@version` are deliberate lookups and always kept.
+ * go.mod-style lines (`module v1.2.3`) are usually pasted in bulk, so those on hosts
+ * outside the public allowlist are returned separately and must not be sent to the proxy.
+ * @param {string} rawText - raw user input from the package textarea
+ * @returns {{
+ *   packages: Array<{ name: string, version: string }>,
+ *   privatePkgs: Array<{ name: string, url: string }>
+ * }}
+ */
+export function parseGoPackageSearch(rawText) {
+  const packages = [];
+  const privatePkgs = [];
+  for (const token of splitGoTokens(rawText)) {
+    const entry = parsePackageInput(token, "go");
+    const isDeliberate = token === entry.name || token.startsWith(`${entry.name}@`);
+    if (isDeliberate || isPublicGoModule(entry.name)) packages.push(entry);
+    else privatePkgs.push({ name: entry.name, url: entry.name });
+  }
+  return { packages, privatePkgs };
+}
+
+/**
  * Parses a free-form multi-package textarea value into an array of { name, version } entries.
  * Splits the input with splitPackageTokens, then delegates each token to parsePackageInput
  * for ecosystem-specific name/version extraction.
+ * For Go, comments and non-dependency go.mod directives are dropped (see splitGoTokens).
  * Returns an empty array when the input is blank or contains only separator characters.
  * @param {string} rawText - raw user input from the package textarea
  * @param {'npm'|'python'|'go'} ecosystem
  * @returns {Array<{ name: string, version: string|null }>}
  */
 export function parseMultiPackageInput(rawText, ecosystem) {
-  const tokens = splitPackageTokens(rawText);
+  const tokens = ecosystem === "go" ? splitGoTokens(rawText) : splitPackageTokens(rawText);
   return tokens.map((token) => parsePackageInput(token, ecosystem));
 }

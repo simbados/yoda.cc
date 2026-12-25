@@ -182,6 +182,22 @@ flask~=2.0
 
 // ── detectPastedFormat ───────────────────────────────────────────────────────
 
+const GO_REQUIRE_LINES = [
+  "\tgithub.com/caddy-dns/cloudflare v0.2.4",
+  "\tgithub.com/caddyserver/caddy/v2 v2.11.9",
+  "\tgithub.com/caddyserver/certmagic v0.25.6",
+  "\tgithub.com/miekg/dns v1.1.73",
+  "\tgo.uber.org/zap v1.28.0",
+].join("\n");
+
+const GO_REQUIRE_DEPS = [
+  { name: "github.com/caddy-dns/cloudflare", version: "v0.2.4" },
+  { name: "github.com/caddyserver/caddy/v2", version: "v2.11.9" },
+  { name: "github.com/caddyserver/certmagic", version: "v0.25.6" },
+  { name: "github.com/miekg/dns", version: "v1.1.73" },
+  { name: "go.uber.org/zap", version: "v1.28.0" },
+];
+
 describe("detectPastedFormat", () => {
   describe("npm ecosystem", () => {
     it("detects package-lock.json (v2/v3 shape) via object-valued packages entries", () => {
@@ -273,6 +289,37 @@ describe("detectPastedFormat", () => {
 
     it("returns null for an empty string", () => {
       assert.equal(detectPastedFormat("", "go"), null);
+    });
+
+    it("detects bare requirement lines as go.mod", () => {
+      assert.equal(detectPastedFormat(GO_REQUIRE_LINES, "go"), "go.mod");
+    });
+
+    it("detects bare requirement lines with comments and blank lines as go.mod", () => {
+      const content = `// direct\n${GO_REQUIRE_LINES}\n\ngolang.org/x/sys v0.0.0-20210921155107-089bfa567519 // indirect\n`;
+      assert.equal(detectPastedFormat(content, "go"), "go.mod");
+    });
+
+    it("detects a require block without a module line as go.mod", () => {
+      assert.equal(detectPastedFormat(`require (\n${GO_REQUIRE_LINES}\n)\n`, "go"), "go.mod");
+    });
+
+    it("detects a single-line require without a module line as go.mod", () => {
+      assert.equal(detectPastedFormat("require go.uber.org/zap v1.28.0\n", "go"), "go.mod");
+    });
+
+    it("detects a single go.sum line as go.sum", () => {
+      assert.equal(detectPastedFormat(GO_SUM.split("\n")[0], "go"), "go.sum");
+    });
+
+    it("returns null for prose that mentions require and a version", () => {
+      const content = "These services require some setup.\nrequire approval before v1.2.3 ships\n";
+      assert.equal(detectPastedFormat(content, "go"), null);
+    });
+
+    it("returns null when prose is mixed with bare requirement lines", () => {
+      const content = `Please check these modules\n${GO_REQUIRE_LINES}\n`;
+      assert.equal(detectPastedFormat(content, "go"), null);
     });
   });
 
@@ -446,6 +493,45 @@ describe("parsePastedDependencies", () => {
         /Could not recognise/,
       );
     });
+
+    for (const [label, content] of [
+      ["bare requirement lines", GO_REQUIRE_LINES],
+      ["bare requirement lines with Windows line endings", GO_REQUIRE_LINES.replaceAll("\n", "\r\n")],
+      ["a require block without a module line", `require (\n${GO_REQUIRE_LINES}\n)\n`],
+      [
+        "single-line requires without a module line",
+        GO_REQUIRE_DEPS.map((d) => `require ${d.name} ${d.version}`).join("\n"),
+      ],
+    ]) {
+      it(`parses ${label} to exact names and versions`, async () => {
+        const result = await parsePastedDependencies(content, "go");
+        assert.equal(result.source, "go.mod");
+        assert.deepEqual(
+          result.deps,
+          GO_REQUIRE_DEPS.map((d) => ({ ...d, indirect: false })),
+        );
+        assert.equal(result.privateCount, 0);
+        assert.match(result.note, /^No Go version found/);
+      });
+    }
+
+    it("flags a bare requirement line marked // indirect", async () => {
+      const { deps } = await parsePastedDependencies("go.uber.org/zap v1.28.0 // indirect", "go");
+      assert.deepEqual(deps, [{ name: "go.uber.org/zap", version: "v1.28.0", indirect: true }]);
+    });
+
+    it("returns a null note for a Go 1.17+ go.mod", async () => {
+      assert.equal((await parsePastedDependencies(GO_MOD, "go")).note, null);
+    });
+
+    it("returns a note naming the Go version for a pre-1.17 go.mod", async () => {
+      const { note } = await parsePastedDependencies(GO_MOD.replace("go 1.21", "go 1.16"), "go");
+      assert.match(note, /targets Go 1\.16\./);
+    });
+
+    it("returns a null note for go.sum", async () => {
+      assert.equal((await parsePastedDependencies(GO_SUM, "go")).note, null);
+    });
   });
 
   describe("rust", () => {
@@ -529,5 +615,46 @@ describe("parsePastedDependencies", () => {
         /Could not recognise this as a supported python dependency file format/,
       );
     });
+  });
+});
+
+describe("detectPastedFormat — go prose", () => {
+  it("does not treat prose starting with 'require' as go.mod", () => {
+    assert.equal(detectPastedFormat("require me v1 is out", "go"), null);
+  });
+});
+
+describe("parsePastedDependencies — partial go.mod copies", () => {
+  const names = async (text) => (await parsePastedDependencies(text, "go")).deps.map((d) => d.name);
+
+  it("keeps bare lines copied from before a second require block", async () => {
+    const text =
+      "github.com/a/a v1.0.0\ngithub.com/b/b v1.0.0\n)\n\nrequire (\n\tgithub.com/c/c v1.0.0 // indirect\n)";
+    const { deps } = await parsePastedDependencies(text, "go");
+    assert.deepEqual(
+      deps.map((d) => [d.name, d.indirect]),
+      [
+        ["github.com/a/a", false],
+        ["github.com/b/b", false],
+        ["github.com/c/c", true],
+      ],
+    );
+  });
+
+  it("keeps bare lines next to a single-line require", async () => {
+    assert.deepEqual(await names("require github.com/a/a v1.0.0\ngithub.com/b/b v1.0.0"), [
+      "github.com/a/a",
+      "github.com/b/b",
+    ]);
+  });
+
+  it("accepts a go directive and a stray closing parenthesis", async () => {
+    assert.deepEqual(await names("go 1.21\ngithub.com/a/a v1.0.0\n)"), ["github.com/a/a"]);
+  });
+
+  it("does not treat exclude block entries as requirements", async () => {
+    const text =
+      "module x\n\ngo 1.21\n\nrequire github.com/a/a v1.0.0\n\nexclude (\n\tgithub.com/b/b v1.0.0\n)";
+    assert.deepEqual(await names(text), ["github.com/a/a"]);
   });
 });

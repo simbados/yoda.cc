@@ -21,7 +21,7 @@ These apply across every subproject. Subproject CLAUDE.md files may layer additi
 
 ## Coding rules
 
-- **Plan first, always.** Before implementing any feature or change, present a concise plan — what will be created or modified and why — and wait for confirmation before writing code.
+- **Plan first, then proceed.** Before implementing any feature or change, present a concise plan — what will be created or modified and why — then implement it without waiting for confirmation.
 - **No third-party dependencies.** Every subproject is vanilla JavaScript with no runtime dependencies. Do not add packages. Use Node.js / browser built-ins.
 - **Mandatory docstrings.** Every new function gets a JSDoc-style comment explaining its purpose, arguments, and return value. Pre-existing functions you modify keep their existing docstring style.
 - **Explain before editing.** Briefly state in chat what you are about to change and why, before making the change.

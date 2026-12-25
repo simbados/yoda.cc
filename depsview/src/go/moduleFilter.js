@@ -35,8 +35,11 @@ const PUBLIC_GO_HOSTS = new Set([
   "dario.cat",
   "go.etcd.io",
   "go.mongodb.org",
+  "go.step.sm",
   "go.temporal.io",
+  "go.yaml.in",
   "gocloud.dev",
+  "howett.net",
   "storj.io",
 ]);
 

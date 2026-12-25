@@ -707,4 +707,33 @@ describe("parseGithubGoDependencies", () => {
       /Directory not found/,
     );
   });
+
+  describe("note", () => {
+    /**
+     * Parses a mocked repo root holding a single Go dependency file.
+     * @param {string} filename
+     * @param {string} content
+     * @returns {Promise<object>}
+     */
+    function parseSingleFile(filename, content) {
+      globalThis.fetch = makeRouter({
+        [`${API}?ref=HEAD`]: [entry(filename, "file", filename)],
+        [`${API}/${filename}?ref=HEAD`]: fileBody(content),
+      });
+      return parseGithubGoDependencies({ owner: "owner", repo: "repo", ref: "HEAD", subpath: "" });
+    }
+
+    it("is null for a Go 1.17+ go.mod", async () => {
+      assert.equal((await parseSingleFile("go.mod", GO_MOD)).note, null);
+    });
+
+    it("names the Go version for a pre-1.17 go.mod", async () => {
+      const { note } = await parseSingleFile("go.mod", GO_MOD.replace("go 1.21", "go 1.16"));
+      assert.match(note, /targets Go 1\.16\./);
+    });
+
+    it("is null for go.sum", async () => {
+      assert.equal((await parseSingleFile("go.sum", GO_SUM)).note, null);
+    });
+  });
 });

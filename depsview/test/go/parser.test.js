@@ -45,6 +45,30 @@ describe("go parseDependencyFile", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "depsview-go-"));
     assert.throws(() => parseDependencyFile(dir), /No Go dependency file found/);
   });
+
+  it("returns a null note for a Go 1.17+ go.mod", () => {
+    const dir = tmpProject({ "go.mod": path.join(FIXTURES, "go-mod", "go.mod") });
+    assert.equal(parseDependencyFile(dir).note, null);
+  });
+
+  it("returns a note naming the Go version for a pre-1.17 go.mod", () => {
+    const dir = tmpProject({});
+    fs.writeFileSync(
+      path.join(dir, "go.mod"),
+      "module example.com/x\n\ngo 1.16\n\nrequire golang.org/x/net v0.17.0\n",
+    );
+    const { source, note } = parseDependencyFile(dir);
+    assert.equal(source, "go.mod");
+    assert.match(note, /targets Go 1\.16\./);
+  });
+
+  it("returns a null note for go.sum even when go.mod targets a pre-1.17 version", () => {
+    const dir = tmpProject({ "go.sum": path.join(FIXTURES, "go-sum", "go.sum") });
+    fs.writeFileSync(path.join(dir, "go.mod"), "module example.com/x\n\ngo 1.16\n");
+    const { source, note } = parseDependencyFile(dir);
+    assert.equal(source, "go.sum");
+    assert.equal(note, null);
+  });
 });
 
 // ── private module filtering ──────────────────────────────────────────────────

@@ -146,13 +146,14 @@ async function parseSection(ecosystem, ctx, opts) {
  * Resolves an array of parsed deps to a results Map for one ecosystem.
  * @param {'npm'|'python'|'go'|'rust'} ecosystem
  * @param {Array} deps
- * @param {{ downloadStats: boolean, onProgress?: function }} opts
+ * @param {{ downloadStats: boolean, onProgress?: function, followTransitive?: boolean }} opts
+ *   followTransitive applies to Go only: false when deps came from a go.mod / go.sum
  * @returns {Promise<Map<string, object>>}
  */
 async function resolveSectionDeps(ecosystem, deps, opts) {
-  const { downloadStats, onProgress } = opts;
+  const { downloadStats, onProgress, followTransitive } = opts;
   if (ecosystem === "npm") return resolveNpm(deps, { onProgress });
-  if (ecosystem === "go") return resolveGo(deps, { onProgress });
+  if (ecosystem === "go") return resolveGo(deps, { onProgress, followTransitive });
   if (ecosystem === "rust") return resolveRust(deps, { onProgress });
   return resolvePython(deps, { onProgress, downloadStats });
 }
@@ -257,7 +258,10 @@ async function buildSection(ecosystem, ctx, opts) {
         };
     }
 
-    const results = await resolveSectionDeps(ecosystem, deps, opts);
+    const results = await resolveSectionDeps(ecosystem, deps, {
+      ...opts,
+      followTransitive: Boolean(ctx.isPackage),
+    });
     const directNames = await directNamesForSection(ecosystem, deps, source, ctx, opts);
     return {
       ecosystem,

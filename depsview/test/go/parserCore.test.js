@@ -9,6 +9,8 @@ import {
   parseGoMod,
   parseGoModReplaces,
   normalizeGoModulePath,
+  listsAllRequirements,
+  getGoModNote,
 } from "../../src/go/parserCore.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -246,5 +248,56 @@ describe("parseGoMod", () => {
     assert.equal(deps.length, 1);
     assert.equal(deps[0].name, "gopkg.in/check.v1");
     assert.equal(deps[0].version, "v0.0.0-20161208181325-20d25e280405");
+  });
+});
+
+// ── listsAllRequirements ──────────────────────────────────────────────────────
+
+describe("listsAllRequirements", () => {
+  for (const [version, expected] of [
+    ["1.9", false],
+    ["1.16", false],
+    ["1.17", true],
+    ["1.27.5", true],
+    ["2.0", true],
+  ]) {
+    it(`returns ${expected} for go ${version}`, () => {
+      assert.equal(listsAllRequirements(`module example.com/x\n\ngo ${version}\n`), expected);
+    });
+  }
+
+  it("returns false when the go directive is missing", () => {
+    assert.equal(listsAllRequirements("module example.com/x\n"), false);
+  });
+
+  it("ignores a toolchain directive and a commented-out go directive", () => {
+    const content = "module example.com/x\n\n// go 1.21\ntoolchain go1.21.5\n";
+    assert.equal(listsAllRequirements(content), false);
+  });
+
+  it("reads the go directive from content with Windows line endings", () => {
+    assert.equal(listsAllRequirements("module example.com/x\r\n\r\ngo 1.21\r\n"), true);
+  });
+});
+
+// ── getGoModNote ──────────────────────────────────────────────────────────────
+
+describe("getGoModNote", () => {
+  it("returns null for go 1.17", () => {
+    assert.equal(getGoModNote("module example.com/x\n\ngo 1.17\n"), null);
+  });
+
+  it("names the targeted version for a pre-1.17 go.mod", () => {
+    assert.equal(
+      getGoModNote("module example.com/x\n\ngo 1.16\n"),
+      "This go.mod targets Go 1.16. Before Go 1.17, go.mod does not list every indirect dependency, so this list may be incomplete.",
+    );
+  });
+
+  it("says no Go version was found when the go directive is missing", () => {
+    assert.equal(
+      getGoModNote("module example.com/x\n"),
+      "No Go version found in this go.mod content, so this list may not include every indirect dependency.",
+    );
   });
 });
