@@ -12,11 +12,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { orchestrate, packagesForSocket } from "../src/orchestrator.js";
+import { orchestrate, packagesForDepsDev } from "../src/orchestrator.js";
 
-// ── packagesForSocket ─────────────────────────────────────────────────────────
+// ── packagesForDepsDev ────────────────────────────────────────────────────────
 
-describe("packagesForSocket", () => {
+describe("packagesForDepsDev", () => {
   it("flattens results across ecosystems with the PURL ecosystem tag", () => {
     const sections = new Map([
       ["npm", { results: new Map([["express", { name: "express", version: "4.19.2" }]]) }],
@@ -31,7 +31,7 @@ describe("packagesForSocket", () => {
       ],
     ]);
 
-    const out = packagesForSocket(sections);
+    const out = packagesForDepsDev(sections);
     assert.deepEqual(out, [
       { name: "express", version: "4.19.2", ecosystem: "npm" },
       { name: "requests", version: "2.31.0", ecosystem: "pypi" },
@@ -51,7 +51,7 @@ describe("packagesForSocket", () => {
         },
       ],
     ]);
-    const out = packagesForSocket(sections);
+    const out = packagesForDepsDev(sections);
     assert.equal(out.length, 1);
     assert.equal(out[0].ecosystem, "golang");
   });
@@ -68,7 +68,7 @@ describe("packagesForSocket", () => {
         },
       ],
     ]);
-    const out = packagesForSocket(sections);
+    const out = packagesForDepsDev(sections);
     assert.equal(out.length, 1);
     assert.equal(out[0].name, "express");
   });
@@ -78,7 +78,7 @@ describe("packagesForSocket", () => {
       ["npm", { error: "a" }],
       ["go", { error: "b" }],
     ]);
-    assert.deepEqual(packagesForSocket(sections), []);
+    assert.deepEqual(packagesForDepsDev(sections), []);
   });
 });
 

@@ -1,13 +1,26 @@
 /*
-    Content-Security-Policy: default-src 'none'; script-src 'sha256-vxiIOcATFbVKBNqlj49ctttTF9mCZQExatvC3ogUL6M='; style-src 'self'; img-src 'self'; frame-ancestors 'none'; form-action 'none';
-    X-Frame-Options: deny
-    X-Content-Type-Options: nosniff
-    Referrer-Policy: no-referrer
-    X-Permitted-Cross-Domain-Policies: none
-    Cross-Origin-Embedder-Policy: require-corp
-    Cross-Origin-Opener-Policy: same-origin
-    Cross-Origin-Resource-Policy: same-origin
-    Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
-    Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
-    Cache-Control: no-cache
-    ! Access-Control-Allow-Origin
+  # Block everything by default; allow only what the page needs. Trusted Types make
+  # the browser refuse any HTML or script built from a string, such as innerHTML.
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-vxiIOcATFbVKBNqlj49ctttTF9mCZQExatvC3ogUL6M='; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'; upgrade-insecure-requests
+
+  # Isolate the page from other origins, windows and processes.
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
+  Origin-Agent-Cluster: ?1
+
+  # Cloudflare Pages allows every origin by default.
+  ! Access-Control-Allow-Origin
+
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  X-Permitted-Cross-Domain-Policies: none
+  Referrer-Policy: no-referrer
+
+  # HTTPS only for two years, including subdomains.
+  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
+
+  # Deny browser features. List only names Chromium knows, or it logs a warning.
+  Permissions-Policy: accelerometer=(), autoplay=(), camera=(), compute-pressure=(), display-capture=(), encrypted-media=(), fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), identity-credentials-get=(), idle-detection=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), otp-credentials=(), payment=(), picture-in-picture=(), publickey-credentials-create=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), storage-access=(), usb=(), window-management=(), xr-spatial-tracking=()
+
+  Cache-Control: no-cache

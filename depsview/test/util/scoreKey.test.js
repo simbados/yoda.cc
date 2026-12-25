@@ -1,7 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { scoreKey } from "../../src/util/scoreKey.js";
-import { scoreKey as reexportedScoreKey } from "../../src/socket/client.js";
 
 describe("scoreKey", () => {
   it("builds an npm key with a lower-cased name", () => {
@@ -33,9 +32,5 @@ describe("scoreKey", () => {
 
   it("does not change the case of the ecosystem", () => {
     assert.equal(scoreKey("NPM", "a", "1.0.0"), "NPM:a@1.0.0");
-  });
-
-  it("is the same function re-exported by socket/client.js", () => {
-    assert.equal(reexportedScoreKey, scoreKey);
   });
 });

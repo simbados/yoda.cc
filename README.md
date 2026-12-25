@@ -10,7 +10,6 @@ Monorepo for [yoda.cc](https://yoda.cc) — a collection of browser-based develo
 | [`depsview/`](depsview/)   | Multi-ecosystem dependency viewer — analyses Python, npm, and Go dependencies from any public GitHub repository or by package name           |
 | [`landing/`](landing/)     | Landing page served at the root domain (`yoda.cc`)                                                                                           |
 | [`shared/`](shared/)       | Shared assets — `style.css` is symlinked into `brewview/web/`, `depsview/web/` and `landing/`, so all pages share one stylesheet                         |
-| [`worker/`](worker/)       | Cloudflare Worker — CORS proxy for the socket.dev PURL API, deployed at `socket-proxy.yoda.cc`                                               |
 | [`scripts/`](scripts/)     | Repo-wide dev utilities (no runtime dependencies). `sync-seo.js` keeps sitemap `<lastmod>` and JSON-LD CSP hashes in sync with the page HTML |
 | [`.githooks/`](.githooks/) | Repo-tracked git hooks. `pre-commit` runs `scripts/sync-seo.js` against staged files                                                         |
 
@@ -27,3 +26,7 @@ After that, the `pre-commit` hook automatically bumps the matching sitemap's `<l
 ```sh
 node scripts/sync-seo.js
 ```
+
+## Security files
+
+Each site has its own `_headers`, `404.html` and `.well-known/security.txt`. `node --test scripts/` checks that the headers stay complete, that the CSP hashes match the pages, and that `security.txt` has not expired.

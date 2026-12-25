@@ -1,24 +1,24 @@
 /*
-  # Block everything by default; allow only what the app actually needs.
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-QiJQQrv49f3NxMBnZsy2IzIGsERbAET3e+JtFOJ1/EA='; style-src 'self'; connect-src 'self' https://formulae.brew.sh https://api.github.com; img-src 'self'; font-src 'none'; object-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'self'; upgrade-insecure-requests
+  # Block everything by default; allow only what the page needs. Trusted Types make
+  # the browser refuse any HTML or script built from a string, such as innerHTML.
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-QiJQQrv49f3NxMBnZsy2IzIGsERbAET3e+JtFOJ1/EA='; style-src 'self'; img-src 'self'; connect-src https://formulae.brew.sh https://api.github.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'; upgrade-insecure-requests
 
-  # Prevent MIME-type sniffing.
+  # Isolate the page from other origins, windows and processes.
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
+  Origin-Agent-Cluster: ?1
+
+  # Cloudflare Pages allows every origin by default.
+  ! Access-Control-Allow-Origin
+
   X-Content-Type-Options: nosniff
-
-  # Disallow framing from any origin (belt-and-suspenders with frame-ancestors in CSP).
   X-Frame-Options: DENY
-
-  # Never send the Referer header to any origin.
+  X-Permitted-Cross-Domain-Policies: none
   Referrer-Policy: no-referrer
 
-  # Disable the legacy XSS auditor — it introduces its own vulnerabilities.
-  X-XSS-Protection: 0
-
-  # Prevent cross-origin windows from retaining a reference to this page.
-  Cross-Origin-Opener-Policy: same-origin
-
-  # HSTS — 2 years, include subdomains, eligible for preload list.
+  # HTTPS only for two years, including subdomains.
   Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 
-  # Deny every browser feature the app does not use.
-  Permissions-Policy: accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), usb=(), web-share=(), xr-spatial-tracking=()
+  # Deny browser features. List only names Chromium knows, or it logs a warning.
+  Permissions-Policy: accelerometer=(), autoplay=(), camera=(), compute-pressure=(), display-capture=(), encrypted-media=(), fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), identity-credentials-get=(), idle-detection=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), otp-credentials=(), payment=(), picture-in-picture=(), publickey-credentials-create=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), storage-access=(), usb=(), window-management=(), xr-spatial-tracking=()

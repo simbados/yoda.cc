@@ -1,0 +1,4 @@
+Contact: https://github.com/simbados/yoda.cc/security/advisories/new
+Expires: 2027-12-01T00:00:00Z
+Preferred-Languages: en
+Canonical: https://deps.yoda.cc/.well-known/security.txt

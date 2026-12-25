@@ -21,9 +21,6 @@ import {
   depsDevPackageUrl,
 } from "../depsdev/signals.js";
 
-/** Maps a depsview ecosystem label to the socket.dev URL slug for "(link)" anchors. */
-const SOCKET_URL_SLUG = { npm: "npm", python: "pypi", go: "go", rust: "cargo" };
-
 /** Maps a deps.dev label colour band to the report CSS class (same classes as the web UI). */
 const DEPSDEV_CLASS = {
   red: "score-bad",
@@ -81,32 +78,6 @@ function daysSince(dateStr) {
   const ms = Date.now() - new Date(dateStr).getTime();
   if (isNaN(ms)) return Infinity;
   return Math.floor(ms / 86_400_000);
-}
-
-/**
- * Maps a supply chain score (0–1) to display text and a CSS class name.
- * Returns null className when score is unavailable so callers can render a neutral dash.
- * @param {number|null} score
- * @returns {{ text: string, className: string|null }}
- */
-function scoreDisplay(score) {
-  if (score == null) return { text: "–", className: null };
-  const pct = Math.round(score * 100);
-  const className = score >= 0.8 ? "score-good" : score >= 0.5 ? "score-warn" : "score-bad";
-  return { text: `${pct}%`, className };
-}
-
-/**
- * Returns the socket.dev package URL for a given package name and ecosystem slug.
- * Returns null when socketSlug is falsy so callers can fall back to plain text.
- * @param {string} name
- * @param {string|null} socketSlug - the socket.dev URL slug (`npm`, `pypi`, `go`)
- * @returns {string|null}
- */
-function socketPackageUrl(name, socketSlug) {
-  if (!socketSlug) return null;
-  const encoded = encodeURIComponent(name).replace(/%40/g, "@").replace(/%2F/gi, "/");
-  return `https://socket.dev/${socketSlug}/package/${encoded}`;
 }
 
 /**
@@ -242,7 +213,6 @@ details.nonstd > summary:hover { color: var(--text); }
  * @param {string} ecosystem        - 'npm' | 'python' | 'go'
  * @param {object} section          - section from orchestrator
  * @param {boolean} showHeader      - emit a `<h2>` section title above the table
- * @param {Map<string,number>|null} socketScores
  * @param {boolean} downloadStats
  * @param {Map<string,object>|null} [depsDevFindings=null] - deps.dev findings records (opt-in)
  * @returns {{ html: string, scriptCfg: object|null }} HTML + the per-section
@@ -252,7 +222,6 @@ function renderSection(
   ecosystem,
   section,
   showHeader,
-  socketScores,
   downloadStats,
   depsDevFindings = null,
 ) {
@@ -270,7 +239,7 @@ function renderSection(
   }
 
   const showDepsDev = depsDevFindings != null;
-  const sorted = sortedResults(section.results, socketScores ?? new Map(), {
+  const sorted = sortedResults(section.results, {
     ecosystem,
     depsDevFindings,
   });
@@ -284,8 +253,6 @@ function renderSection(
   const showDl =
     ecosystem === "rust" || ecosystem === "npm" || (downloadStats && ecosystem === "python");
   const dlLabel = ecosystem === "rust" ? "Downloads (90d)" : "Downloads/mo";
-  const showSocket = socketScores != null;
-  const socketSlug = SOCKET_URL_SLUG[ecosystem] ?? null;
 
   // Summary line
   let summaryText;
@@ -309,7 +276,6 @@ function renderSection(
   if (showFirst) colDefs.push(["First Release", "firstReleased"]);
   colDefs.push(["Releases", "releases"]);
   if (showDl) colDefs.push([dlLabel, "downloadsLastMonth"]);
-  if (showSocket) colDefs.push(["Supply Chain", "supplyChain"]);
   if (showDepsDev) colDefs.push(["deps.dev", "depsDevSeverity"]);
 
   // Default sort: deps.dev severity (most severe first) when the column is shown,
@@ -322,7 +288,7 @@ function renderSection(
     )
     .join("");
 
-  const cfg = { showFirst, showDl, showSocket, socketSlug, showDepsDev };
+  const cfg = { showFirst, showDl, showDepsDev };
   // tbody is intentionally empty — all rows are rendered client-side by the
   // embedded sort script using DOM methods so no user data touches HTML strings.
 
@@ -386,10 +352,8 @@ var D=${scriptDataJson};
 var state={};
 D.sections.forEach(function(s){state[s.id]={col:s.showDepsDev?'depsDevSeverity':'released',dir:'desc'};});
 function daysSince(d){if(!d||d==='unknown')return Infinity;var ms=Date.now()-new Date(d).getTime();return isNaN(ms)?Infinity:Math.floor(ms/86400000);}
-function scoreInfo(v){if(v==null||typeof v!=='number')return{text:'\\u2013',cls:''};var p=Math.round(v*100);return{text:p+'%',cls:v>=0.8?'score-good':v>=0.5?'score-warn':'score-bad'};}
-function socketUrl(name,slug){if(!slug)return null;var n=encodeURIComponent(name).replace(/%40/g,'@').replace(/%2F/gi,'/');return'https://socket.dev/'+slug+'/package/'+n;}
 function buildRowEl(r,cfg){
-  var dataCols=3+(cfg.showFirst?1:0)+(cfg.showDl?1:0)+(cfg.showSocket?1:0)+(cfg.showDepsDev?1:0);
+  var dataCols=3+(cfg.showFirst?1:0)+(cfg.showDl?1:0)+(cfg.showDepsDev?1:0);
   var tr=document.createElement('tr');
   var nameTd=document.createElement('td');
   var a=document.createElement('a');
@@ -409,12 +373,6 @@ function buildRowEl(r,cfg){
   if(cfg.showFirst){var fa=daysSince(r.firstReleased);addTd(r.firstReleased,fa<=3?'age-new':fa<=7?'age-orange':fa<=30?'age-fresh':'');}
   addTd(String(r.releases));
   if(cfg.showDl)addTd(typeof r.downloadsLastMonth==='number'?r.downloadsLastMonth.toLocaleString('en-US'):'\\u2013');
-  if(cfg.showSocket){
-    var sc=scoreInfo(r.supplyChain);
-    var sTd=document.createElement('td');sTd.textContent=sc.text;if(sc.cls)sTd.className=sc.cls;
-    if(r.supplyChain!=null){var su=socketUrl(r.name,cfg.socketSlug);if(su){var lnk=document.createElement('a');lnk.href=su;lnk.target='_blank';lnk.rel='noopener noreferrer';lnk.textContent=' (link)';sTd.appendChild(lnk);}}
-    tr.appendChild(sTd);
-  }
   if(cfg.showDepsDev){
     var dTd=document.createElement('td');
     var dTitle=String(r.depsDevTitle??'');if(dTitle)dTd.title=dTitle;
@@ -428,7 +386,7 @@ function buildRowEl(r,cfg){
 function sortedRows(rows,col,dir){
   var sign=dir==='asc'?1:-1;
   var isDate=col==='released'||col==='firstReleased';
-  var isNum=col==='releases'||col==='downloadsLastMonth'||col==='supplyChain'||col==='depsDevSeverity';
+  var isNum=col==='releases'||col==='downloadsLastMonth'||col==='depsDevSeverity';
   return rows.slice().sort(function(a,b){
     var av=a[col],bv=b[col];
     if(isDate){
@@ -528,12 +486,11 @@ D.sections.forEach(function(s){
  * @param {Map<'npm'|'python'|'go', object>} sections  - sections from orchestrator
  * @param {object} [opts]
  * @param {boolean}                 [opts.downloadStats=false]
- * @param {Map<string,number>|null} [opts.socketScores=null]
  * @param {Map<string,object>|null} [opts.depsDevFindings=null] - adds the deps.dev column + banner
  * @returns {string} complete HTML document
  */
 function generateReport(sections, opts = {}) {
-  const { downloadStats = false, socketScores = null, depsDevFindings = null } = opts;
+  const { downloadStats = false, depsDevFindings = null } = opts;
 
   const present = ECOSYSTEM_ORDER.filter((eco) => sections.has(eco));
   const showHeader = present.length >= 2;
@@ -545,7 +502,6 @@ function generateReport(sections, opts = {}) {
       ecosystem,
       sections.get(ecosystem),
       showHeader,
-      socketScores,
       downloadStats,
       depsDevFindings,
     );

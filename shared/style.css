@@ -133,6 +133,13 @@ code {
   margin-left: auto;
 }
 
+/* ── Not found page ───────────────────────────────────────────────────────── */
+.not-found {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 4rem 1.25rem;
+}
+
 /* ── Landing page ─────────────────────────────────────────────────────────── */
 .landing {
   display: grid;
@@ -702,11 +709,6 @@ code {
 .option-row label,
 .option-row input {
   cursor: pointer;
-}
-
-.option-row.consent-required {
-  outline: 2px solid var(--red);
-  outline-offset: 4px;
 }
 
 .option-hint,

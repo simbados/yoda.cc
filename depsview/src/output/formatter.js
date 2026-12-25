@@ -7,7 +7,6 @@
  *   red    — 3 days ago or less  (very recent)
  *   orange — 7 days ago or less  (recent)
  *   yellow — 30 days ago or less (somewhat recent)
- * Supply chain scores use a separate tri-colour scale: green ≥ 80 %, yellow 50–79 %, red < 50 %.
  * deps.dev labels (opt-in, --deps-dev) use four bands: red (malicious, pulled), orange
  * (vulnerable, low usage), yellow (deprecated, new, unknown), green (ok). Malicious or
  * pulled packages additionally get a red banner above the table.
@@ -35,8 +34,8 @@ const DEPSDEV_ANSI = { red: ANSI_RED, orange: ANSI_ORANGE, yellow: ANSI_YELLOW, 
 const ECOSYSTEM_ORDER = ["npm", "python", "go", "rust"];
 
 /**
- * Maps a depsview ecosystem label to the corresponding socket.dev PURL type.
- * Used only for looking up supply chain scores by the canonical map key
+ * Maps a depsview ecosystem label to the corresponding PURL type.
+ * Used only for looking up deps.dev findings by the canonical map key
  * (`${purl}:${name.toLowerCase()}@${version}`).
  * @param {'npm'|'python'|'go'|'rust'|'rust'} ecosystem
  * @returns {'npm'|'pypi'|'golang'|'cargo'}
@@ -81,20 +80,6 @@ function applyColor(cell, color) {
 }
 
 /**
- * Returns display text and ANSI color code for a supply chain score.
- * Scores are color-coded by severity: green ≥ 80 %, yellow 50–79 %, red < 50 %.
- * Null (score not available) returns a dash with no color.
- * @param {number|null} score - supply chain score in range 0–1, or null when unavailable
- * @returns {{ text: string, color: string|null }}
- */
-function socketScoreDisplay(score) {
-  if (score == null) return { text: "-", color: null };
-  const pct = Math.round(score * 100);
-  const color = score >= 0.8 ? ANSI_GREEN : score >= 0.5 ? ANSI_YELLOW : ANSI_RED;
-  return { text: `${pct}%`, color };
-}
-
-/**
  * Converts the resolved dependency map into a sorted array of result objects.
  * Primary sort: release date descending (newest first). ISO-8601 date strings
  * ("YYYY-MM-DD") compare correctly as plain strings, so localeCompare suffices.
@@ -102,24 +87,18 @@ function socketScoreDisplay(score) {
  * the letter 'u' would otherwise rank above any digit in a descending compare.
  * Secondary sort (tiebreaker): package name ascending for deterministic output.
  *
- * Supply chain scores from socket.dev are joined by the ecosystem-tagged
- * canonical key `${purlEcosystem}:${name.toLowerCase()}@${version}`. When no
- * ecosystem is provided, lookups are attempted unscoped for backwards-compat
- * with existing tests.
- *
- * deps.dev findings (when `opts.depsDevFindings` is given) are joined by the same
- * key and classified into `row.depsDev` (see depsdev/signals.js); rows without a
+ * deps.dev findings (when `opts.depsDevFindings` is given) are joined by
+ * scoreKey() and classified into `row.depsDev` (see depsdev/signals.js); rows without a
  * record get `depsDev: null`. In that case the primary sort becomes deps.dev
  * severity descending (malicious → pulled → vulnerable → low usage → deprecated →
  * new → unknown → ok → no label), with the release-date order as tiebreaker. Without `opts.depsDevFindings` (or without an
  * ecosystem) rows carry no `depsDev` field at all.
  *
  * @param {Map<string, object>} results - per-ecosystem resolved package map
- * @param {Map<string, number>} [socketScores] - shared scores Map
  * @param {{ ecosystem?: 'npm'|'python'|'go'|'rust', depsDevFindings?: Map<string, object>|null }} [opts]
  * @returns {Array<object>}
  */
-function sortedResults(results, socketScores = new Map(), opts = {}) {
+function sortedResults(results, opts = {}) {
   const { ecosystem, depsDevFindings = null } = opts;
   const purlEco = ecosystem ? purlEcosystem(ecosystem) : null;
   const withDepsDev = depsDevFindings != null && purlEco != null;
@@ -134,9 +113,6 @@ function sortedResults(results, socketScores = new Map(), opts = {}) {
       downloadsLastMonth: r.downloadsLastMonth ?? null,
       link: r.link ?? `https://pypi.org/project/${r.name}/`,
       error: r.error,
-      supplyChain: purlEco
-        ? (socketScores.get(`${purlEco}:${r.name.toLowerCase()}@${r.version}`) ?? null)
-        : (socketScores.get(`${r.name.toLowerCase()}@${r.version}`) ?? null),
       ...(withDepsDev
         ? {
             depsDev: r.error
@@ -215,7 +191,6 @@ function printNonStandardSources(dangerousDeps, privatePkgs) {
  *   - Downloads:     shown when `downloadStats: true`. The column heading is set
  *                    by `downloadsLabel` (Python/npm: "Downloads/mo"; Rust:
  *                    "Downloads (90d)" — crates.io's 90-day figure).
- *   - Supply Chain:  shown when `socketScores` is provided (any ecosystem).
  *   - deps.dev:      shown when `depsDevFindings` is provided (any ecosystem).
  *
  * When `printHeader` is true (multi-ecosystem output), a section heading is
@@ -225,10 +200,9 @@ function printNonStandardSources(dangerousDeps, privatePkgs) {
  * @param {Map<string, object>} results
  * @param {Set<string>} directNames - normalised direct dep names for the footer
  * @param {object} [opts]
- * @param {'npm'|'python'|'go'|'rust'}      [opts.ecosystem]           - used for socket key lookup & defaults
+ * @param {'npm'|'python'|'go'|'rust'}      [opts.ecosystem]           - used for deps.dev lookup & defaults
  * @param {boolean}                  [opts.downloadStats=false] - show the downloads column
  * @param {string}                   [opts.downloadsLabel='Downloads/mo'] - downloads column heading
- * @param {Map<string,number>|null}  [opts.socketScores=null]   - shared supply chain scores
  * @param {Map<string,object>|null}  [opts.depsDevFindings=null] - shared deps.dev findings records
  * @param {string|null}              [opts.source=null]         - dep file name(s) shown in footer
  * @param {string|null}              [opts.note=null]           - per-section warning shown after header
@@ -240,7 +214,6 @@ function formatTable(results, directNames, opts = {}) {
     ecosystem = null,
     downloadStats = false,
     downloadsLabel = "Downloads/mo",
-    socketScores = null,
     depsDevFindings = null,
     source = null,
     note = null,
@@ -260,7 +233,7 @@ function formatTable(results, directNames, opts = {}) {
       `[note] ${privateCount} private package${privateCount === 1 ? "" : "s"} skipped (not on public registry).`,
     );
 
-  const rows = sortedResults(results, socketScores ?? new Map(), { ecosystem, depsDevFindings });
+  const rows = sortedResults(results, { ecosystem, depsDevFindings });
   if (rows.length === 0) {
     console.log("No dependencies found.");
     if (source) console.log(`Files: ${source}`);
@@ -268,7 +241,6 @@ function formatTable(results, directNames, opts = {}) {
     return;
   }
 
-  const showSocket = socketScores != null;
   const showDepsDev = depsDevFindings != null && ecosystem != null;
   const showFirst = firstRelease;
 
@@ -288,9 +260,6 @@ function formatTable(results, directNames, opts = {}) {
         ...rows.map((r) => formatDownloads(r.downloadsLastMonth).length),
       ) + 2
     : 0;
-  const colSocket = showSocket
-    ? Math.max(12, ...rows.map((r) => socketScoreDisplay(r.supplyChain).text.length)) + 2
-    : 0;
   const colDepsDev = showDepsDev
     ? Math.max(8, ...rows.map((r) => depsDevCellText(r.depsDev).length)) + 2
     : 0;
@@ -298,7 +267,7 @@ function formatTable(results, directNames, opts = {}) {
 
   const pad = (s, n) => String(s).padEnd(n);
   const divider = "-".repeat(
-    colName + colVer + colRel + colFirst + colPop + colDl + colSocket + colDepsDev + colLink,
+    colName + colVer + colRel + colFirst + colPop + colDl + colDepsDev + colLink,
   );
 
   console.log(
@@ -308,7 +277,6 @@ function formatTable(results, directNames, opts = {}) {
       (showFirst ? pad("First Release", colFirst) : "") +
       pad("Releases", colPop) +
       (downloadStats ? pad(downloadsLabel, colDl) : "") +
-      (showSocket ? pad("Supply Chain", colSocket) : "") +
       (showDepsDev ? pad("deps.dev", colDepsDev) : "") +
       pad("Link", colLink),
   );
@@ -335,12 +303,6 @@ function formatTable(results, directNames, opts = {}) {
       firstRelCell = applyColor(pad(row.firstReleased, colFirst), firstColor);
     }
 
-    let socketCell = "";
-    if (showSocket) {
-      const { text, color } = socketScoreDisplay(row.supplyChain);
-      socketCell = applyColor(pad(text, colSocket), color);
-    }
-
     let depsDevCell = "";
     if (showDepsDev) {
       depsDevCell = applyColor(
@@ -356,7 +318,6 @@ function formatTable(results, directNames, opts = {}) {
       firstRelCell +
       pad(row.releases, colPop) +
       (downloadStats ? pad(formatDownloads(row.downloadsLastMonth), colDl) : "") +
-      socketCell +
       depsDevCell +
       pad(row.link, colLink);
     if (row.error) line += `  [${row.error}]`;
@@ -388,11 +349,10 @@ function formatTable(results, directNames, opts = {}) {
  * @param {Map<'npm'|'python'|'go'|'rust', { source, results, directNames, note? }>} sections
  * @param {object} [opts]
  * @param {boolean}                 [opts.downloadStats=false]
- * @param {Map<string,number>|null} [opts.socketScores=null]
  * @param {Map<string,object>|null} [opts.depsDevFindings=null]
  */
 function formatMulti(sections, opts = {}) {
-  const { downloadStats = false, socketScores = null, depsDevFindings = null } = opts;
+  const { downloadStats = false, depsDevFindings = null } = opts;
   const present = ECOSYSTEM_ORDER.filter((eco) => sections.has(eco));
   const printHeader = present.length >= 2;
 
@@ -411,11 +371,10 @@ function formatMulti(sections, opts = {}) {
       // Per-ecosystem column rules. Rust (crates.io 90-day figure) and npm
       // (api.npmjs.org last-month figure) always show downloads — cheap bulk
       // fetches. Python shows them only when the user opted in with
-      // --download-stats (pypistats is rate-limited and CORS-proxied).
+      // --download-stats (pypistats is rate-limited).
       downloadStats:
         ecosystem === "rust" || ecosystem === "npm" || (downloadStats && ecosystem === "python"),
       downloadsLabel: ecosystem === "rust" ? "Downloads (90d)" : "Downloads/mo",
-      socketScores,
       depsDevFindings,
       source,
       note,
@@ -438,7 +397,6 @@ function formatMulti(sections, opts = {}) {
  *   - downloadsLastMonth   — Rust always (crates.io 90-day count); npm always
  *                            (api.npmjs.org last-month count); Python when
  *                            `downloadStats: true` (pypistats monthly count)
- *   - supplyChainScore     — any ecosystem, when `socketScores` is provided
  *   - depsDev              — any ecosystem, when `depsDevFindings` is provided:
  *                            `{ label, labels, color, severity, details, recommended }`,
  *                            or null when deps.dev returned nothing for the package
@@ -447,11 +405,10 @@ function formatMulti(sections, opts = {}) {
  * @param {Map<'npm'|'python'|'go'|'rust', { results }>} sections
  * @param {object} [opts]
  * @param {boolean}                 [opts.downloadStats=false]
- * @param {Map<string,number>|null} [opts.socketScores=null]
  * @param {Map<string,object>|null} [opts.depsDevFindings=null]
  */
 function formatJson(sections, opts = {}) {
-  const { downloadStats = false, socketScores = null, depsDevFindings = null } = opts;
+  const { downloadStats = false, depsDevFindings = null } = opts;
   const out = {};
 
   for (const ecosystem of ECOSYSTEM_ORDER) {
@@ -461,7 +418,7 @@ function formatJson(sections, opts = {}) {
     const includeDownloads =
       ecosystem === "rust" || ecosystem === "npm" || (downloadStats && ecosystem === "python");
 
-    out[ecosystem] = sortedResults(results, socketScores ?? new Map(), {
+    out[ecosystem] = sortedResults(results, {
       ecosystem,
       depsDevFindings,
     }).map((r) => {
@@ -474,7 +431,6 @@ function formatJson(sections, opts = {}) {
       };
       if (includeFirst) obj.firstReleased = r.firstReleased;
       if (includeDownloads) obj.downloadsLastMonth = r.downloadsLastMonth;
-      if (socketScores != null) obj.supplyChainScore = r.supplyChain;
       if (depsDevFindings != null) {
         obj.depsDev = r.depsDev
           ? {

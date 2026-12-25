@@ -2,6 +2,7 @@ import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  countUnchecked,
   fetchDepsDevFindings,
   buildFindingsRequests,
   parseFindingsResponse,
@@ -771,5 +772,30 @@ describe("fetchDepsDevFindings", () => {
       const result = await fetchDepsDevFindings(pkgs);
       assert.deepEqual([...result.keys()], ["npm:a@1.0.0"]);
     });
+  });
+});
+
+describe("countUnchecked", () => {
+  const packages = [
+    { name: "Express", version: "5.0.0", ecosystem: "npm" },
+    { name: "github.com/BurntSushi/toml", version: "v1.3.2", ecosystem: "golang" },
+  ];
+
+  it("counts only packages without a record", () => {
+    const findings = new Map([["npm:express@5.0.0", { versionFound: false }]]);
+    assert.equal(countUnchecked(packages, findings), 1);
+  });
+
+  it("is zero when every package was answered", () => {
+    const findings = new Map([
+      ["npm:express@5.0.0", {}],
+      ["golang:github.com/burntsushi/toml@v1.3.2", {}],
+    ]);
+    assert.equal(countUnchecked(packages, findings), 0);
+  });
+
+  it("counts every package when the lookup failed completely", () => {
+    assert.equal(countUnchecked(packages, new Map()), 2);
+    assert.equal(countUnchecked([], new Map()), 0);
   });
 });

@@ -6,7 +6,7 @@
     <title>Dependency Viewer — depsview</title>
     <meta
       name="description"
-      content="Analyse Python, npm, Go, and Rust dependencies from any public GitHub repository. See release dates, supply chain scores, and package metadata."
+      content="Analyse Python, npm, Go, and Rust dependencies from any public GitHub repository. See release dates, package metadata and optional deps.dev security checks."
     />
     <link rel="canonical" href="https://deps.yoda.cc/" />
     <meta property="og:type" content="website" />
@@ -14,13 +14,13 @@
     <meta property="og:title" content="Dependency Viewer — depsview" />
     <meta
       property="og:description"
-      content="Analyse Python, npm, Go, and Rust dependencies from any public GitHub repository. See release dates, supply chain scores, and package metadata."
+      content="Analyse Python, npm, Go, and Rust dependencies from any public GitHub repository. See release dates, package metadata and optional deps.dev security checks."
     />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="Dependency Viewer — depsview" />
     <meta
       name="twitter:description"
-      content="Analyse Python, npm, Go, and Rust dependencies from any public GitHub repository. See release dates, supply chain scores, and package metadata."
+      content="Analyse Python, npm, Go, and Rust dependencies from any public GitHub repository. See release dates, package metadata and optional deps.dev security checks."
     />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="style.css" />
@@ -31,7 +31,7 @@
         "name": "depsview",
         "alternateName": "Dependency Viewer",
         "url": "https://deps.yoda.cc/",
-        "description": "Analyse Python, npm, Go, and Rust dependencies from any public GitHub repository. See release dates, supply chain security scores, and package metadata — all in your browser.",
+        "description": "Analyse Python, npm, Go, and Rust dependencies from any public GitHub repository. See release dates, package metadata and optional deps.dev security checks, all in your browser.",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Any",
         "browserRequirements": "Requires JavaScript",
@@ -53,9 +53,9 @@
           "Python manifests: requirements.txt, pyproject.toml, setup.cfg, Pipfile",
           "Go modules: go.mod, go.sum",
           "Rust crates: Cargo.lock, Cargo.toml",
-          "Supply chain security scores via Socket.dev",
+          "Optional security checks via deps.dev: malware, pulled versions, critical vulnerabilities, deprecations",
           "Release-date freshness indicators",
-          "Browser-only analysis — data stays on your machine"
+          "Runs in your browser: files you paste are not uploaded, only package names and versions are looked up"
         ]
       }
     </script>
@@ -157,12 +157,6 @@
               <input id="include-tests" type="checkbox" />
               <label for="include-tests">Include test and dev dependencies</label>
             </div>
-            <div class="option-row" id="download-stats-row">
-              <input id="download-stats" type="checkbox" />
-              <label for="download-stats"
-                >Python download counts <span class="option-hint">via pypistats.org proxy</span></label
-              >
-            </div>
           </section>
 
           <section>
@@ -177,31 +171,6 @@
               Sends package names and versions to <code>api.deps.dev</code> (Google). No key needed. No
               finding does not mean a package is safe.
             </p>
-            <div class="option-row">
-              <input id="socket-enable" type="checkbox" />
-              <label for="socket-enable">Socket.dev supply-chain scores, with your own API key</label>
-            </div>
-            <div id="socket-fields" hidden>
-              <label class="field-label" for="socket-key-input">Socket.dev API key</label>
-              <input id="socket-key-input" type="password" spellcheck="false" autocomplete="off" />
-              <label class="field-label" for="socket-org-input">Organisation slug</label>
-              <input id="socket-org-input" type="text" spellcheck="false" autocomplete="off" />
-              <div class="option-row">
-                <input id="socket-proxy-consent" type="checkbox" />
-                <label for="socket-proxy-consent"
-                  >I understand my API key is forwarded through the Cloudflare Worker at
-                  <code>socket-proxy.yoda.cc</code> to <code>api.socket.dev</code></label
-                >
-              </div>
-              <div class="option-row">
-                <input id="remember-socket" type="checkbox" />
-                <label for="remember-socket">Remember key and organisation in this browser</label>
-              </div>
-              <p class="option-note" id="socket-storage-note" hidden>
-                Saved in your browser's local storage. Your API key is sent only to the proxy Worker,
-                which forwards it to <code>api.socket.dev</code>. Uncheck and submit to remove.
-              </p>
-            </div>
           </section>
 
           <section>
@@ -269,8 +238,6 @@
               <dd>Release dates, versions and download counts, only for the ecosystems in use</dd>
               <dt><code>api.deps.dev</code></dt>
               <dd>Only with deps.dev checks on</dd>
-              <dt><code>socket-proxy.yoda.cc</code></dt>
-              <dd>Only with Socket.dev scores or Python download counts on</dd>
             </dl>
           </section>
 

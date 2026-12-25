@@ -1,9 +1,9 @@
 /**
  * Browser entry point for depsview.
  * Wires the HTML form to the dependency-resolution pipeline and renders one
- * section per detected ecosystem. All HTTP calls go directly to the GitHub
- * Contents API, the PyPI / npm registry APIs, and proxy.golang.org from the
- * browser — no server-side component.
+ * section per detected ecosystem. All HTTP calls go directly from the browser to
+ * the GitHub API, the package registries and, when turned on, deps.dev. There is
+ * no server-side component.
  *
  * Ecosystem auto-detection: after the GitHub root directory is listed, every
  * ecosystem whose dependency files are present produces its own section. The
@@ -28,9 +28,8 @@ import { setGithubToken } from "./src/github/client.js";
 import { listDirectory } from "./src/github/client.js";
 import { parseMultiPackageInput, parseGoPackageSearch } from "./src/multiPackageParser.js";
 import { parsePastedDependencies } from "./src/pastedDepsParser.js";
-import { fetchSocketScores } from "./src/socket/client.js";
 import { scoreKey } from "./src/util/scoreKey.js";
-import { fetchDepsDevFindings } from "./src/depsdev/client.js";
+import { countUnchecked, fetchDepsDevFindings } from "./src/depsdev/client.js";
 import {
   classifyFindings,
   depsDevCellText,
@@ -45,27 +44,10 @@ import { NPM_LOCK_FILENAMES } from "./src/npm/lockRegistry.js";
 export const ECOSYSTEM_ORDER = ["npm", "python", "go", "rust"];
 
 /**
- * Base URL of the Cloudflare Worker CORS proxy for socket.dev.
- * Set this to your deployed Worker URL (without a trailing slash).
- * Leave empty to disable Supply Chain scores in the browser.
- */
-const SOCKET_PROXY_BASE = "https://socket-proxy.yoda.cc";
-
-/**
- * Base URL of the Cloudflare Worker CORS proxy for pypistats.org.
- * pypistats.org does not emit CORS headers, so the browser cannot call it directly.
- * The Worker adds CORS headers and forwards the response unchanged.
- */
-const PYPISTATS_PROXY_BASE = "https://socket-proxy.yoda.cc/pypistats/packages";
-
-/**
- * Maps the internal ecosystem identifier to the PURL type expected by socket.dev.
+ * Maps the internal ecosystem identifier to the PURL type used for deps.dev lookups.
  * Go modules use 'golang', Python packages use 'pypi', Rust crates use 'cargo'.
  */
 const ECOSYSTEM_PURL_TYPE = { npm: "npm", python: "pypi", go: "golang", rust: "cargo" };
-
-/** Maps ecosystem to the socket.dev URL slug used in package detail links. */
-const SOCKET_URL_SLUG = { npm: "npm", python: "pypi", go: "go", rust: "cargo" };
 
 /** Maps a deps.dev label colour band to an existing CSS colour class (shared/style.css). */
 const DEPSDEV_CLASS = {
@@ -81,7 +63,6 @@ const NUMERIC_COLUMNS = new Set([
   "firstReleaseDate",
   "releaseCount",
   "downloadsLastMonth",
-  "supplyChain",
 ]);
 
 // ── Pure utility functions (exported for testing) ─────────────────────────────
@@ -95,17 +76,6 @@ const NUMERIC_COLUMNS = new Set([
 export function formatNumber(n) {
   if (n == null) return "–";
   return n.toLocaleString();
-}
-
-/**
- * Formats a supply chain score (0–1) as a whole-number percentage string.
- * Returns "–" when the value is null or undefined.
- * @param {number|null|undefined} n - score in the range 0–1
- * @returns {string} e.g. "87%" or "–"
- */
-export function formatScore(n) {
-  if (n == null) return "–";
-  return `${Math.round(n * 100)}%`;
 }
 
 /**
@@ -161,7 +131,7 @@ function compareReleaseDateDesc(a, b) {
  * All sorts use name as a tiebreaker; deps.dev severity ties are first broken by
  * release date, newest first.
  * @param {Map<string, object>} resultsMap
- * @param {'name'|'version'|'releaseDate'|'firstReleaseDate'|'releaseCount'|'downloadsLastMonth'|'supplyChain'|'depsDevSeverity'} column
+ * @param {'name'|'version'|'releaseDate'|'firstReleaseDate'|'releaseCount'|'downloadsLastMonth'|'depsDevSeverity'} column
  * @param {'asc'|'desc'} direction
  * @returns {Array<object>}
  */
@@ -171,7 +141,6 @@ export function sortResultsBy(resultsMap, column, direction) {
   const isNum =
     column === "releaseCount" ||
     column === "downloadsLastMonth" ||
-    column === "supplyChain" ||
     column === "depsDevSeverity";
 
   return [...resultsMap.values()].sort((a, b) => {
@@ -223,8 +192,8 @@ export function sortResults(resultsMap) {
 
 /**
  * Flattens the successfully resolved packages of every settled ecosystem entry into
- * the `{ name, version, ecosystem }` list expected by the socket.dev and deps.dev
- * clients (`ecosystem` is the PURL type). Failed sections, unknown ecosystems and
+ * the `{ name, version, ecosystem }` list expected by the deps.dev
+ * client (`ecosystem` is the PURL type). Failed sections, unknown ecosystems and
  * packages with a resolution error are skipped. Does not mutate the input.
  *
  * Example:
@@ -340,8 +309,6 @@ function addCell(row, text) {
  * @param {string|null} cfg.note              - informational note (e.g. pnpm-lock v9)
  * @param {string|null} cfg.sortCol           - current sort column for sort indicators
  * @param {string|null} cfg.sortDir           - 'asc' or 'desc'
- * @param {boolean}     [cfg.showSupplyChain]  - when true, render a Supply Chain % column
- * @param {string|null} [cfg.socketSlug]       - socket.dev URL slug ('npm'|'pypi'|'go'); adds (link) anchors in score cells
  * @param {boolean}     [cfg.showDownloads]    - when true, render a downloads column (label depends on ecosystem)
  * @param {boolean}     [cfg.showDepsDev]      - when true, render the deps.dev label column and, if any
  *                                               package is malicious or pulled, a red banner above the table
@@ -442,7 +409,6 @@ function renderSection(container, cfg) {
       cfg.ecosystem === "rust" ? "Downloads (90d)" : "Downloads/mo",
       "downloadsLastMonth",
     ]);
-  if (cfg.showSupplyChain) COL_DEFS.push(["Supply Chain", "supplyChain"]);
   if (cfg.showDepsDev) COL_DEFS.push(["deps.dev", "depsDevSeverity"]);
 
   for (const [label, col] of COL_DEFS) {
@@ -495,28 +461,6 @@ function renderSection(container, cfg) {
 
     addCell(tr, formatNumber(pkg.releaseCount ?? 0));
     if (cfg.showDownloads) addCell(tr, formatNumber(pkg.downloadsLastMonth));
-    if (cfg.showSupplyChain) {
-      const scoreCell = document.createElement("td");
-      scoreCell.textContent = formatScore(pkg.supplyChain);
-      if (pkg.supplyChain != null) {
-        scoreCell.className =
-          pkg.supplyChain >= 0.8
-            ? "score-good"
-            : pkg.supplyChain >= 0.5
-              ? "score-warn"
-              : "score-bad";
-        if (cfg.socketSlug) {
-          const encoded = encodeURIComponent(pkg.name).replace(/%40/g, "@").replace(/%2F/gi, "/");
-          const socketLink = document.createElement("a");
-          socketLink.href = `https://socket.dev/${cfg.socketSlug}/package/${encoded}`;
-          socketLink.target = "_blank";
-          socketLink.rel = "noopener noreferrer";
-          socketLink.textContent = " (link)";
-          scoreCell.appendChild(socketLink);
-        }
-      }
-      tr.appendChild(scoreCell);
-    }
     if (cfg.showDepsDev) {
       // Label text, tooltip and link are set via DOM properties only — the tooltip
       // carries registry-controlled text (deprecation reasons, alternative names).
@@ -697,7 +641,7 @@ function showWarningDialog(warning) {
  *
  * @param {'npm'|'python'|'go'|'rust'} ecosystem
  * @param {object|null} githubRef
- * @param {{ includeTests: boolean, onProgress: (msg: string) => void, packageInputs?: Array<{ name: string, version: string|null }>, skippedPkgs?: Array<{ name: string, url: string }>, pastedSection?: object, downloadStats?: boolean }} opts
+ * @param {{ includeTests: boolean, onProgress: (msg: string) => void, packageInputs?: Array<{ name: string, version: string|null }>, skippedPkgs?: Array<{ name: string, url: string }>, pastedSection?: object }} opts
  * @returns {Promise<object>}
  */
 async function resolveEcosystem(ecosystem, githubRef, opts) {
@@ -707,7 +651,6 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
     packageInputs,
     skippedPkgs = [],
     pastedSection,
-    downloadStats = false,
   } = opts;
 
   let deps,
@@ -785,8 +728,6 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
   } else {
     results = await resolveDependencies(deps, {
       onProgress: (msg) => onProgress(`[python] ${msg}\n`),
-      downloadStats,
-      pypiStatsBaseUrl: downloadStats ? PYPISTATS_PROXY_BASE : undefined,
     });
   }
 
@@ -838,7 +779,6 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
     privateCount,
     privatePkgs,
     dangerousDeps,
-    downloadStats,
   };
 }
 
@@ -861,16 +801,7 @@ if (typeof document !== "undefined") {
   const rememberTokenCb = document.getElementById("remember-token");
   const storageNote = document.getElementById("storage-note");
   const depsDevEnableCb = document.getElementById("depsdev-enable");
-  const socketEnableCb = document.getElementById("socket-enable");
-  const socketFields = document.getElementById("socket-fields");
-  const socketKeyInput = document.getElementById("socket-key-input");
-  const socketOrgInput = document.getElementById("socket-org-input");
-  const socketConsentCb = document.getElementById("socket-proxy-consent");
-  const rememberSocketCb = document.getElementById("remember-socket");
-  const socketStorageNote = document.getElementById("socket-storage-note");
   const includeTestsCb = document.getElementById("include-tests");
-  const downloadStatsCb = document.getElementById("download-stats");
-  const downloadStatsRow = document.getElementById("download-stats-row");
   const submitBtn = document.getElementById("submit-btn");
   const errorDiv = document.getElementById("error");
   const progressDiv = document.getElementById("progress");
@@ -878,9 +809,6 @@ if (typeof document !== "undefined") {
   const outputPane = document.getElementById("output");
 
   const TOKEN_STORAGE_KEY = "depsview.github_token";
-  const SOCKET_KEY_STORAGE_KEY = "depsview.socket_key";
-  const SOCKET_ORG_STORAGE_KEY = "depsview.socket_org";
-  const SOCKET_ENABLED_STORAGE_KEY = "depsview.socket_enabled";
   const DEPSDEV_ENABLED_STORAGE_KEY = "depsview.depsdev_enabled";
 
   /** Textarea placeholder text per ecosystem. */
@@ -900,12 +828,6 @@ if (typeof document !== "undefined") {
    *   - 'paste' → the paste textarea (paste-row); the ecosystem picker's
    *     'All' option is unavailable in this mode (one paste is one file, so
    *     the ecosystem must be picked to know which formats to check against).
-   * The "Show Python download statistics" checkbox row stays visible for the
-   * 'all' selection (Python may still be auto-detected) and for the explicit
-   * 'python' selection, and is hidden for npm, Go, and Rust. The checkbox is
-   * Python-specific because it toggles the opt-in pypistats fetch; Rust shows a
-   * downloads column too, but it comes free with the crate record so it needs
-   * no toggle.
    */
   function applyRowVisibility() {
     const mode = form.elements["input-source"].value;
@@ -916,7 +838,6 @@ if (typeof document !== "undefined") {
     pasteRow.hidden = mode !== "paste";
 
     if (eco !== "all") pkgInput.placeholder = PKG_PLACEHOLDERS[eco] ?? "";
-    downloadStatsRow.hidden = eco !== "all" && eco !== "python";
   }
 
   /**
@@ -974,63 +895,16 @@ if (typeof document !== "undefined") {
     }
   });
 
-  function syncSocketStorageNote() {
-    socketStorageNote.hidden = !rememberSocketCb.checked;
+  // Socket.dev support was removed: delete any API key an earlier version saved.
+  for (const key of ["depsview.socket_key", "depsview.socket_org", "depsview.socket_enabled"]) {
+    localStorage.removeItem(key);
   }
-
-  const savedSocketKey = localStorage.getItem(SOCKET_KEY_STORAGE_KEY);
-  const savedSocketOrg = localStorage.getItem(SOCKET_ORG_STORAGE_KEY);
-  if (savedSocketKey || savedSocketOrg) {
-    if (savedSocketKey) socketKeyInput.value = savedSocketKey;
-    if (savedSocketOrg) socketOrgInput.value = savedSocketOrg;
-    rememberSocketCb.checked = true;
-    syncSocketStorageNote();
-  }
-
-  /** Shows the socket.dev key/org/consent fields only while the opt-in checkbox is ticked. */
-  function syncSocketFields() {
-    socketFields.hidden = !socketEnableCb.checked;
-  }
-
-  // Socket.dev is strictly opt-in: only the checkbox is visible until it is ticked.
-  // The stored choice ("1" / "0") wins; with no stored choice, users who already
-  // saved a key/org keep their setup (checkbox starts ticked).
-  const storedSocketEnabled = localStorage.getItem(SOCKET_ENABLED_STORAGE_KEY);
-  socketEnableCb.checked =
-    storedSocketEnabled === "1" ||
-    (storedSocketEnabled == null && Boolean(savedSocketKey || savedSocketOrg));
-  syncSocketFields();
-
-  socketEnableCb.addEventListener("change", () => {
-    syncSocketFields();
-    // Store an explicit "0" so an opt-out survives reloads even when a key/org is saved.
-    localStorage.setItem(SOCKET_ENABLED_STORAGE_KEY, socketEnableCb.checked ? "1" : "0");
-  });
 
   // deps.dev signals are opt-in; the decision is remembered across visits.
   depsDevEnableCb.checked = localStorage.getItem(DEPSDEV_ENABLED_STORAGE_KEY) === "1";
   depsDevEnableCb.addEventListener("change", () => {
     if (depsDevEnableCb.checked) localStorage.setItem(DEPSDEV_ENABLED_STORAGE_KEY, "1");
     else localStorage.removeItem(DEPSDEV_ENABLED_STORAGE_KEY);
-  });
-
-  rememberSocketCb.addEventListener("change", () => {
-    syncSocketStorageNote();
-    if (rememberSocketCb.checked) {
-      const key = socketKeyInput.value.trim();
-      const org = socketOrgInput.value.trim();
-      if (key) localStorage.setItem(SOCKET_KEY_STORAGE_KEY, key);
-      if (org) localStorage.setItem(SOCKET_ORG_STORAGE_KEY, org);
-    } else {
-      localStorage.removeItem(SOCKET_KEY_STORAGE_KEY);
-      localStorage.removeItem(SOCKET_ORG_STORAGE_KEY);
-    }
-  });
-
-  socketConsentCb.addEventListener("change", () => {
-    if (socketConsentCb.checked) {
-      socketConsentCb.closest(".option-row").classList.remove("consent-required");
-    }
   });
 
   function appendProgress(text) {
@@ -1113,11 +987,10 @@ if (typeof document !== "undefined") {
     progressDiv.hidden = true;
     progressDiv.textContent = "";
     resultsDiv.hidden = true;
-    resultsDiv.innerHTML = "";
+    resultsDiv.replaceChildren();
 
     const token = tokenInput.value.trim();
     const includeTests = includeTestsCb.checked;
-    const downloadStats = downloadStatsCb.checked;
     const ecosystemFilter = form.elements["ecosystem"].value;
     const inputSource = form.elements["input-source"].value;
 
@@ -1127,26 +1000,7 @@ if (typeof document !== "undefined") {
       localStorage.removeItem(TOKEN_STORAGE_KEY);
     }
 
-    const socketKey = socketKeyInput.value.trim();
-    const socketOrg = socketOrgInput.value.trim();
-    if (rememberSocketCb.checked) {
-      if (socketKey) localStorage.setItem(SOCKET_KEY_STORAGE_KEY, socketKey);
-      if (socketOrg) localStorage.setItem(SOCKET_ORG_STORAGE_KEY, socketOrg);
-    } else {
-      localStorage.removeItem(SOCKET_KEY_STORAGE_KEY);
-      localStorage.removeItem(SOCKET_ORG_STORAGE_KEY);
-    }
-
-    // Socket is only used while its opt-in checkbox is ticked, even if fields hold values.
-    const socketActive = socketEnableCb.checked && Boolean(socketKey && socketOrg);
     const depsDevActive = depsDevEnableCb.checked;
-
-    if (socketActive && !socketConsentCb.checked) {
-      const row = socketConsentCb.closest(".option-row");
-      row.classList.add("consent-required");
-      row.scrollIntoView({ behavior: "smooth", block: "center" });
-      return;
-    }
 
     setGithubToken(token || null);
     setSubmitting(true);
@@ -1262,7 +1116,6 @@ if (typeof document !== "undefined") {
             packageInputs,
             skippedPkgs,
             pastedSection,
-            downloadStats,
           })
             .then((section) =>
               section ? { ok: true, section } : { ok: false, ecosystem: eco, error: null },
@@ -1272,36 +1125,6 @@ if (typeof document !== "undefined") {
       );
 
       progressDiv.hidden = true;
-
-      // Enrich resolved packages with supply chain scores when the user has
-      // provided a socket.dev API key, org slug, and a proxy URL is configured.
-      let showSupplyChain = false;
-      if (socketActive && SOCKET_PROXY_BASE && socketConsentCb.checked) {
-        const allPkgs = collectEnrichmentPackages(settled);
-
-        if (allPkgs.length > 0) {
-          appendProgress("Fetching supply chain scores…\n");
-          progressDiv.hidden = false;
-          const socketScores = await fetchSocketScores(allPkgs, socketKey, socketOrg, {
-            proxyBase: SOCKET_PROXY_BASE,
-          });
-          progressDiv.hidden = true;
-
-          if (socketScores.size > 0) {
-            showSupplyChain = true;
-            for (const entry of settled) {
-              if (!entry.ok) continue;
-              const purlType = ECOSYSTEM_PURL_TYPE[entry.section.ecosystem];
-              if (!purlType) continue;
-              for (const pkg of entry.section.results.values()) {
-                const key = scoreKey(purlType, pkg.name, pkg.version);
-                const score = socketScores.get(key);
-                if (score != null) pkg.supplyChain = score;
-              }
-            }
-          }
-        }
-      }
 
       // deps.dev findings (opt-in, keyless): one batched call for every ecosystem.
       let showDepsDev = false;
@@ -1329,9 +1152,12 @@ if (typeof document !== "undefined") {
                 pkg.depsDevSeverity = dd ? dd.severity : null;
               }
             }
-          } else {
-            appendProgress(
-              "deps.dev lookup failed — results are shown without the deps.dev column.\n",
+          }
+          // A failed check must not look like a check that found nothing.
+          const unchecked = countUnchecked(allPkgs, findings);
+          if (unchecked > 0) {
+            showError(
+              `deps.dev lookup failed for ${unchecked} of ${allPkgs.length} packages. They were not checked for known problems.`,
             );
           }
         }
@@ -1378,12 +1204,7 @@ if (typeof document !== "undefined") {
             privateCount: section.privateCount ?? 0,
             sortCol,
             sortDir,
-            showDownloads:
-              section.ecosystem === "rust" ||
-              section.ecosystem === "npm" ||
-              (section.downloadStats && section.ecosystem === "python"),
-            showSupplyChain,
-            socketSlug: showSupplyChain ? (SOCKET_URL_SLUG[section.ecosystem] ?? null) : null,
+            showDownloads: section.ecosystem === "rust" || section.ecosystem === "npm",
             showDepsDev,
           });
           if (priorNextSibling) resultsDiv.insertBefore(sectionEl, priorNextSibling);
