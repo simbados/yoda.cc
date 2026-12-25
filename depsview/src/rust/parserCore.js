@@ -175,9 +175,48 @@ function parseHeader(line) {
 }
 
 /**
- * Returns true when the TOML section path corresponds to a Cargo dependency
- * table. `includeDev` controls whether `[dev-dependencies]` (and the same name
- * under any `[target.<cfg>.…]` prefix) are included.
+ * Finds the end of an inline table that may span lines and returns its text.
+ * @param {string} value - text from the opening `{` to the end of its line
+ * @param {string[]} lines
+ * @param {number} startIdx - index of the line `value` comes from
+ * @returns {{ text: string, endIdx: number }|null} null when the table never closes
+ */
+function joinInlineTable(value, lines, startIdx) {
+  let depth = 0;
+  let inStr = false;
+  let collected = "";
+  for (let i = startIdx; i < lines.length; i++) {
+    const line = i === startIdx ? value : lines[i];
+    for (let j = 0; j < line.length; j++) {
+      const c = line[j];
+      if (c === '"' && line[j - 1] !== "\\") inStr = !inStr;
+      if (inStr) continue;
+      if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) {
+        return { text: collected + line.slice(0, j + 1), endIdx: i };
+      }
+    }
+    collected += line + "\n";
+  }
+  return null;
+}
+
+/**
+ * Reads the strings of a TOML array literal.
+ * @param {string|undefined} raw - e.g. `["derive", "rc"]`
+ * @returns {string[]}
+ */
+function parseStringArray(raw) {
+  const text = (raw ?? "").trim();
+  if (!text.startsWith("[") || !text.endsWith("]")) return [];
+  return splitTopLevel(text.slice(1, -1)).map(unquote).filter(Boolean);
+}
+
+/**
+ * Classifies a Cargo dependency table. `includeDev` controls whether
+ * `[dev-dependencies]` (and the same name under any `[target.<cfg>.…]` prefix) are
+ * included. A table for one crate, such as `[dependencies.serde]`, is recognised for
+ * every kind; `crate` then holds the crate's local name.
  *
  * Recognised tables:
  *   - [dependencies]
@@ -186,20 +225,25 @@ function parseHeader(line) {
  *   - [target.<cfg>.dependencies]
  *   - [target.<cfg>.build-dependencies]
  *   - [target.<cfg>.dev-dependencies]          (when includeDev)
+ *   - [workspace.dependencies]
  *
  * The `<cfg>` portion is matched lazily so quoted target triples like
  * `"cfg(unix)"` are handled without a TOML-quoted-key parser.
  *
  * @param {string} sectionPath
  * @param {boolean} includeDev
- * @returns {{ kind: 'normal'|'build'|'dev' }|null}
+ * @returns {{ kind: 'normal'|'build'|'dev'|'workspace', crate: string|null }|null}
  */
 function classifyDependencyTable(sectionPath, includeDev) {
-  const tail = sectionPath.replace(/^target\.[^.]+(\.[^.]+)*\./i, "");
-  if (tail === "dependencies") return { kind: "normal" };
-  if (tail === "build-dependencies") return { kind: "build" };
-  if (tail === "dev-dependencies" && includeDev) return { kind: "dev" };
-  return null;
+  const match = sectionPath.match(
+    /^(workspace\.|target\..+\.)?(build-|dev-)?dependencies(?:\.("[^"]+"|'[^']+'|[\w-]+))?$/i,
+  );
+  if (!match) return null;
+  const [, prefix, variant, rawCrate] = match;
+  const crate = rawCrate ? unquote(rawCrate) : null;
+  if (prefix === "workspace.") return variant ? null : { kind: "workspace", crate };
+  if (variant === "dev-") return includeDev ? { kind: "dev", crate } : null;
+  return { kind: variant === "build-" ? "build" : "normal", crate };
 }
 
 /**
@@ -234,116 +278,148 @@ function inlineTableDangerReason(fields) {
  *     root manifest still contribute crates to the resolution set.
  *   - `package = "foo"` (renamed deps) resolves the on-registry crate name
  *     from the `package` key; the key itself becomes the local alias.
- *   - `workspace = true` inline-table entries are skipped at this layer
- *     because the actual version lives in the workspace root manifest, which
- *     the caller may or may not have available.
+ *   - `workspace = true` entries are skipped because their version lives in the
+ *     workspace root manifest. When that is this same file, the features they add
+ *     are kept.
+ *   - `[features]` entries such as `"tokio/full"` add to that dependency's features,
+ *     because Cargo.lock covers all features of the project.
  *
  * @param {string} content
  * @param {boolean} [includeDev=false]
  * @returns {{
- *   deps: Array<{ name: string, versionSpec: string|null }>,
+ *   deps: Array<{ name: string, versionSpec: string|null, features?: string[], defaultFeatures?: false }>,
  *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>
- * }}
+ * }} `features` and `defaultFeatures` are only present when the manifest sets them
  */
 export function parseCargoToml(content, includeDev = false) {
-  const lines = content.split("\n");
-  const deps = [];
-  const dangerousDeps = [];
+  const lines = content.split("\n").map((line) => stripComment(line.replace(/\r$/, "")));
+  const declared = [];
   const seen = new Set();
+  const extraFeatures = new Map();
 
-  let currentDepKind = null; // 'normal' | 'build' | 'dev' | null
-  let inWorkspaceDepTable = false;
+  /** Remembers features that another part of the manifest adds to a dependency. */
+  const addFeatures = (localName, features) => {
+    if (!extraFeatures.has(localName)) extraFeatures.set(localName, new Set());
+    for (const feature of features) extraFeatures.get(localName).add(feature);
+  };
+
+  /** Switches default features on for a dependency that the workspace declares without them. */
+  const inheritedDefaults = new Set();
+
+  /** Records one dependency, unless its table already declared the same name. */
+  const declare = (table, localName, fields, spec) => {
+    const isInherited = fields.workspace === "true";
+    const features = parseStringArray(fields.features);
+    const defaults = fields["default-features"] ?? fields.default_features;
+    if (isInherited) {
+      addFeatures(localName, features);
+      if (defaults === "true") inheritedDefaults.add(localName);
+      return;
+    }
+    const key = JSON.stringify([table, localName]);
+    if (seen.has(key)) return;
+    seen.add(key);
+    declared.push({ localName, fields, features, defaultFeatures: defaults !== "false", spec });
+  };
+
+  let section = null;
+  let isFeatureTable = false;
+  let table = "";
+  let crateTable = null;
+  let openCrates = new Map();
+  let hasUnclosedTable = false;
+
+  /** Returns the fields of a crate that is described over several lines. */
+  const openCrate = (name) => {
+    if (!openCrates.has(name)) openCrates.set(name, {});
+    return openCrates.get(name);
+  };
+
+  /** Records the crates described over several lines once their table ends. */
+  const finishTable = () => {
+    for (const [name, fields] of openCrates) {
+      const spec = Object.entries(fields).map(([key, value]) => `${key} = ${value}`);
+      declare(table, name, fields, `${name} = { ${spec.join(", ")} }`);
+    }
+    openCrates = new Map();
+    crateTable = null;
+  };
 
   for (let i = 0; i < lines.length; i++) {
-    const raw = stripComment(lines[i]).replace(/\r$/, "");
-    const line = raw.trim();
+    const line = lines[i].trim();
     if (!line) continue;
 
     const header = parseHeader(line);
     if (header) {
-      currentDepKind = null;
-      inWorkspaceDepTable = false;
-      if (header.isArray) continue;
-      const cls = classifyDependencyTable(header.path, includeDev);
-      if (cls) currentDepKind = cls.kind;
-      else if (header.path === "workspace.dependencies") inWorkspaceDepTable = true;
+      finishTable();
+      section = header.isArray ? null : classifyDependencyTable(header.path, includeDev);
+      isFeatureTable = !header.isArray && header.path === "features";
+      table = header.path;
+      if (section?.crate) {
+        table = header.path.slice(0, header.path.lastIndexOf("dependencies") + 12);
+        // A crate may itself be called "…dependencies"; its table is still unique.
+        crateTable = openCrate(section.crate);
+      }
       continue;
     }
 
-    if (currentDepKind === null && !inWorkspaceDepTable) continue;
-
     const eqIdx = line.indexOf("=");
-    if (eqIdx === -1) continue;
+    if ((!section && !isFeatureTable) || eqIdx === -1) continue;
     const rawKey = line.slice(0, eqIdx).trim();
     let value = line.slice(eqIdx + 1).trim();
     if (!rawKey) continue;
-    const localName = unquote(rawKey);
 
-    // Multi-line inline tables / arrays — rejoin until balanced.
-    if (value.startsWith("{") && !value.endsWith("}")) {
+    if (value.startsWith("{") && !hasUnclosedTable) {
+      const joined = joinInlineTable(value, lines, i);
+      // One table that never closes means a broken file; searching again for every
+      // further line would take very long.
+      hasUnclosedTable = !joined;
+      if (joined) {
+        value = joined.text;
+        i = joined.endIdx;
+      }
+    } else if (value.startsWith("[")) {
       const joined = joinMultilineArray(value, lines, i);
-      // joinMultilineArray treats `[` as the opener; for `{` use a small loop.
-      let depth = 0,
-        inStr = false,
-        end = -1;
-      let collected = "";
-      for (let li = i; li < lines.length; li++) {
-        const lineText = li === i ? value : lines[li];
-        for (let j = 0; j < lineText.length; j++) {
-          const c = lineText[j];
-          if (c === '"' && lineText[j - 1] !== "\\") inStr = !inStr;
-          if (inStr) continue;
-          if (c === "{") depth++;
-          else if (c === "}") {
-            depth--;
-            if (depth === 0) {
-              collected += lineText.slice(0, j + 1);
-              end = li;
-              break;
-            }
-          }
-        }
-        if (end !== -1) break;
-        collected += lineText + "\n";
-      }
-      if (end !== -1) {
-        value = collected;
-        i = end;
-      }
-      // Silence unused-warning from joined; the bracket scanner above is canonical.
-      void joined;
+      value = `[${joined.body}]`;
+      i = joined.endIdx;
     }
 
-    let versionSpec = null;
-    let onRegistryName = localName;
-    let danger = null;
-
-    if (value.startsWith('"') || value.startsWith("'")) {
-      versionSpec = unquote(value);
+    const dottedKey = rawKey.match(/^("[^"]+"|'[^']+'|[\w-]+)\s*\.\s*([\w-]+)$/);
+    if (isFeatureTable) {
+      for (const entry of parseStringArray(value)) {
+        const match = entry.match(/^([^/?]+)\??\/(.+)$/);
+        if (match) addFeatures(match[1], [match[2]]);
+      }
+    } else if (crateTable) {
+      crateTable[unquote(rawKey)] = value;
+    } else if (dottedKey) {
+      // `serde.version = "1"` is short for a key in the crate's own table.
+      openCrate(unquote(dottedKey[1]))[unquote(dottedKey[2])] = value;
+    } else if (value.startsWith('"') || value.startsWith("'")) {
+      declare(table, unquote(rawKey), { version: value }, `${rawKey} = ${value}`);
     } else if (value.startsWith("{") && value.endsWith("}")) {
       const fields = parseInlineTable(value.slice(1, -1));
+      declare(table, unquote(rawKey), fields, `${rawKey} = ${value}`);
+    }
+  }
+  finishTable();
 
-      // workspace = true means inherit from [workspace.dependencies] — skip
-      // here; the workspace table itself, if visible, will provide the entry.
-      if (fields.workspace === "true") continue;
-
-      if (fields.package) onRegistryName = unquote(fields.package);
-      if (fields.version) versionSpec = unquote(fields.version);
-      danger = inlineTableDangerReason(fields);
-    } else {
+  const deps = [];
+  const dangerousDeps = [];
+  for (const { localName, fields, features, defaultFeatures, spec } of declared) {
+    const name = fields.package ? unquote(fields.package) : localName;
+    const reason = inlineTableDangerReason(fields);
+    if (reason) {
+      dangerousDeps.push({ name, spec, reason });
       continue;
     }
-
-    if (danger) {
-      dangerousDeps.push({ name: onRegistryName, spec: `${rawKey} = ${value}`, reason: danger });
-      continue;
-    }
-
-    const dedupKey = `${normalizeCrateName(onRegistryName)}|${currentDepKind ?? "workspace"}`;
-    if (seen.has(dedupKey)) continue;
-    seen.add(dedupKey);
-
-    deps.push({ name: onRegistryName, versionSpec: versionSpec ?? null });
+    const allFeatures = [...new Set([...features, ...(extraFeatures.get(localName) ?? [])])];
+    deps.push({
+      name,
+      versionSpec: fields.version ? unquote(fields.version) : null,
+      ...(allFeatures.length > 0 && { features: allFeatures }),
+      ...(!defaultFeatures && !inheritedDefaults.has(localName) && { defaultFeatures: false }),
+    });
   }
 
   return { deps, dangerousDeps };

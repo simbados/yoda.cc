@@ -1,13 +1,13 @@
-import { describe, it, beforeEach, afterEach } from "node:test";
+import { describe, it, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 
 import {
   fetchCrateInfo,
+  fetchCrateIndex,
   getReleaseDate,
   getFirstReleaseDate,
   getReleaseCount,
   getRecentDownloads,
-  getVersionList,
 } from "../../src/rust/cratesClient.js";
 
 // ── getReleaseDate ────────────────────────────────────────────────────────────
@@ -127,28 +127,6 @@ describe("getRecentDownloads", () => {
   });
 });
 
-// ── getVersionList ────────────────────────────────────────────────────────────
-
-describe("getVersionList", () => {
-  it("returns num strings excluding yanked entries in order", () => {
-    const versions = [
-      { num: "1.0.0", yanked: false },
-      { num: "1.1.0", yanked: true },
-      { num: "1.2.0" },
-    ];
-    assert.deepEqual(getVersionList(versions), ["1.0.0", "1.2.0"]);
-  });
-
-  it("skips entries without a string num", () => {
-    const versions = [{ num: "1.0.0" }, { num: 5 }, { yanked: false }];
-    assert.deepEqual(getVersionList(versions), ["1.0.0"]);
-  });
-
-  it("returns an empty array when versions is not an array", () => {
-    assert.deepEqual(getVersionList(null), []);
-  });
-});
-
 // ── fetchCrateInfo — crate-name validation ────────────────────────────────────
 
 describe("fetchCrateInfo", () => {
@@ -190,5 +168,194 @@ describe("fetchCrateInfo", () => {
     };
     assert.equal(await fetchCrateInfo(""), null);
     assert.equal(fetched, false);
+  });
+});
+
+describe("fetchCrateIndex", () => {
+  const origFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  /**
+   * Answers every request with the same index file and records the URLs.
+   * @param {Array<object>} entries
+   * @returns {string[]}
+   */
+  function serveIndex(entries) {
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(String(url));
+      const text = `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`;
+      return { status: 200, ok: true, text: async () => text };
+    };
+    return urls;
+  }
+
+  it("reads features and dependencies, with the real name of renamed ones", async () => {
+    serveIndex([
+      {
+        name: "a",
+        vers: "1.0.0",
+        features: { default: ["std", null], bad: "std" },
+        features2: { tls: ["dep:proto"] },
+        deps: [
+          { name: "proto", package: "a-proto", req: "^1", kind: "build", optional: true, features: ["x", 5], default_features: false },
+          { name: "log", req: "^0.4", kind: null },
+        ],
+      },
+    ]);
+    assert.deepEqual(await fetchCrateIndex("a"), {
+      name: "a",
+      releases: [
+        {
+          version: "1.0.0",
+          features: { default: ["std"], bad: [], tls: ["dep:proto"] },
+          dependencies: [
+            {
+              name: "a-proto",
+              localName: "proto",
+              requirement: "^1",
+              kind: "build",
+              optional: true,
+              features: ["x"],
+              defaultFeatures: false,
+            },
+            {
+              name: "log",
+              localName: "log",
+              requirement: "^0.4",
+              kind: "normal",
+              optional: false,
+              features: [],
+              defaultFeatures: true,
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("leaves out yanked versions and entries in a newer format", async () => {
+    serveIndex([
+      { name: "a", vers: "1.0.0", deps: [] },
+      { name: "a", vers: "1.1.0", deps: [], yanked: true },
+      { name: "a", vers: "1.2.0", deps: [], v: 3 },
+    ]);
+    const { releases } = await fetchCrateIndex("a");
+    assert.deepEqual(releases.map((r) => r.version), ["1.0.0"]);
+  });
+
+  it("builds the index path from the length of the name", async () => {
+    const urls = serveIndex([{ name: "x", vers: "1.0.0", deps: [] }]);
+    for (const name of ["a", "cc", "syn", "Serde"]) await fetchCrateIndex(name);
+    assert.deepEqual(
+      urls.map((url) => new URL(url).pathname),
+      ["/1/a", "/2/cc", "/3/s/syn", "/se/rd/serde"],
+    );
+  });
+
+  it("uses the copy on GitHub and sends no headers from a web page", async () => {
+    const requests = [];
+    globalThis.fetch = async (url, { headers }) => {
+      requests.push({ url: String(url), headers });
+      return { status: 404, ok: false };
+    };
+    globalThis.document = {};
+    try {
+      await fetchCrateIndex("serde");
+    } finally {
+      delete globalThis.document;
+    }
+    assert.deepEqual(requests, [
+      {
+        url: "https://raw.githubusercontent.com/rust-lang/crates.io-index/master/se/rd/serde",
+        headers: {},
+      },
+      { url: "https://crates.io/api/v1/crates/serde", headers: {} },
+    ]);
+    await fetchCrateIndex("serde");
+    assert.match(requests.at(-1).headers["User-Agent"], /^depsview /);
+  });
+
+  it("returns null for an unknown crate and sends nothing for an invalid name", async () => {
+    let requests = 0;
+    globalThis.fetch = async () => {
+      requests++;
+      return { status: 404, ok: false };
+    };
+    assert.equal(await fetchCrateIndex("../a"), null);
+    assert.equal(requests, 0);
+    assert.equal(await fetchCrateIndex("unknown"), null);
+  });
+});
+
+describe("crates.io rate limit", () => {
+  const origFetch = globalThis.fetch;
+  // The client remembers when a host last answered, so every test starts an hour later.
+  let now = 1_800_000_000_000;
+  beforeEach(() => {
+    now += 3_600_000;
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+  });
+  afterEach(() => {
+    mock.timers.reset();
+    globalThis.fetch = origFetch;
+  });
+
+  /**
+   * Runs the clock until a promise settles.
+   * @param {Promise<unknown>} promise
+   * @returns {Promise<PromiseSettledResult<unknown>>}
+   */
+  async function runClock(promise) {
+    let outcome;
+    const settled = Promise.allSettled([promise]).then(([result]) => (outcome = result));
+    for (let i = 0; i < 200 && !outcome; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+      mock.timers.tick(1000);
+    }
+    await settled;
+    return outcome;
+  }
+
+  it("waits out a limit of more than a minute and reports the waits", async () => {
+    const liftedAt = Date.now() + 70_000;
+    globalThis.fetch = async () => {
+      if (Date.now() < liftedAt) throw new TypeError("Failed to fetch");
+      return { status: 200, ok: true, json: async () => ({ crate: { name: "a" }, versions: [] }) };
+    };
+    const waits = [];
+    const { value } = await runClock(fetchCrateInfo("a", { onRetry: (ms) => waits.push(ms) }));
+    assert.equal(value.crate.name, "a");
+    assert.deepEqual(waits.slice(0, 4), [1000, 2000, 4000, 8000]);
+  });
+
+  it("stays patient while other requests get through", async () => {
+    const attempts = { a: 0, b: 0 };
+    globalThis.fetch = async (url) => {
+      const name = String(url).at(-1);
+      attempts[name] = (attempts[name] ?? 0) + 1;
+      if (name !== "c") throw new TypeError("Failed to fetch");
+      return { status: 404, ok: false };
+    };
+    const starved = fetchCrateInfo("a");
+    setTimeout(() => fetchCrateInfo("c"), 60_000);
+    await runClock(starved);
+    await runClock(fetchCrateInfo("b"));
+    assert.deepEqual(attempts, { a: 8, b: 8, c: 1 });
+    mock.timers.tick(120_000);
+  });
+
+  it("stops retrying later requests once crates.io stays unreachable", async () => {
+    let attempts = 0;
+    globalThis.fetch = async () => {
+      attempts++;
+      throw new TypeError("Failed to fetch");
+    };
+    assert.equal((await runClock(fetchCrateInfo("a"))).status, "rejected");
+    assert.equal(attempts, 8);
+    assert.equal((await runClock(fetchCrateInfo("b"))).status, "rejected");
+    assert.equal(attempts, 9);
   });
 });

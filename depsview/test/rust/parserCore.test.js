@@ -100,7 +100,7 @@ describe("parseCargoToml", () => {
     it("reads the version key from an inline table", () => {
       const content = '[dependencies]\nserde = { version = "1.0", features = ["derive"] }\n';
       const { deps } = parseCargoToml(content);
-      assert.deepEqual(deps, [{ name: "serde", versionSpec: "1.0" }]);
+      assert.deepEqual(deps, [{ name: "serde", versionSpec: "1.0", features: ["derive"] }]);
     });
 
     it("resolves the registry crate name from a package = rename", () => {
@@ -112,7 +112,7 @@ describe("parseCargoToml", () => {
     it("records an inline table with no version as versionSpec null", () => {
       const content = '[dependencies]\nrand = { features = ["std"] }\n';
       const { deps } = parseCargoToml(content);
-      assert.deepEqual(deps, [{ name: "rand", versionSpec: null }]);
+      assert.deepEqual(deps, [{ name: "rand", versionSpec: null, features: ["std"] }]);
     });
 
     it("joins a multi-line inline table", () => {
@@ -124,7 +124,108 @@ describe("parseCargoToml", () => {
         "}",
       ].join("\n");
       const { deps } = parseCargoToml(content);
-      assert.deepEqual(deps, [{ name: "tokio", versionSpec: "1" }]);
+      assert.deepEqual(deps, [{ name: "tokio", versionSpec: "1", features: ["full"] }]);
+    });
+  });
+
+  describe("features", () => {
+    it("records switched-off default features", () => {
+      const content =
+        '[dependencies]\na = { version = "1", default-features = false }\nb = { version = "1", default-features = true }\n';
+      assert.deepEqual(parseCargoToml(content).deps, [
+        { name: "a", versionSpec: "1", defaultFeatures: false },
+        { name: "b", versionSpec: "1" },
+      ]);
+    });
+
+    it("adds dependency features named in [features], also across lines", () => {
+      const content = [
+        "[features]",
+        "full = [",
+        '  "tokio/fs", # files',
+        '  "tokio?/net",',
+        '  "dep:tokio",',
+        "]",
+        "[dependencies]",
+        'tokio = { version = "1", optional = true }',
+      ].join("\n");
+      assert.deepEqual(parseCargoToml(content).deps, [
+        { name: "tokio", versionSpec: "1", features: ["fs", "net"] },
+      ]);
+    });
+
+    it("adds features of an inherited entry to the workspace dependency", () => {
+      const content =
+        '[workspace.dependencies]\nserde = { version = "1", features = ["rc"] }\n[dependencies]\nserde = { workspace = true, features = ["derive"] }\n';
+      assert.deepEqual(parseCargoToml(content).deps, [
+        { name: "serde", versionSpec: "1", features: ["rc", "derive"] },
+      ]);
+    });
+
+    it("lets an inherited entry switch default features back on", () => {
+      const content =
+        '[workspace.dependencies]\nclap = { version = "4", default-features = false }\n[dependencies]\nclap = { workspace = true, default-features = true }\n';
+      assert.deepEqual(parseCargoToml(content).deps, [{ name: "clap", versionSpec: "4" }]);
+    });
+
+    it("reads dotted keys", () => {
+      const content =
+        '[dependencies]\nserde.version = "1"\nserde.features = ["derive"]\nlog.workspace = true\nrand = "0.9"\n';
+      assert.deepEqual(
+        [...parseCargoToml(content).deps].sort((a, b) => a.name.localeCompare(b.name)),
+        [
+          { name: "rand", versionSpec: "0.9" },
+          { name: "serde", versionSpec: "1", features: ["derive"] },
+        ],
+      );
+    });
+
+    it("keeps a renamed second version of the same crate", () => {
+      const content =
+        '[dependencies]\nrand = "0.9"\nrand07 = { package = "rand", version = "0.7" }\n';
+      assert.deepEqual(
+        parseCargoToml(content).deps.map((d) => d.versionSpec),
+        ["0.9", "0.7"],
+      );
+    });
+  });
+
+  it("stays fast when inline tables never close", () => {
+    const startedAt = performance.now();
+    parseCargoToml(`[dependencies]\n${"a = {\n".repeat(20000)}`);
+    assert.ok(performance.now() - startedAt < 1000);
+  });
+
+  describe("tables for a single crate", () => {
+    it("reads [dependencies.<crate>] and its target and workspace forms", () => {
+      const content = [
+        "[dependencies.serde]",
+        'version = "1"',
+        'features = ["derive"]',
+        "[target.'cfg(unix)'.dependencies.nix]",
+        'version = "0.30"',
+        '[workspace.dependencies."log"]',
+        'version = "0.4"',
+      ].join("\r\n");
+      assert.deepEqual(parseCargoToml(content).deps, [
+        { name: "serde", versionSpec: "1", features: ["derive"] },
+        { name: "nix", versionSpec: "0.30" },
+        { name: "log", versionSpec: "0.4" },
+      ]);
+    });
+
+    it("skips [dev-dependencies.<crate>] unless dev dependencies are wanted", () => {
+      const content = '[dev-dependencies.criterion]\nversion = "0.5"\n';
+      assert.equal(parseCargoToml(content).deps.length, 0);
+      assert.equal(parseCargoToml(content, true).deps.length, 1);
+    });
+
+    it("flags a git source", () => {
+      const content = '[dependencies.patched]\ngit = "https://git.invalid/patched"\n';
+      const { deps, dangerousDeps } = parseCargoToml(content);
+      assert.deepEqual(deps, []);
+      assert.equal(dangerousDeps[0].reason, "git dependency");
+      assert.equal(dangerousDeps[0].spec, 'patched = { git = "https://git.invalid/patched" }');
     });
   });
 

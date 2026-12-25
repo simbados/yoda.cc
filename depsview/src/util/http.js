@@ -62,6 +62,7 @@ function sleep(ms) {
  * @param {number}  [opts.maxRetries=3]              - total attempts (1 = no retries)
  * @param {number}  [opts.retryBaseMs=1000]          - base delay for exponential backoff
  * @param {object}  [opts.headers={}]                - additional request headers
+ * @param {(waitMs: number) => void} [opts.onRetry]  - called before each wait
  * @param {string}  [opts.method='GET']              - HTTP method
  * @param {string}  [opts.body]                      - request body (for POST/PUT)
  * @param {'json'|'text'} [opts.responseType='json'] - how to parse a successful response
@@ -77,6 +78,7 @@ async function fetchWithRetry(url, opts = {}) {
     method = "GET",
     body,
     responseType = "json",
+    onRetry,
   } = opts;
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -89,7 +91,9 @@ async function fetchWithRetry(url, opts = {}) {
         if (throwOnError) throw new Error(`Network error fetching ${url}: ${networkErr.message}`);
         return null;
       }
-      await sleep(retryBaseMs * 2 ** attempt);
+      const waitMs = retryBaseMs * 2 ** attempt;
+      onRetry?.(waitMs);
+      await sleep(waitMs);
       continue;
     }
 
@@ -107,6 +111,7 @@ async function fetchWithRetry(url, opts = {}) {
           throw new Error(`Rate limited by ${serviceName} after ${maxRetries} attempts`);
         return null;
       }
+      onRetry?.(waitMs);
       await sleep(waitMs);
       continue;
     }

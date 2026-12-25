@@ -22,14 +22,14 @@ import { partitionCargoPackages } from "./crateFilter.js";
  *
  * Each returned dep is shaped for the resolver:
  *   - Cargo.lock: `{ name, version, source }` (exact — lockfile mode)
- *   - Cargo.toml: `{ name, versionSpec }`     (constraint — manifest mode)
+ *   - Cargo.toml: `{ name, versionSpec, features?, defaultFeatures? }` (constraint — manifest mode)
  *
  * @param {string} projectPath - absolute path to the Rust project root
  * @param {{ includeTests?: boolean }} [options] - includeTests pulls in
  *   `[dev-dependencies]` when Cargo.toml is the source (Cargo.lock always
  *   enumerates the full closure, so the flag has no effect there)
  * @returns {{
- *   deps: Array<{ name: string, version?: string, source?: string|null, versionSpec?: string|null }>,
+ *   deps: Array<{ name: string, version?: string, source?: string|null, versionSpec?: string|null, features?: string[], defaultFeatures?: false }>,
  *   source: string,
  *   privateCount: number,
  *   privatePkgs: Array<{ name: string, url: string }>,

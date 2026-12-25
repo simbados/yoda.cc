@@ -5,9 +5,16 @@ import {
   parseSemver,
   compareSemver,
   isPreRelease,
-  satisfiesRequirement,
-  resolveVersion,
+  matchVersions,
 } from "../../src/rust/versionResolver.js";
+
+/**
+ * Tells whether one version meets a requirement.
+ * @param {string} version
+ * @param {string} requirement
+ * @returns {boolean}
+ */
+const satisfies = (version, requirement) => matchVersions(requirement, [version]).length === 1;
 
 // ── parseSemver ───────────────────────────────────────────────────────────────
 
@@ -77,112 +84,102 @@ describe("isPreRelease", () => {
   });
 });
 
-// ── satisfiesRequirement ──────────────────────────────────────────────────────
+// ── matchVersions ──────────────────────────────────────────────────────
 
-describe("satisfiesRequirement", () => {
+describe("matchVersions", () => {
   describe("caret default for bare versions", () => {
     it("treats a bare version as a caret requirement", () => {
-      assert.equal(satisfiesRequirement("1.5.0", "1.2.3"), true);
-      assert.equal(satisfiesRequirement("2.0.0", "1.2.3"), false);
-      assert.equal(satisfiesRequirement("1.2.2", "1.2.3"), false);
+      assert.equal(satisfies("1.5.0", "1.2.3"), true);
+      assert.equal(satisfies("2.0.0", "1.2.3"), false);
+      assert.equal(satisfies("1.2.2", "1.2.3"), false);
     });
 
     it("applies caret 0.x rules where minor is the breaking component", () => {
-      assert.equal(satisfiesRequirement("0.2.9", "0.2.3"), true);
-      assert.equal(satisfiesRequirement("0.3.0", "0.2.3"), false);
+      assert.equal(satisfies("0.2.9", "0.2.3"), true);
+      assert.equal(satisfies("0.3.0", "0.2.3"), false);
     });
   });
 
   describe("explicit caret", () => {
     it("honours a leading ^", () => {
-      assert.equal(satisfiesRequirement("1.9.0", "^1.2"), true);
-      assert.equal(satisfiesRequirement("2.0.0", "^1.2"), false);
+      assert.equal(satisfies("1.9.0", "^1.2"), true);
+      assert.equal(satisfies("2.0.0", "^1.2"), false);
     });
   });
 
   describe("tilde", () => {
     it("restricts to the patch range for ~1.2.3", () => {
-      assert.equal(satisfiesRequirement("1.2.9", "~1.2.3"), true);
-      assert.equal(satisfiesRequirement("1.3.0", "~1.2.3"), false);
+      assert.equal(satisfies("1.2.9", "~1.2.3"), true);
+      assert.equal(satisfies("1.3.0", "~1.2.3"), false);
     });
 
     it("restricts to the minor range for ~1", () => {
-      assert.equal(satisfiesRequirement("1.9.0", "~1"), true);
-      assert.equal(satisfiesRequirement("2.0.0", "~1"), false);
+      assert.equal(satisfies("1.9.0", "~1"), true);
+      assert.equal(satisfies("2.0.0", "~1"), false);
     });
   });
 
   describe("wildcards", () => {
     it("bare * matches any version", () => {
-      assert.equal(satisfiesRequirement("9.9.9", "*"), true);
+      assert.equal(satisfies("9.9.9", "*"), true);
     });
 
     it("1.* matches within the major range", () => {
-      assert.equal(satisfiesRequirement("1.9.0", "1.*"), true);
-      assert.equal(satisfiesRequirement("2.0.0", "1.*"), false);
+      assert.equal(satisfies("1.9.0", "1.*"), true);
+      assert.equal(satisfies("2.0.0", "1.*"), false);
     });
 
     it("1.2.* matches within the minor range", () => {
-      assert.equal(satisfiesRequirement("1.2.9", "1.2.*"), true);
-      assert.equal(satisfiesRequirement("1.3.0", "1.2.*"), false);
+      assert.equal(satisfies("1.2.9", "1.2.*"), true);
+      assert.equal(satisfies("1.3.0", "1.2.*"), false);
     });
   });
 
   describe("comma-separated AND", () => {
     it("requires every comparator to match", () => {
-      assert.equal(satisfiesRequirement("1.5.0", ">=1.0.0, <2.0.0"), true);
-      assert.equal(satisfiesRequirement("2.0.0", ">=1.0.0, <2.0.0"), false);
-      assert.equal(satisfiesRequirement("0.9.0", ">=1.0.0, <2.0.0"), false);
+      assert.equal(satisfies("1.5.0", ">=1.0.0, <2.0.0"), true);
+      assert.equal(satisfies("2.0.0", ">=1.0.0, <2.0.0"), false);
+      assert.equal(satisfies("0.9.0", ">=1.0.0, <2.0.0"), false);
     });
   });
 
-  describe("empty and null specs", () => {
-    it("matches any version for empty, star, or null spec", () => {
-      assert.equal(satisfiesRequirement("1.0.0", ""), true);
-      assert.equal(satisfiesRequirement("1.0.0", "*"), true);
-      assert.equal(satisfiesRequirement("1.0.0", null), true);
+  describe("empty specs", () => {
+    it("matches any version for an empty or star spec", () => {
+      assert.equal(satisfies("1.0.0", ""), true);
+      assert.equal(satisfies("1.0.0", "*"), true);
     });
   });
 });
 
-// ── resolveVersion ────────────────────────────────────────────────────────────
+describe("matchVersions with pre-releases", () => {
+  it("accepts a pre-release only when the requirement names one of the same x.y.z", () => {
+    assert.deepEqual(matchVersions(">=1.0.0-alpha, <1.0.0", ["1.0.0-alpha", "1.0.0"]), [
+      "1.0.0-alpha",
+    ]);
+    assert.deepEqual(matchVersions("1", ["0.9.0", "2.0.0-alpha.1", "1.1.0-rc.1"]), []);
+  });
+});
 
-describe("resolveVersion", () => {
-  it("returns unknown latest for an empty version list", () => {
-    assert.deepEqual(resolveVersion("1.0", []), { version: "unknown", isLatest: true });
+describe("requirements that leave out numbers or name a pre-release", () => {
+  const versions = ["0.60.2", "0.61.0", "0.61.2", "0.62.0"];
+
+  it("treats a missing number in =, <= and > as the whole range", () => {
+    assert.equal(matchVersions("=0.61", versions).at(-1), "0.61.2");
+    assert.equal(matchVersions(">=0.59, <=0.61", versions).at(-1), "0.61.2");
+    assert.equal(satisfies("0.61.2", ">0.61"), false);
+    assert.equal(satisfies("0.62.0", ">0.61"), true);
+    assert.equal(satisfies("1.9.0", "=1"), true);
+    assert.equal(satisfies("2.0.0", "<=1"), false);
   });
 
-  it("picks the highest stable version for a null spec", () => {
-    const result = resolveVersion(null, ["1.0.0", "1.2.0", "1.1.0"]);
-    assert.equal(result.version, "1.2.0");
-    assert.equal(result.isLatest, true);
+  it("does not mistake an x in a pre-release for a wildcard", () => {
+    const published = ["1.0.0-next.1", "1.0.0-next.5"];
+    assert.deepEqual(matchVersions("1.0.0-next.1", published), published);
   });
 
-  it("prefers stable over pre-release for an any spec", () => {
-    const result = resolveVersion("*", ["1.0.0", "1.1.0-beta.1"]);
-    assert.equal(result.version, "1.0.0");
-  });
-
-  it("resolves the highest matching version for a caret-default spec", () => {
-    const result = resolveVersion("1.2", ["1.2.0", "1.5.0", "2.0.0"]);
-    assert.equal(result.version, "1.5.0");
-    assert.equal(result.isLatest, false);
-  });
-
-  it("marks isLatest true when the resolved version is the newest overall", () => {
-    const result = resolveVersion(">=1.0.0", ["1.0.0", "1.5.0"]);
-    assert.equal(result.version, "1.5.0");
-    assert.equal(result.isLatest, true);
-  });
-
-  it("falls back to a pre-release when no stable version satisfies", () => {
-    const result = resolveVersion(">=1.0.0-alpha, <1.0.0", ["1.0.0-alpha", "1.0.0"]);
-    assert.equal(result.version, "1.0.0-alpha");
-  });
-
-  it("returns null when nothing satisfies the requirement", () => {
-    const result = resolveVersion(">=3.0.0", ["1.0.0", "2.0.0"]);
-    assert.equal(result.version, null);
-    assert.equal(result.isLatest, false);
+  it("keeps the pre-release part of a requirement", () => {
+    assert.equal(satisfies("1.0.0-rc.1", "^1.0.0-rc.2"), false);
+    const published = ["1.0.0-rc.1", "1.0.0-rc.3", "1.1.0-alpha.1"];
+    assert.deepEqual(matchVersions("1.0.0-rc.2", [...published, "1.0.4"]), ["1.0.0-rc.3", "1.0.4"]);
   });
 });

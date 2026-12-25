@@ -116,7 +116,10 @@ function expandCaret(s) {
   const minor = parts.length >= 2 && !isWild(parts[1]) ? parseInt(parts[1], 10) || 0 : null;
   const patch = parts.length >= 3 && !isWild(parts[2]) ? parseInt(parts[2], 10) || 0 : null;
 
-  const lower = parseSemver(`${major}.${minor ?? 0}.${patch ?? 0}`);
+  const lower = {
+    ...parseSemver(`${major}.${minor ?? 0}.${patch ?? 0}`),
+    pre: patch === null ? null : parseSemver(s).pre,
+  };
 
   let upper;
   if (major > 0) {
@@ -153,7 +156,10 @@ function expandTilde(s) {
   const minor = hasMinor ? parseInt(parts[1], 10) || 0 : 0;
   const patch = parts.length >= 3 && !isWild(parts[2]) ? parseInt(parts[2], 10) || 0 : 0;
 
-  const lower = parseSemver(`${major}.${minor}.${patch}`);
+  const lower = {
+    ...parseSemver(`${major}.${minor}.${patch}`),
+    pre: parts.length >= 3 ? parseSemver(s).pre : null,
+  };
   const upper = hasMinor ? parseSemver(`${major}.${minor + 1}.0`) : parseSemver(`${major + 1}.0.0`);
 
   return [
@@ -197,6 +203,33 @@ function expandWildcard(s) {
 }
 
 /**
+ * Expands a comparison such as `<=0.61`. Leaving out the minor or patch number means
+ * the whole range: `=1.2` is any 1.2.x, `<=1.2` includes 1.2.9 and `>1.2` starts at 1.3.0.
+ * @param {string} op
+ * @param {string} version
+ * @returns {Array<{ op: string, ver: ReturnType<parseSemver> }>}
+ */
+function expandComparison(op, version) {
+  const parts = version.split(/[-+]/)[0].split(".");
+  const given = parts.findIndex((part) => !/^\d+$/.test(part));
+  const count = given === -1 ? parts.length : given;
+  if (count === 0) return [];
+  if (count >= 3 || op === ">=" || op === "<") return [{ op, ver: parseSemver(version) }];
+
+  const major = Number(parts[0]);
+  const lower = parseSemver(count === 1 ? `${major}.0.0` : `${major}.${parts[1]}.0`);
+  const next = parseSemver(
+    count === 1 ? `${major + 1}.0.0` : `${major}.${Number(parts[1]) + 1}.0`,
+  );
+  if (op === ">") return [{ op: ">=", ver: next }];
+  if (op === "<=") return [{ op: "<", ver: next }];
+  return [
+    { op: ">=", ver: lower },
+    { op: "<", ver: next },
+  ];
+}
+
+/**
  * Parses a single comma-free Cargo version comparator token (e.g. `^1.2`,
  * `>=1.0.0`, `1.0.5`, `1.*`) into expanded comparator objects.
  *
@@ -213,15 +246,9 @@ function parseComparatorToken(token) {
   if (s.startsWith("~")) return expandTilde(s.slice(1).trim());
 
   const opMatch = s.match(/^(>=|<=|>|<|=)\s*(.+)$/);
-  if (opMatch) {
-    try {
-      return [{ op: opMatch[1], ver: parseSemver(opMatch[2]) }];
-    } catch {
-      return [];
-    }
-  }
+  if (opMatch) return expandComparison(opMatch[1], opMatch[2]);
 
-  if (/[xX*]/.test(s)) return expandWildcard(s);
+  if (/[xX*]/.test(s.split(/[-+]/)[0])) return expandWildcard(s);
 
   // Bare version → caret default (Cargo-specific behaviour).
   return expandCaret(s);
@@ -252,70 +279,24 @@ function satisfiesComparator(v, { op, ver }) {
 }
 
 /**
- * Tests whether a version string satisfies a Cargo version requirement string.
- * Multiple comma-separated comparators must ALL match. An empty / `*` / null
- * spec matches any version.
- * @param {string} versionStr
- * @param {string} reqStr
- * @returns {boolean}
+ * Lists the versions that meet a requirement. As in Cargo, a pre-release only counts
+ * when the requirement names one of the same x.y.z.
+ * @param {string} spec
+ * @param {string[]} versions
+ * @returns {string[]} in the order given
  */
-export function satisfiesRequirement(versionStr, reqStr) {
-  if (!reqStr || reqStr.trim() === "" || reqStr.trim() === "*") return true;
-  let v;
-  try {
-    v = parseSemver(versionStr);
-  } catch {
-    return false;
-  }
-
-  const comparators = reqStr.split(",").flatMap(parseComparatorToken);
-  return comparators.every((c) => satisfiesComparator(v, c));
-}
-
-/**
- * Resolves the best matching version from a list of all published versions
- * for a given Cargo requirement string.
- *
- * Prefers stable (non-pre-release) versions unless the requirement itself
- * specifies a pre-release pin or no stable version satisfies the constraints.
- * Returns `{ version: null }` when nothing satisfies — callers must treat
- * null as an error (do not silently substitute the latest).
- *
- * @param {string|null} versionSpec - Cargo requirement string, e.g. `"^1.2.3"`, `"1.0"`, `">=1.0, <2.0"`
- * @param {string[]} allVersions
- * @returns {{ version: string|null, isLatest: boolean }}
- */
-export function resolveVersion(versionSpec, allVersions) {
-  if (!allVersions || allVersions.length === 0) return { version: "unknown", isLatest: true };
-
-  const sortedDesc = (versions) =>
-    [...versions].sort((a, b) => {
-      try {
-        return compareSemver(parseSemver(b), parseSemver(a));
-      } catch {
-        return 0;
-      }
-    });
-
-  const spec = (versionSpec ?? "").trim();
-  const isAny = !spec || spec === "*" || spec === "latest";
-
-  if (isAny) {
-    const stable = allVersions.filter((v) => !isPreRelease(v));
-    const pool = stable.length > 0 ? stable : allVersions;
-    const sorted = sortedDesc(pool);
-    return { version: sorted[0], isLatest: true };
-  }
-
-  const sortedStable = sortedDesc(allVersions.filter((v) => !isPreRelease(v)));
-  for (const v of sortedStable) {
-    if (satisfiesRequirement(v, spec)) return { version: v, isLatest: v === sortedStable[0] };
-  }
-
-  const allSorted = sortedDesc(allVersions);
-  for (const v of allSorted) {
-    if (satisfiesRequirement(v, spec)) return { version: v, isLatest: v === allSorted[0] };
-  }
-
-  return { version: null, isLatest: false };
+export function matchVersions(spec, versions) {
+  const comparators = spec.split(",").flatMap(parseComparatorToken);
+  const isNamed = ({ major, minor, patch }) =>
+    comparators.some(
+      ({ ver }) =>
+        ver.pre !== null && ver.major === major && ver.minor === minor && ver.patch === patch,
+    );
+  return versions.filter((version) => {
+    const parsed = parseSemver(version);
+    return (
+      comparators.every((comparator) => satisfiesComparator(parsed, comparator)) &&
+      (parsed.pre === null || isNamed(parsed))
+    );
+  });
 }

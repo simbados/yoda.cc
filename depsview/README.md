@@ -360,6 +360,19 @@ When both `Cargo.lock` and `Cargo.toml` are present, the manifest is read alongs
 
 When only `Cargo.toml` is present, the declared dependencies are resolved recursively against crates.io. `[dependencies]` and `[build-dependencies]` are always included; `[dev-dependencies]` is included only with `--include-tests`. `[target.<cfg>.dependencies]` tables and `[workspace.dependencies]` are honoured. Renamed dependencies (`foo = { package = "real-crate", version = "1" }`) resolve the on-registry crate name from the `package` key, and `workspace = true` inherited entries are skipped (their version lives in the workspace root).
 
+A table for a single crate, such as `[dependencies.serde]`, is read too.
+
+The resolver aims for the same list as the `Cargo.lock` that Cargo would write:
+
+- **Features** — default features are on unless `default-features = false` is set, and optional dependencies are followed once a feature switches them on. All optional dependencies of the project itself are included, as in `Cargo.lock`.
+- **Platforms** — dependencies for every platform are included, so a list can contain Windows crates you never build on Linux.
+- **Missing features** — when the newest version no longer has a requested feature, an older one that does is chosen.
+- **Several versions** — compatible requirements share one version; incompatible ones, such as `rand` 0.7 and 0.9, are listed separately.
+
+Not taken into account: the minimum Rust version (`rust-version`), `[patch]` and `[replace]`, conflicts between crates that link the same native library, and requirements that contradict each other. Where Cargo steps back to older versions of other crates to resolve such a contradiction, depsview lists both versions and warns in the progress log, as it does for requested features that don't exist. Entries of `[workspace.dependencies]` are always listed, even when no crate in the workspace uses them. When a crate can't be loaded, its row shows an error, because the crates it needs are then missing.
+
+crates.io limits how fast one address may send requests, and projects with several hundred crates can reach that limit. depsview then keeps trying for about two minutes and says so in the progress log. Crates whose release data still can't be loaded are listed with their version and an error.
+
 Version requirements follow Cargo's SemVer rules — a bare `"1.2.3"` is a **caret** requirement (`^1.2.3`), comma-separated comparators are AND-joined, and `~`, `*`, and wildcard forms are supported.
 
 ### Metadata
@@ -367,7 +380,8 @@ Version requirements follow Cargo's SemVer rules — a bare `"1.2.3"` is a **car
 For each crate, depsview queries the [crates.io JSON API](https://crates.io/data-access):
 
 - `/api/v1/crates/{name}` for the crate's version list, release dates, total release count, and recent download count
-- `/api/v1/crates/{name}/{version}/dependencies` for transitive dependency discovery (`normal` + `build` kinds; package-search and `Cargo.toml` modes only)
+
+Versions, features and dependencies (package search and `Cargo.toml` only) come from [Cargo's index](https://doc.rust-lang.org/cargo/reference/registry-index.html): the CLI reads `index.crates.io`, and the web page reads the [official copy on GitHub](https://github.com/rust-lang/crates.io-index), because `index.crates.io` does not allow requests from web pages.
 
 The "First Release" column is reported for Rust crates. A **"Downloads (90d)"** column is shown for Rust crates from crates.io's `recent_downloads` field (downloads over the last 90 days, not a calendar month). It is displayed **always** — no flag is required, because the count comes free with the crate record already fetched above and needs no extra request (unlike Python, where `--download-stats` gates an opt-in pypistats call).
 
