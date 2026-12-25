@@ -80,6 +80,7 @@ src/
     http.js                 Shared sleep and fetchWithRetry for all API clients — browser-safe
     semaphore.js            Async semaphore bounding concurrent requests — browser-safe
     debugging.js            Debug logging to stderr (--debug) — browser-safe
+    countDirect.js          Counts direct dependencies for the summary line — browser-safe
 
 web/
   app.js                    Browser entry point — GitHub, package search, and paste modes

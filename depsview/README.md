@@ -194,7 +194,7 @@ Each `packages` entry's canonical `value[0]` is classified by Bun's `Resolution.
 | npm registry     | `lodash@4.17.21`                | Resolved against the public registry                  |
 | workspace        | `my-app@workspace:packages/web` | Silently skipped (monorepo cross-link)                |
 | root             | `my-app@root:`                  | Silently skipped (the project itself)                 |
-| npm alias        | `my-alias@npm:lodash@4.17.21`   | Silently skipped (alias resolution not yet supported) |
+| npm alias        | `my-alias@npm:lodash@4.17.21`   | Resolved as the real package, here `lodash`           |
 | file folder      | `pkg@file:./local`              | Listed in non-standard sources (⚠)                    |
 | symlink          | `pkg@link:../sibling`           | Listed in non-standard sources (⚠)                    |
 | git              | `pkg@git+https://…`             | Listed in non-standard sources (⚠)                    |
@@ -237,6 +237,14 @@ Both the CLI and the web/GitHub code paths read from the registry automatically 
 ### package.json fallback
 
 When no lock file is found, depsview reads `package.json` and recursively resolves all transitive dependencies from the npm registry, following each package's `dependencies` field.
+
+Versions are chosen the way npm does it:
+
+- The version tagged `latest` is used when it fits the range, otherwise the highest version that fits. Deprecated versions are avoided where possible.
+- One version per package is reused wherever it fits. A second version is listed only where it does not. npm sometimes swaps a version for one that suits more packages; depsview does not, so in rare cases it lists one version more.
+- Aliases such as `"my-lodash": "npm:lodash@^4"` are listed under the real package name.
+
+Peer and optional dependencies are not followed.
 
 ### Download counts
 

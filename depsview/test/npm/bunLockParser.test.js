@@ -703,11 +703,12 @@ describe("parseBunLock", () => {
       },
     });
 
-    it("returns only the plain npm registry entry", () => {
+    it("returns the registry entry and the alias under its real name", () => {
       const deps = parseBunLock(mixedContent, true);
-      assert.equal(deps.length, 1);
-      assert.equal(deps[0].name, "lodash");
-      assert.equal(deps[0].version, "4.17.21");
+      assert.deepEqual(
+        deps.map((d) => `${d.name}@${d.version}`),
+        ["lodash@4.17.21", "underlying@1.0.0"],
+      );
     });
 
     it("does not include the workspace entry", () => {
@@ -726,7 +727,7 @@ describe("parseBunLock", () => {
       );
     });
 
-    it("does not include the npm-alias entry", () => {
+    it("does not list the alias name itself", () => {
       const deps = parseBunLock(mixedContent, true);
       assert.equal(
         deps.find((d) => d.name === "alias-pkg"),
