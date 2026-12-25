@@ -4,7 +4,7 @@ depsview lists the dependencies and transitive dependencies of a Python, npm, Go
 
 External data sources: `pypi.org`, `pypistats.org` (optional Python download stats), `registry.npmjs.org`, `api.npmjs.org` (npm download counts), `proxy.golang.org`, `crates.io`, `api.github.com`, `api.deps.dev` (optional deps.dev findings, `--deps-dev`), `socket.dev` (optional supply-chain scores).
 
-Cross-cutting rules (no third-party deps, plan-first, mandatory docstrings, coding style, the three project agents, Definition of Done) live in `yoda/CLAUDE.md` and apply here.
+Cross-cutting rules (working rules, coding style, Definition of Done) live in `yoda/CLAUDE.md` and apply here.
 
 # Architecture
 
@@ -139,7 +139,7 @@ Files ending in `parserCore.js`, all individual lock parser files (`lockParser.j
 1. Create `src/npm/myLockParser.js` — export `parseMyLock(content, includeTests)` returning the parser contract above. No Node.js imports.
 2. Add one entry to `NPM_LOCK_FILES` in `src/npm/lockRegistry.js` with `filename`, `parse`, `getNote`, `getWarning`, and `getDangerousDeps`. The CLI and GitHub mode pick it up automatically.
 3. Add content detection to `detectNpmFormat` in `src/pastedDepsParser.js` so web paste mode recognises the format.
-4. Follow the project Definition of Done in `yoda/CLAUDE.md` (test-writer → security-reviewer → architecture-reviewer → README).
+4. Follow the project Definition of Done in `yoda/CLAUDE.md`.
 
 ## How to add a new ecosystem
 
