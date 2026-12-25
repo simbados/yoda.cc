@@ -41,6 +41,31 @@ import {
 import { groupByDomain } from "./src/output/nonStandardSources.js";
 import { NPM_LOCK_FILENAMES } from "./src/npm/lockRegistry.js";
 
+/** Registry hostnames allowed in rendered package links. */
+const ALLOWED_REGISTRY_HOSTS = new Set(["www.npmjs.com", "pypi.org", "pkg.go.dev", "crates.io"]);
+
+/**
+ * Validates that a package URL uses HTTPS on an expected public registry host.
+ * Returns a safe fallback URL (or "#" if no fallback name is given) otherwise.
+ * @param {string|null|undefined} rawLink - candidate package URL
+ * @param {string} [fallbackName] - package name used for a PyPI fallback when rawLink is absent
+ * @returns {string}
+ */
+export function safePackageLink(rawLink, fallbackName) {
+  if (typeof rawLink === "string" && rawLink) {
+    try {
+      const parsed = new URL(rawLink);
+      if (parsed.protocol === "https:" && ALLOWED_REGISTRY_HOSTS.has(parsed.hostname)) {
+        return parsed.href;
+      }
+    } catch {
+      return "#";
+    }
+    return "#";
+  }
+  return fallbackName ? `https://pypi.org/project/${encodeURIComponent(fallbackName)}/` : "#";
+}
+
 /** Fixed rendering order for ecosystem sections. */
 export const ECOSYSTEM_ORDER = ["npm", "python", "go", "rust"];
 
@@ -646,8 +671,7 @@ function renderSection(container, cfg) {
 
     const nameTd = tr.insertCell();
     const a = document.createElement("a");
-    const rawLink = pkg.link ?? `https://pypi.org/project/${pkg.name}/`;
-    a.href = rawLink.startsWith("https://") ? rawLink : `https://pypi.org/project/${pkg.name}/`;
+    a.href = safePackageLink(pkg.link, pkg.name);
     a.target = "_blank";
     a.rel = "noopener noreferrer";
     a.textContent = pkg.name;

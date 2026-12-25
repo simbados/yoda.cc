@@ -11,6 +11,25 @@ import { setGithubToken } from "./src/homebrew/client.js";
 /** Most lines kept in the progress log. */
 const MAX_PROGRESS_LINES = 200;
 
+/**
+ * Validates that a Homebrew formula or cask URL uses HTTPS on `formulae.brew.sh`.
+ * Returns "#" for any other scheme or host.
+ * @param {string|null|undefined} rawLink - candidate formula/cask URL
+ * @returns {string}
+ */
+export function safeFormulaLink(rawLink) {
+  if (typeof rawLink !== "string" || !rawLink) return "#";
+  try {
+    const parsed = new URL(rawLink);
+    if (parsed.protocol === "https:" && parsed.hostname === "formulae.brew.sh") {
+      return parsed.href;
+    }
+  } catch {
+    return "#";
+  }
+  return "#";
+}
+
 // ── Pure utility functions (exported for testing) ─────────────────────────────
 
 /** One-click example inputs shown below the formula box. */
@@ -212,14 +231,14 @@ function renderResults(container, sorted) {
 
     const nameTd = tr.insertCell();
     const a = document.createElement("a");
-    a.href = pkg.link?.startsWith("https://") ? pkg.link : "#";
+    a.href = safeFormulaLink(pkg.link);
     a.target = "_blank";
     a.rel = "noopener noreferrer";
     a.textContent = pkg.name;
     nameTd.appendChild(a);
     if (pkg.caskAlsoExists) {
       const hint = document.createElement("a");
-      hint.href = `https://formulae.brew.sh/cask/${pkg.name}`;
+      hint.href = `https://formulae.brew.sh/cask/${encodeURIComponent(pkg.name)}`;
       hint.target = "_blank";
       hint.rel = "noopener noreferrer";
       hint.textContent = "cask";

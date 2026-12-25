@@ -14,6 +14,9 @@ function isGithubUrl(s) {
   return typeof s === "string" && /^https?:\/\/github\.com\//i.test(s);
 }
 
+/** Valid characters for GitHub user/org and repository names. */
+const GITHUB_NAME_RE = /^[A-Za-z0-9._-]+$/;
+
 /**
  * Parses a GitHub URL into its structural components.
  *
@@ -22,6 +25,9 @@ function isGithubUrl(s) {
  *   https://github.com/owner/repo.git
  *   https://github.com/owner/repo/tree/main
  *   https://github.com/owner/repo/tree/main/some/subfolder
+ *
+ * Rejects query strings, fragments, traversal segments (`..`, `.`) and invalid
+ * owner/repo characters so parsed values cannot alter downstream API URLs.
  *
  * When a /tree/ segment is present the first path component after it is treated
  * as the ref (branch, tag, or commit SHA) and the remainder is the subpath.
@@ -35,6 +41,10 @@ function isGithubUrl(s) {
 function parseGithubUrl(url) {
   const clean = url.trim().replace(/\/+$/, "");
 
+  if (/[?#]/.test(clean)) {
+    throw new Error(`Not a valid GitHub repository URL: ${url}`);
+  }
+
   const match = clean.match(
     /^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?(?:\/tree\/(.+))?$/i,
   );
@@ -45,6 +55,17 @@ function parseGithubUrl(url) {
 
   const owner = match[1];
   const repo = match[2];
+  if (
+    !GITHUB_NAME_RE.test(owner) ||
+    !GITHUB_NAME_RE.test(repo) ||
+    owner === "." ||
+    owner === ".." ||
+    repo === "." ||
+    repo === ".."
+  ) {
+    throw new Error(`Not a valid GitHub repository URL: ${url}`);
+  }
+
   const treePart = match[3] ?? "";
 
   let ref = "HEAD";
@@ -58,6 +79,28 @@ function parseGithubUrl(url) {
       ref = treePart.slice(0, slashIdx);
       subpath = treePart.slice(slashIdx + 1);
     }
+  }
+
+  if (!ref || ref === "." || ref === "..") {
+    throw new Error(`Not a valid GitHub repository URL: ${url}`);
+  }
+
+  if (subpath) {
+    const rawSegments = subpath.split("/");
+    const decoded = [];
+    for (const seg of rawSegments) {
+      let d;
+      try {
+        d = decodeURIComponent(seg);
+      } catch {
+        throw new Error(`Not a valid GitHub repository URL: ${url}`);
+      }
+      if (!d || d === "." || d === ".." || d.includes("/")) {
+        throw new Error(`Not a valid GitHub repository URL: ${url}`);
+      }
+      decoded.push(d);
+    }
+    subpath = decoded.join("/");
   }
 
   return { owner, repo, ref, subpath };

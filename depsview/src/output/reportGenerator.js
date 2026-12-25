@@ -356,7 +356,7 @@ function buildRowEl(r,cfg){
   var tr=document.createElement('tr');
   var nameTd=document.createElement('td');
   var a=document.createElement('a');
-  a.href=/^https?:\\/\\//i.test(String(r.link??''))?r.link:'#';
+  a.href=/^https:\\/\\/(?:www\\.npmjs\\.com|pypi\\.org|pkg\\.go\\.dev|crates\\.io)\\//.test(String(r.link??''))?r.link:'#';
   a.target='_blank';a.rel='noopener noreferrer';a.textContent=r.name;
   nameTd.appendChild(a);tr.appendChild(nameTd);
   if(r.error){

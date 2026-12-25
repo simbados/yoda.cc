@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parseBrewInput, formatDaysAgo, getBrewExample } from "../web/app.js";
+import { parseBrewInput, formatDaysAgo, getBrewExample, safeFormulaLink } from "../web/app.js";
 
 describe("parseBrewInput", () => {
   describe("comma-separated input", () => {
@@ -173,5 +173,21 @@ describe("getBrewExample", () => {
     assert.equal(getBrewExample("nonexistent"), null);
     assert.equal(getBrewExample("toString"), null);
     assert.equal(getBrewExample("__proto__"), null);
+  });
+});
+
+describe("safeFormulaLink", () => {
+  it("allows HTTPS links on formulae.brew.sh", () => {
+    assert.equal(
+      safeFormulaLink("https://formulae.brew.sh/formula/jq"),
+      "https://formulae.brew.sh/formula/jq",
+    );
+  });
+
+  it("rejects non-HTTPS schemes and other hosts", () => {
+    assert.equal(safeFormulaLink("javascript:alert(1)"), "#");
+    assert.equal(safeFormulaLink("http://formulae.brew.sh/formula/jq"), "#");
+    assert.equal(safeFormulaLink("https://evil.invalid/formula/jq"), "#");
+    assert.equal(safeFormulaLink(null), "#");
   });
 });

@@ -274,11 +274,11 @@ describe("generateReport — sort script rendering logic", () => {
     assert.ok(html.includes("age-fresh"), "script must reference age-fresh class");
   });
 
-  it("validates the URL scheme before assigning to a.href", () => {
+  it("validates the HTTPS registry host allowlist before assigning to a.href", () => {
     const html = generateReport(new Map(), new Set());
     assert.ok(
-      html.includes("https?:"),
-      "sort script must validate URL scheme (https?:) before assigning href",
+      html.includes("www\\.npmjs\\.com|pypi\\.org|pkg\\.go\\.dev|crates\\.io"),
+      "sort script must restrict package links to expected HTTPS registry hosts",
     );
   });
 

@@ -34,9 +34,12 @@ function normalizePackageName(name) {
  */
 async function fetchPackageInfo(packageName) {
   const key = normalizePackageName(packageName);
+  if (!key || key === "." || key === "..") return null;
   if (cache.has(key)) return cache.get(key);
 
-  const data = await fetchWithRetry(`${PYPI_BASE}/${key}/json`, { serviceName: "PyPI" });
+  const data = await fetchWithRetry(`${PYPI_BASE}/${encodeURIComponent(key)}/json`, {
+    serviceName: "PyPI",
+  });
   cache.set(key, data);
   return data;
 }
@@ -50,11 +53,15 @@ async function fetchPackageInfo(packageName) {
  * @returns {Promise<object|null>} PyPI version JSON, or null if not found
  */
 async function fetchVersionInfo(packageName, version) {
-  const key = `${normalizePackageName(packageName)}@${version}`;
+  const normName = normalizePackageName(packageName);
+  if (!normName || normName === "." || normName === ".." || !version || version === "." || version === "..") {
+    return null;
+  }
+  const key = `${normName}@${version}`;
   if (cache.has(key)) return cache.get(key);
 
   const data = await fetchWithRetry(
-    `${PYPI_BASE}/${normalizePackageName(packageName)}/${version}/json`,
+    `${PYPI_BASE}/${encodeURIComponent(normName)}/${encodeURIComponent(version)}/json`,
     { serviceName: "PyPI" },
   );
   cache.set(key, data);

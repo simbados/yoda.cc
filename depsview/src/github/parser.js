@@ -107,6 +107,9 @@ async function parseRequirementsTxtAsync(
     if (/^(-r|--requirement)\s+/.test(line)) {
       const includePath = line.replace(/^(-r|--requirement)\s+/, "").trim();
 
+      // Skip remote URL includes (e.g. `-r https://…`) — only repo-local paths can be fetched via GitHub
+      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(includePath)) continue;
+
       // Skip test requirement includes unless the caller opted in
       if (!includeTests) {
         const basename = includePath.includes("/")
@@ -116,12 +119,18 @@ async function parseRequirementsTxtAsync(
       }
 
       const fullPath = resolvePath(baseDir, includePath);
+      if (!fullPath) continue;
 
       // Security: skip already-visited paths (circular include guard)
       if (visited.has(fullPath)) continue;
 
       const includeDir = fullPath.includes("/") ? fullPath.slice(0, fullPath.lastIndexOf("/")) : "";
-      const includeContent = await fetchFileContent(owner, repo, fullPath, ref);
+      let includeContent = null;
+      try {
+        includeContent = await fetchFileContent(owner, repo, fullPath, ref);
+      } catch {
+        continue;
+      }
       if (includeContent) {
         const sub = await parseRequirementsTxtAsync(
           includeContent,

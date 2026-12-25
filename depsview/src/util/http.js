@@ -8,6 +8,32 @@ import { debugLog } from "./debugging.js";
 
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_RETRY_BASE_MS = 1000;
+const MAX_RETRY_AFTER_MS = 60_000;
+
+/**
+ * Parses an HTTP `Retry-After` header (delta-seconds or HTTP-date) into a bounded
+ * delay in milliseconds, falling back to `fallbackMs` when absent or unparseable.
+ * Caps the wait at `maxMs` so a misbehaving server cannot stall a run indefinitely.
+ * @param {string|null|undefined} headerValue - raw Retry-After header value
+ * @param {number} fallbackMs - delay to use when the header is missing or invalid
+ * @param {number} [maxMs=MAX_RETRY_AFTER_MS] - upper bound in milliseconds
+ * @returns {number} non-negative bounded delay in milliseconds
+ */
+function parseRetryAfterMs(headerValue, fallbackMs, maxMs = MAX_RETRY_AFTER_MS) {
+  if (!headerValue) return fallbackMs;
+  const trimmed = headerValue.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Math.min(Number(trimmed) * 1000, maxMs);
+  }
+  // Only parse HTTP-dates (e.g. "Wed, 21 Oct 2015 07:28:00 GMT"), not stray numbers like "-5".
+  if (/^[A-Za-z]/.test(trimmed)) {
+    const dateMs = Date.parse(trimmed);
+    if (Number.isFinite(dateMs)) {
+      return Math.min(Math.max(0, dateMs - Date.now()), maxMs);
+    }
+  }
+  return fallbackMs;
+}
 
 /**
  * Pauses execution for the given number of milliseconds.
@@ -71,7 +97,8 @@ async function fetchWithRetry(url, opts = {}) {
 
     if (response.status === 429) {
       const retryAfter = response.headers.get("retry-after");
-      const waitMs = retryAfter ? parseInt(retryAfter, 10) * 1000 : retryBaseMs * 2 ** attempt;
+      const fallbackMs = retryBaseMs * 2 ** attempt;
+      const waitMs = parseRetryAfterMs(retryAfter, fallbackMs, opts.maxRetryAfterMs);
       debugLog(
         `${serviceName} rate-limited (429) for ${url}, waiting ${waitMs}ms (attempt ${attempt + 1}/${maxRetries})`,
       );
@@ -96,4 +123,4 @@ async function fetchWithRetry(url, opts = {}) {
   return null;
 }
 
-export { sleep, fetchWithRetry };
+export { sleep, fetchWithRetry, parseRetryAfterMs, MAX_RETRY_AFTER_MS };

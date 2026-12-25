@@ -99,4 +99,32 @@ describe("parseGithubUrl — error handling", () => {
   it("throws on a URL missing the repo segment", () => {
     assert.throws(() => parseGithubUrl("https://github.com/foo"), /Not a valid GitHub/);
   });
+
+  it("rejects query strings, fragments and traversal segments", () => {
+    assert.throws(
+      () => parseGithubUrl("https://github.com/foo/bar/tree/main/../../../user"),
+      /Not a valid GitHub/,
+    );
+    assert.throws(
+      () => parseGithubUrl("https://github.com/foo/bar?tab=readme"),
+      /Not a valid GitHub/,
+    );
+    assert.throws(
+      () => parseGithubUrl("https://github.com/foo/bar#section"),
+      /Not a valid GitHub/,
+    );
+    assert.throws(
+      () => parseGithubUrl("https://github.com/../bar"),
+      /Not a valid GitHub/,
+    );
+    assert.throws(
+      () => parseGithubUrl("https://github.com/foo/bar/tree/main/%2e%2e/secret"),
+      /Not a valid GitHub/,
+    );
+  });
+
+  it("decodes percent-encoded subfolder names so downstream encoding does not double-encode", () => {
+    const { subpath } = parseGithubUrl("https://github.com/foo/bar/tree/main/my%20folder/C%23");
+    assert.equal(subpath, "my folder/C#");
+  });
 });
