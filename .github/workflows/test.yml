@@ -3,6 +3,11 @@ name: Test
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -13,4 +18,9 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
         with:
           node-version: "24"
-      - run: cd depsview && npm test
+      - name: Test depsview
+        run: cd depsview && npm test
+      - name: Test brewview
+        run: cd brewview && npm test
+      - name: Test site scripts and security files
+        run: node --test 'scripts/*.test.js'
