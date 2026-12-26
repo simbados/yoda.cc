@@ -112,11 +112,7 @@ function isParsedPreRelease(parsed) {
  * @returns {boolean}
  */
 function isPreRelease(vStr) {
-  try {
-    return isParsedPreRelease(parseVersion(vStr));
-  } catch {
-    return false;
-  }
+  return isParsedPreRelease(parseVersion(vStr));
 }
 
 /** Text that starts like a version number, e.g. "1.2", "v1.0" or "1!2.0". */
@@ -134,19 +130,6 @@ function sameRelease(a, b) {
     a.epoch === b.epoch &&
     Array.from({ length }, (_, i) => (a.release[i] ?? 0) === (b.release[i] ?? 0)).every(Boolean)
   );
-}
-
-/**
- * Tests whether a version satisfies one operator + constraint pair.
- * Handles PEP 440 operators including wildcard `==X.Y.*` and compatible release `~=X.Y`.
- * @param {string} versionStr - candidate version, e.g. "2.31.0"
- * @param {ReturnType<parseVersion>} v - the same version, parsed
- * @param {string|null} operator - one of ===, ==, !=, >=, <=, >, <, ~=; null matches nothing
- * @param {string} constraintStr - constraint version, e.g. "2.0" or "1.4.*"
- * @returns {boolean}
- */
-function satisfiesConstraint(versionStr, v, operator, constraintStr) {
-  return createTest(operator, constraintStr)(versionStr, v);
 }
 
 /**
@@ -275,7 +258,7 @@ function combineSpecs(specs) {
 function matchesSpec(version, spec) {
   const parsed = parseVersion(version);
   return alternativesOf(spec).some((part) =>
-    parseVersionSpec(part).every(([op, c]) => satisfiesConstraint(version, parsed, op, c)),
+    parseVersionSpec(part).every(([op, c]) => createTest(op, c)(version, parsed)),
   );
 }
 

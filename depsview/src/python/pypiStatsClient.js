@@ -4,7 +4,6 @@
  * Uses the native fetch API (Node ≥18) and maintains an in-memory cache.
  * All failures (404, network errors, unexpected shapes) return null so that
  * missing stats never crash or block the main dependency output.
- * When debug mode is enabled via src/debug.js, HTTP errors are logged to stderr.
  */
 
 import { fetchWithRetry } from "../util/http.js";

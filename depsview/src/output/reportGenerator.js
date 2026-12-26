@@ -11,24 +11,18 @@
  * `data-section="<id>"` attributes from the `<thead>` rows.
  */
 
-import { countDirect } from "../util/countDirect.js";
 import { randomBytes } from "node:crypto";
-import { sortedResults, ECOSYSTEM_ORDER, purlEcosystem } from "./formatter.js";
+import { ECOSYSTEM_ORDER, downloadsLabel } from "../ecosystems.js";
+import { countDirect, skippedNote, summaryText } from "../util/summary.js";
+import { sortedResults } from "./formatter.js";
 import { groupByDomain } from "./nonStandardSources.js";
 import {
+  DEPSDEV_CLASS,
   depsDevCellText,
   depsDevTooltip,
   depsDevBannerLines,
   depsDevPackageUrl,
 } from "../depsdev/signals.js";
-
-/** Maps a deps.dev label colour band to the report CSS class (same classes as the web UI). */
-const DEPSDEV_CLASS = {
-  red: "score-bad",
-  orange: "age-orange",
-  yellow: "score-warn",
-  green: "score-good",
-};
 
 /**
  * Adds precomputed deps.dev display fields to a row (cell text, CSS class, tooltip,
@@ -65,30 +59,6 @@ function escapeHtml(value) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#x27;");
-}
-
-/**
- * Returns the number of whole days between an ISO date string and today.
- * Returns Infinity for missing or "unknown" dates so they never match a recency
- * threshold.
- * @param {string|null|undefined} dateStr
- * @returns {number}
- */
-function daysSince(dateStr) {
-  if (!dateStr || dateStr === "unknown") return Infinity;
-  const ms = Date.now() - new Date(dateStr).getTime();
-  if (isNaN(ms)) return Infinity;
-  return Math.floor(ms / 86_400_000);
-}
-
-/**
- * Formats a monthly download count as a locale string with thousand separators,
- * or returns "–" when the value is null.
- * @param {number|null} count
- * @returns {string}
- */
-function formatDownloads(count) {
-  return count !== null ? count.toLocaleString("en-US") : "–";
 }
 
 /** Inline CSS block shared by every generated report. */
@@ -248,23 +218,14 @@ function renderSection(
   const total = rows.length;
 
   const showFirst = ecosystem !== "go";
-  // Rust (crates.io 90-day figure) and npm (api.npmjs.org last-month figure)
-  // always show downloads via cheap bulk fetches; Python only when
-  // --download-stats was passed.
-  const showDl =
-    ecosystem === "rust" || ecosystem === "npm" || (downloadStats && ecosystem === "python");
-  const dlLabel = ecosystem === "rust" ? "Downloads (90d)" : "Downloads/mo";
+  const dlLabel = downloadsLabel(ecosystem, downloadStats);
+  const showDl = dlLabel !== null;
 
-  // Summary line
-  let summaryText;
-  if (section.directNames && section.directNames.size > 0) {
-    const directCount = countDirect(section.results.values(), section.directNames);
-    const transitiveCount = total - directCount;
-    summaryText = `${total} package${total !== 1 ? "s" : ""} total (${directCount} direct, ${transitiveCount} transitive)`;
-  } else {
-    summaryText = `${total} package${total !== 1 ? "s" : ""} total`;
-  }
-  if (section.source) summaryText += ` · from ${section.source}`;
+  const directCount = section.directNames?.size
+    ? countDirect(section.results.values(), section.directNames)
+    : null;
+  const summary =
+    summaryText(total, directCount) + (section.source ? ` · from ${section.source}` : "");
 
   // Header columns
   const colDefs = [
@@ -291,12 +252,7 @@ function renderSection(
   // tbody is intentionally empty — all rows are rendered client-side by the
   // embedded sort script using DOM methods so no user data touches HTML strings.
 
-  const privateCount = section.privateCount ?? 0;
-  const privateNote =
-    privateCount > 0
-      ? `${privateCount} private package${privateCount === 1 ? "" : "s"} skipped (not on public registry).`
-      : null;
-  const noteHtml = [section.note, privateNote]
+  const noteHtml = [section.note, skippedNote(section.privateCount)]
     .filter(Boolean)
     .map((n) => `<p class="note-warning">${escapeHtml(n)}</p>`)
     .join("\n");
@@ -313,7 +269,7 @@ function renderSection(
 
   const html = `<section class="section" data-section="${escapeHtml(sectionId)}">
   ${headerHtml}
-  <p class="summary">${escapeHtml(summaryText)}</p>
+  <p class="summary">${escapeHtml(summary)}</p>
   ${noteHtml}
   ${bannerHtml}
   <div class="table-scroll">
@@ -386,24 +342,11 @@ function sortedRows(rows,col,dir){
   var sign=dir==='asc'?1:-1;
   var isDate=col==='released'||col==='firstReleased';
   var isNum=col==='releases'||col==='downloadsLastMonth'||col==='depsDevSeverity';
+  var missing=function(v){return isDate?!v||v==='unknown':isNum&&v==null;};
   return rows.slice().sort(function(a,b){
-    var av=a[col],bv=b[col];
-    if(isDate){
-      var au=!av||av==='unknown',bu=!bv||bv==='unknown';
-      if(au&&bu)return a.name.localeCompare(b.name);
-      if(au)return 1;if(bu)return-1;
-      var c=String(av).localeCompare(String(bv));
-      return c!==0?sign*c:a.name.localeCompare(b.name);
-    }
-    if(isNum){
-      var an=av==null,bn=bv==null;
-      if(an&&bn)return a.name.localeCompare(b.name);
-      if(an)return 1;if(bn)return-1;
-      var c=av-bv;
-      return c!==0?sign*c:a.name.localeCompare(b.name);
-    }
-    var c=String(av==null?'':av).localeCompare(String(bv==null?'':bv));
-    return c!==0?sign*c:a.name.localeCompare(b.name);
+    var av=a[col],bv=b[col],am=missing(av),bm=missing(bv);
+    var c=am||bm?am-bm:sign*(isNum?av-bv:String(av==null?'':av).localeCompare(String(bv==null?'':bv)));
+    return c||a.name.localeCompare(b.name);
   });
 }
 function rerender(s){

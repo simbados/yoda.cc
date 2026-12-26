@@ -12,7 +12,6 @@ import {
   formatJson,
   sortedResults,
   daysSince,
-  ECOSYSTEM_ORDER,
   ANSI_RED,
   ANSI_ORANGE,
   ANSI_YELLOW,
@@ -1012,12 +1011,6 @@ describe("formatJson — rust downloadsLastMonth", () => {
     const obj = JSON.parse(output);
     assert.ok("downloadsLastMonth" in obj.rust[0]);
     assert.equal(obj.rust[0].downloadsLastMonth, null);
-  });
-});
-
-describe("ECOSYSTEM_ORDER", () => {
-  test("is the fixed npm → python → go → rust sequence", () => {
-    assert.deepEqual(ECOSYSTEM_ORDER, ["npm", "python", "go", "rust"]);
   });
 });
 

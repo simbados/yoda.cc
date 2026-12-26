@@ -590,16 +590,6 @@ function readPyprojectToml(content, includeTests = false) {
 }
 
 /**
- * Lists the packages of a pyproject.toml that can be looked up on PyPI.
- * @param {string} content - raw file content
- * @param {boolean} [includeTests=false] - when true, development groups are read as well
- * @returns {Array<{ name: string, versionSpec: string|null }>}
- */
-function parsePyprojectToml(content, includeTests = false) {
-  return readPyprojectToml(content, includeTests).deps;
-}
-
-/**
  * Reads the runtime dependencies listed under `[options] install_requires` in a setup.cfg.
  * The value is a multi-line list (one dep per line after the `=`).
  * @param {string} content - raw file content
@@ -640,15 +630,6 @@ function readSetupCfg(content) {
 }
 
 /**
- * Lists the packages of a setup.cfg that can be looked up on PyPI.
- * @param {string} content - raw file content
- * @returns {Array<{ name: string, versionSpec: string|null }>}
- */
-function parseSetupCfg(content) {
-  return readSetupCfg(content).deps;
-}
-
-/**
  * Reads a Pipfile: `[packages]` and, when includeTests is true, `[dev-packages]`.
  * @param {string} content - raw file content
  * @param {boolean} [includeTests=false]
@@ -668,16 +649,6 @@ function readPipfile(content, includeTests = false) {
 }
 
 /**
- * Lists the packages of a Pipfile that can be looked up on PyPI.
- * @param {string} content - raw file content
- * @param {boolean} [includeTests=false] - when true, [dev-packages] is parsed in addition to [packages]
- * @returns {Array<{ name: string, versionSpec: string|null }>}
- */
-function parsePipfile(content, includeTests = false) {
-  return readPipfile(content, includeTests).deps;
-}
-
-/**
  * Reads the `requirements` of a Home Assistant integration manifest.json. All other
  * HA-specific fields (domain, name, codeowners, iot_class, etc.) are ignored.
  * @param {string} content - raw JSON file content
@@ -686,44 +657,6 @@ function parsePipfile(content, includeTests = false) {
 function readManifestJson(content) {
   const data = JSON.parse(content);
   return readRequirements(Array.isArray(data.requirements) ? data.requirements : []);
-}
-
-/**
- * Lists the packages of a Home Assistant manifest.json that can be looked up on PyPI.
- * @param {string} content - raw JSON file content
- * @returns {Array<{ name: string, versionSpec: string|null }>}
- */
-function parseManifestJson(content) {
-  return readManifestJson(content).deps;
-}
-
-/**
- * Parses a PEP 508 URL requirement (`name @ https://...`) and returns a
- * non-standard dep entry when the URL's hostname is not a known PyPI host.
- * Returns null for PyPI URLs, non-URL `@` forms, or unparseable input.
- * Only `http://` and `https://` URLs are recognised; git+https etc. that
- * contain embedded at-signs are intentionally not matched here.
- * @param {string} depStr - raw requirement line
- * @returns {{ name: string, spec: string, reason: string }|null}
- */
-function parsePep508UrlRequirement(depStr) {
-  if (!depStr || typeof depStr !== "string") return null;
-  const trimmed = depStr.trim();
-  // Must match: name @ https://...  (name as PEP 508 identifier)
-  const m = trimmed.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)\s*@\s*(https?:\/\/\S+)/i);
-  if (!m) return null;
-  const name = m[1];
-  const url = m[2];
-  let hostname;
-  try {
-    hostname = new URL(url).hostname;
-  } catch {
-    return null;
-  }
-  if (PYPI_HOSTS.has(hostname)) return null;
-  // Cap hostname to the DNS maximum (253 chars) to avoid oversized reason strings.
-  const displayHost = hostname.length > 253 ? hostname.slice(0, 253) + "…" : hostname;
-  return { name, spec: `${name} @ ${hideCredentials(url)}`, reason: `direct URL install (${displayHost})` };
 }
 
 export {
@@ -742,9 +675,4 @@ export {
   readManifestJson,
   parseRequirementsTxtLines,
   parseRequiresDist,
-  parsePyprojectToml,
-  parseSetupCfg,
-  parsePipfile,
-  parseManifestJson,
-  parsePep508UrlRequirement,
 };

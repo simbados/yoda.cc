@@ -1,17 +1,14 @@
 /**
  * Central registry of npm lock file descriptors.
  *
- * Both the CLI path (src/npm/parser.js) and the web/GitHub path
- * (src/github/parser.js) import from here so that adding a new lock file
- * format only requires:
- *   1. Creating the parser module (e.g. src/npm/myLockParser.js)
- *   2. Adding one entry to NPM_LOCK_FILES below
+ * CLAUDE.md lists the steps for supporting a new lock file.
  *
  * This module is intentionally free of Node.js imports so it can run in the
  * browser (web UI).
  */
 
-import { NPM_LOCK_FILENAMES } from "./lockFilenames.js";
+import { parsePackageJson } from "./parserCore.js";
+import { partitionNpmPackages } from "./registryFilter.js";
 import { parsePackageLock } from "./lockParser.js";
 import {
   getPnpmNote,
@@ -29,8 +26,8 @@ import {
 } from "./lockGraph.js";
 
 /**
- * Ordered list of npm lock file descriptors. Priority = array order; first
- * file found in a project directory wins.
+ * Descriptors of all npm lock files. Which file wins when a project has several is
+ * decided by the order of NPM_LOCK_FILENAMES (ecosystems.js).
  *
  * Each descriptor has:
  *   filename    {string}   - file name (e.g. 'package-lock.json')
@@ -46,8 +43,6 @@ import {
  *                                  Non-registry dependency entries surfaced in the
  *                                  "non-standard sources" block (file:/link:/git:/
  *                                  github:/tarball entries from a lock file).
- *                                  Defaults to () => [] for formats whose lockfile
- *                                  cannot encode non-registry deps inline.
  *   getGraph    {Function} - getGraph(content, includeTests) → dependency graph
  *                            (see util/dependencyPaths.js) used for dependency paths.
  */
@@ -91,9 +86,42 @@ export const NPM_LOCK_FILES = [
 ];
 
 /**
- * Re-exported set of all recognised npm lock file names (see lockFilenames.js).
+ * Reads the content of an npm dependency file.
+ * @param {string} filename - one of NPM_FILENAMES
+ * @param {string} content
+ * @param {boolean} includeTests
+ * @returns {{
+ *   deps: Array<{ name: string, version?: string, versionSpec?: string|null }>,
+ *   source: string,
+ *   note: string|null,
+ *   warning: string|null,
+ *   privateCount: number,
+ *   privatePkgs: Array<{ name: string, url: string }>,
+ *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>,
+ *   graph?: object|null
+ * }} `graph` only for lock files, see readLockGraph
  */
-export { NPM_LOCK_FILENAMES };
+export function readNpmFile(filename, content, includeTests) {
+  const lock = NPM_LOCK_FILES.find((entry) => entry.filename === filename);
+  if (!lock) {
+    const { deps, dangerousDeps } = parsePackageJson(content, includeTests);
+    const nothingSkipped = { note: null, warning: null, privateCount: 0, privatePkgs: [] };
+    return { deps, source: filename, ...nothingSkipped, dangerousDeps };
+  }
+  const { publicPkgs, privateCount, privatePkgs } = partitionNpmPackages(
+    lock.parse(content, includeTests),
+  );
+  return {
+    deps: publicPkgs,
+    source: filename,
+    note: lock.getNote(content),
+    warning: lock.getWarning(content, includeTests),
+    privateCount,
+    privatePkgs,
+    dangerousDeps: lock.getDangerousDeps(content, includeTests),
+    graph: readLockGraph(filename, content, includeTests),
+  };
+}
 
 /**
  * Reads the dependency graph of a lock file. A file whose links cannot be read still

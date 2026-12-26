@@ -3,7 +3,6 @@
  * Fetches package metadata using the native fetch API (Node ≥18).
  * Maintains an in-memory cache to avoid duplicate requests during a single run.
  * Implements exponential-backoff retry for 429 responses.
- * When debug mode is enabled via src/debug.js, HTTP errors are logged to stderr.
  */
 
 import { fetchWithRetry } from "../util/http.js";

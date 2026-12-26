@@ -1,9 +1,8 @@
 /**
  * Tests for src/orchestrator.js.
  *
- * Covers the small pure helpers and how Go sections choose between listing
- * and following go.mod requirements. Other parse + resolve behaviour is left
- * to the per-ecosystem tests.
+ * Covers how Go sections choose between listing and following go.mod requirements.
+ * Other parse + resolve behaviour is left to the per-ecosystem tests.
  */
 
 import { describe, it, beforeEach, afterEach } from "node:test";
@@ -12,75 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { orchestrate, packagesForDepsDev } from "../src/orchestrator.js";
-
-// ── packagesForDepsDev ────────────────────────────────────────────────────────
-
-describe("packagesForDepsDev", () => {
-  it("flattens results across ecosystems with the PURL ecosystem tag", () => {
-    const sections = new Map([
-      ["npm", { results: new Map([["express", { name: "express", version: "4.19.2" }]]) }],
-      ["python", { results: new Map([["requests", { name: "requests", version: "2.31.0" }]]) }],
-      [
-        "go",
-        {
-          results: new Map([
-            ["github.com/gin-gonic/gin", { name: "github.com/gin-gonic/gin", version: "v1.9.1" }],
-          ]),
-        },
-      ],
-    ]);
-
-    const out = packagesForDepsDev(sections);
-    assert.deepEqual(out, [
-      { name: "express", version: "4.19.2", ecosystem: "npm" },
-      { name: "requests", version: "2.31.0", ecosystem: "pypi" },
-      { name: "github.com/gin-gonic/gin", version: "v1.9.1", ecosystem: "golang" },
-    ]);
-  });
-
-  it("skips sections that failed entirely", () => {
-    const sections = new Map([
-      ["npm", { error: "parse failed" }],
-      [
-        "go",
-        {
-          results: new Map([
-            ["github.com/gin-gonic/gin", { name: "github.com/gin-gonic/gin", version: "v1.9.1" }],
-          ]),
-        },
-      ],
-    ]);
-    const out = packagesForDepsDev(sections);
-    assert.equal(out.length, 1);
-    assert.equal(out[0].ecosystem, "golang");
-  });
-
-  it("skips individual packages flagged with an error", () => {
-    const sections = new Map([
-      [
-        "npm",
-        {
-          results: new Map([
-            ["express", { name: "express", version: "4.19.2" }],
-            ["broken", { name: "broken", version: "unknown", error: "not found" }],
-          ]),
-        },
-      ],
-    ]);
-    const out = packagesForDepsDev(sections);
-    assert.equal(out.length, 1);
-    assert.equal(out[0].name, "express");
-  });
-
-  it("returns an empty array when every section failed", () => {
-    const sections = new Map([
-      ["npm", { error: "a" }],
-      ["go", { error: "b" }],
-    ]);
-    assert.deepEqual(packagesForDepsDev(sections), []);
-  });
-});
+import { orchestrate } from "../src/orchestrator.js";
 
 // ── orchestrate ───────────────────────────────────────────────────────────────
 
@@ -131,6 +62,25 @@ describe("orchestrate — go transitive resolution", () => {
       );
     });
   }
+
+  it("looks nothing up when a warning is not confirmed", async () => {
+    fs.writeFileSync(
+      path.join(dir, "pnpm-lock.yaml"),
+      "lockfileVersion: '9.0'\n\npackages:\n\n  '@corp/secret@1.0.0':\n    resolution: {integrity: sha512-x}\n",
+    );
+    for (const onWarning of [undefined, async () => false]) {
+      await orchestrate(
+        { isGithub: false, githubRef: null, absolutePath: dir },
+        { ...OPTS, ecosystems: new Set(["npm"]), onWarning },
+      );
+    }
+    assert.deepEqual(urls, []);
+    await orchestrate(
+      { isGithub: false, githubRef: null, absolutePath: dir },
+      { ...OPTS, ecosystems: new Set(["npm"]), onWarning: async () => true },
+    );
+    assert.ok(urls.some((url) => url.includes("secret")));
+  });
 
   it("fetches the .mod file and records its requires in package mode", async () => {
     const sections = await orchestrate(

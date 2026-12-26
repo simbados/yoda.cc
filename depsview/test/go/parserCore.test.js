@@ -9,7 +9,6 @@ import {
   parseGoMod,
   parseUsedModules,
   parseGoModReplaces,
-  normalizeGoModulePath,
   listsAllRequirements,
   getGoModNote,
 } from "../../src/go/parserCore.js";
@@ -17,19 +16,6 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const FIXTURES = path.join(__dirname, "..", "fixtures");
-
-// ── normalizeGoModulePath ─────────────────────────────────────────────────────
-
-describe("normalizeGoModulePath", () => {
-  it("lowercases module paths", () => {
-    assert.equal(normalizeGoModulePath("github.com/BurntSushi/toml"), "github.com/burntsushi/toml");
-  });
-
-  it("preserves dots, slashes, and hyphens", () => {
-    assert.equal(normalizeGoModulePath("golang.org/x/crypto"), "golang.org/x/crypto");
-    assert.equal(normalizeGoModulePath("github.com/gin-gonic/gin"), "github.com/gin-gonic/gin");
-  });
-});
 
 // ── parseGoSum ────────────────────────────────────────────────────────────────
 
@@ -82,22 +68,21 @@ describe("parseGoModReplaces", () => {
   describe("empty and no-replace inputs", () => {
     it("returns empty arrays for empty content", () => {
       const result = parseGoModReplaces("");
-      assert.deepEqual(result, { dangerousDeps: [], redirectDeps: [] });
+      assert.deepEqual(result, { dangerousDeps: [] });
     });
 
     it("returns empty arrays for go.mod with no replace directives", () => {
       const content = "module example.com/myapp\n\ngo 1.21\n\nrequire github.com/foo/bar v1.0.0\n";
       const result = parseGoModReplaces(content);
-      assert.deepEqual(result, { dangerousDeps: [], redirectDeps: [] });
+      assert.deepEqual(result, { dangerousDeps: [] });
     });
   });
 
   describe("single-line replace with local path", () => {
     it("returns a dangerousDep for a single-line replace with a relative local path using ./", () => {
       const content = "module example.com/myapp\n\nreplace github.com/foo/bar => ./local/bar\n";
-      const { dangerousDeps, redirectDeps } = parseGoModReplaces(content);
+      const { dangerousDeps } = parseGoModReplaces(content);
       assert.equal(dangerousDeps.length, 1);
-      assert.equal(redirectDeps.length, 0);
       assert.equal(dangerousDeps[0].name, "github.com/foo/bar");
       assert.equal(dangerousDeps[0].spec, "github.com/foo/bar => ./local/bar");
       assert.equal(dangerousDeps[0].reason, "local path replace");
@@ -112,19 +97,16 @@ describe("parseGoModReplaces", () => {
   });
 
   describe("single-line replace with fork redirect", () => {
-    it("returns a redirectDep for a single-line replace pointing to another module", () => {
+    it("ignores a single-line replace pointing to another module", () => {
       const content =
         "module example.com/myapp\n\nreplace github.com/orig/pkg => github.com/fork/pkg v1.2.3\n";
-      const { dangerousDeps, redirectDeps } = parseGoModReplaces(content);
+      const { dangerousDeps } = parseGoModReplaces(content);
       assert.equal(dangerousDeps.length, 0);
-      assert.equal(redirectDeps.length, 1);
-      assert.equal(redirectDeps[0].name, "github.com/orig/pkg");
-      assert.equal(redirectDeps[0].replacement, "github.com/fork/pkg");
     });
   });
 
   describe("block replace with mixed entries", () => {
-    it("separates local path and fork redirect entries in a replace block", () => {
+    it("returns only the local path entries of a replace block", () => {
       const content = [
         "module example.com/myapp",
         "",
@@ -133,12 +115,9 @@ describe("parseGoModReplaces", () => {
         "\tgithub.com/orig/mod v1.0.0 => github.com/fork/mod v1.0.1",
         ")",
       ].join("\n");
-      const { dangerousDeps, redirectDeps } = parseGoModReplaces(content);
+      const { dangerousDeps } = parseGoModReplaces(content);
       assert.equal(dangerousDeps.length, 1);
       assert.equal(dangerousDeps[0].name, "github.com/local/dep");
-      assert.equal(redirectDeps.length, 1);
-      assert.equal(redirectDeps[0].name, "github.com/orig/mod");
-      assert.equal(redirectDeps[0].replacement, "github.com/fork/mod");
     });
 
     it("ignores comment lines inside a replace block", () => {
@@ -150,9 +129,8 @@ describe("parseGoModReplaces", () => {
         "\tgithub.com/foo/bar => ./local/bar",
         ")",
       ].join("\n");
-      const { dangerousDeps, redirectDeps } = parseGoModReplaces(content);
+      const { dangerousDeps } = parseGoModReplaces(content);
       assert.equal(dangerousDeps.length, 1);
-      assert.equal(redirectDeps.length, 0);
     });
 
     it("handles multiple local path replaces in a block", () => {
@@ -164,9 +142,8 @@ describe("parseGoModReplaces", () => {
         "\tgithub.com/c/d => ./local/d",
         ")",
       ].join("\n");
-      const { dangerousDeps, redirectDeps } = parseGoModReplaces(content);
+      const { dangerousDeps } = parseGoModReplaces(content);
       assert.equal(dangerousDeps.length, 2);
-      assert.equal(redirectDeps.length, 0);
     });
   });
 

@@ -14,34 +14,14 @@
  *   - `sparse+…`      — non-crates.io sparse index
  *   - `path+…`        — local path replacement
  *   - source omitted  — workspace member or the project itself; not resolvable
- *
- * Public-vs-private packages are surfaced separately so the formatter can show
- * a skipped-count note and the non-standard-sources block.
  */
 
-import { isCratesIoSource } from "./parserCore.js";
+import { cargoLockGraph } from "./lockGraph.js";
+import { isCratesIoSource, parseCargoLock, parseCargoToml } from "./parserCore.js";
 
 /**
- * Returns true when a Cargo.lock `source` field points at the public
- * crates.io registry.
- * @param {string|null|undefined} source
- * @returns {boolean}
- */
-export function isPublicCratesIo(source) {
-  return isCratesIoSource(source);
-}
-
-/**
- * Splits a list of Cargo packages into public (crates.io) and private buckets.
- *
- * Packages with `source === null` are treated as private because they have no
- * resolvable origin — typically the workspace member representing the project
- * itself, which we do not want to look up against crates.io. They are also
- * not included in the "private packages skipped" non-standard-sources block
- * because they are local, not third-party; instead they are silently dropped.
- *
- * Does not mutate the input array.
- *
+ * Splits crates into those from crates.io and private ones. Crates without a source are
+ * the project itself or its workspace members, and are left out.
  * @param {Array<{ name: string, version: string, source: string|null }>} packages
  * @returns {{
  *   publicPkgs:   Array<{ name: string, version: string, source: string }>,
@@ -54,14 +34,37 @@ export function partitionCargoPackages(packages) {
   const privatePkgs = [];
 
   for (const pkg of packages) {
-    if (isPublicCratesIo(pkg.source)) {
+    if (isCratesIoSource(pkg.source)) {
       publicPkgs.push(pkg);
     } else if (pkg.source) {
       privatePkgs.push({ name: pkg.name, url: pkg.source });
     }
-    // Packages with no source (workspace members / the project itself) are
-    // silently dropped — they cannot be looked up against crates.io.
   }
 
   return { publicPkgs, privateCount: privatePkgs.length, privatePkgs };
+}
+
+/**
+ * Reads the content of a Cargo file.
+ * @param {string} filename - "Cargo.lock" or "Cargo.toml"
+ * @param {string} content
+ * @param {boolean} [includeTests] - include `[dev-dependencies]` of a Cargo.toml
+ * @returns {{
+ *   deps: Array<{ name: string, version?: string, source?: string|null, versionSpec?: string|null, features?: string[], defaultFeatures?: false }>,
+ *   source: string,
+ *   privateCount: number,
+ *   privatePkgs: Array<{ name: string, url: string }>,
+ *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>,
+ *   graph?: object
+ * }} `graph` (Cargo.lock only) is described in util/dependencyPaths.js
+ */
+export function readCargoFile(filename, content, includeTests = false) {
+  if (filename === "Cargo.toml") {
+    const { deps, dangerousDeps } = parseCargoToml(content, includeTests);
+    return { deps, source: filename, privateCount: 0, privatePkgs: [], dangerousDeps };
+  }
+  const packages = parseCargoLock(content);
+  const { publicPkgs, privateCount, privatePkgs } = partitionCargoPackages(packages);
+  const graph = cargoLockGraph(packages);
+  return { deps: publicPkgs, source: filename, privateCount, privatePkgs, dangerousDeps: [], graph };
 }

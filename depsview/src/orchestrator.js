@@ -15,30 +15,16 @@
  * sections from resolving and rendering.
  */
 
-import {
-  parseDependencyFile as parseNpmFile,
-  readDirectNamesFromPackageJson,
-} from "./npm/parser.js";
-import { NPM_LOCK_FILENAMES } from "./npm/lockRegistry.js";
-import {
-  resolveDependencies as resolveNpm,
-  normalizePackageName as normalizeNpm,
-} from "./npm/depResolver.js";
-
-import { parseDependencyFile as parsePythonFile } from "./python/parser.js";
+import * as npm from "./npm/parser.js";
+import { NPM_LOCK_FILENAMES } from "./ecosystems.js";
+import { resolveDependencies as resolveNpm } from "./npm/depResolver.js";
+import * as python from "./python/parser.js";
 import { resolveDependencies as resolvePython } from "./python/depResolver.js";
-import { normalizePackageName as normalizePython } from "./python/pypiClient.js";
-
-import { parseDependencyFile as parseGoFile, readDirectNamesFromGoMod } from "./go/parser.js";
+import * as go from "./go/parser.js";
 import { resolveDependencies as resolveGo } from "./go/depResolver.js";
-
-import {
-  parseDependencyFile as parseRustFile,
-  readDirectNamesFromCargoToml,
-} from "./rust/parser.js";
+import * as rust from "./rust/parser.js";
 import { resolveDependencies as resolveRust } from "./rust/depResolver.js";
-import { normalizeCrateName, parseCargoToml } from "./rust/parserCore.js";
-
+import { parseCargoToml } from "./rust/parserCore.js";
 import {
   parseGithubNpmDependencies,
   parseGithubGoDependencies,
@@ -46,167 +32,116 @@ import {
   parseGithubDependencies,
 } from "./github/parser.js";
 import { fetchFileContent } from "./github/client.js";
+import { comparableName } from "./util/summary.js";
+
+/** How each ecosystem reads a local folder or GitHub repository and looks packages up. */
+const PIPELINES = {
+  npm: {
+    parseLocal: npm.parseDependencyFile,
+    parseGithub: parseGithubNpmDependencies,
+    resolve: resolveNpm,
+  },
+  python: {
+    parseLocal: python.parseDependencyFile,
+    parseGithub: parseGithubDependencies,
+    resolve: resolvePython,
+  },
+  go: {
+    parseLocal: go.parseDependencyFile,
+    parseGithub: parseGithubGoDependencies,
+    resolve: resolveGo,
+  },
+  rust: {
+    parseLocal: rust.parseDependencyFile,
+    parseGithub: parseGithubRustDependencies,
+    resolve: resolveRust,
+  },
+};
 
 /**
- * Normaliser used when matching resolved package names back to the directName
- * set. Mirrors the formatter's normalisation (`[-_.]+` → `-`) so Python /
- * Go names compare uniformly across the pipeline.
- * @param {string} name
- * @returns {string}
- */
-function formatterNorm(name) {
-  return name.toLowerCase().replace(/[-_.]+/g, "-");
-}
-
-/**
- * Pulls Cargo.toml from a GitHub repo subpath and returns the set of declared
- * (direct) crate names. Used to populate `directNames` when the primary source
- * is Cargo.lock (which enumerates the full transitive closure without marking
- * which crates are direct).
+ * Reads the names of the direct crates from the Cargo.toml of a GitHub repository,
+ * because a Cargo.lock does not mark them.
  * @param {{ owner: string, repo: string, ref: string, subpath: string }} githubRef
- * @returns {Promise<Set<string>>}
+ * @returns {Promise<string[]>} empty when there is no readable Cargo.toml
  */
 async function readDirectRustNamesFromGithub({ owner, repo, ref, subpath }) {
   const filePath = subpath ? `${subpath}/Cargo.toml` : "Cargo.toml";
   const content = await fetchFileContent(owner, repo, filePath, ref);
-  if (!content) return new Set();
+  if (!content) return [];
   try {
-    return new Set(parseCargoToml(content).deps.map((d) => normalizeCrateName(d.name)));
+    return parseCargoToml(content).deps.map((d) => d.name);
   } catch {
-    return new Set();
+    return [];
   }
 }
 
 /**
- * Parses the appropriate dependency file(s) for one ecosystem.
- * Returns the same shape regardless of source (`{ deps, source, note? }`).
- *
- * When `ctx.isPackage` is true, skips all file/network parsing and returns a
- * single-element dep list built from `ctx.packageDep` ({ name, version }).
- * The dep object is shaped for each resolver: npm/python receive `versionSpec`,
- * go receives `version`.
- *
+ * Reads the dependencies of one ecosystem.
  * @param {'npm'|'python'|'go'|'rust'} ecosystem
- * @param {object} ctx              - { isGithub, githubRef, absolutePath } or { isPackage, packageDep }
- * @param {object} opts             - { includeTests }
- * @returns {Promise<{ deps: Array, source: string, note?: string }>}
+ * @param {object} ctx - { isGithub, githubRef, absolutePath }, or { isPackage, packageDep }
+ *   for a package search
+ * @param {boolean} includeTests
+ * @returns {Promise<object>} see "Parser contract" in CLAUDE.md
  */
-async function parseSection(ecosystem, ctx, opts) {
+async function parseSection(ecosystem, ctx, includeTests) {
   if (ctx.isPackage) {
     const { name, version, extras } = ctx.packageDep;
     const dep =
       ecosystem === "go"
         ? { name, version }
         : { name, versionSpec: version, ...(extras && { extras }) };
-    return { deps: [dep], source: "package search", note: null };
+    return { deps: [dep], source: "package search" };
   }
-
-  const { isGithub, githubRef, absolutePath } = ctx;
-  const { includeTests } = opts;
-
-  if (ecosystem === "npm") {
-    return isGithub
-      ? await parseGithubNpmDependencies(githubRef, { includeTests })
-      : parseNpmFile(absolutePath, { includeTests });
-  }
-  if (ecosystem === "go") {
-    return isGithub ? await parseGithubGoDependencies(githubRef) : parseGoFile(absolutePath);
-  }
-  if (ecosystem === "rust") {
-    return isGithub
-      ? await parseGithubRustDependencies(githubRef)
-      : parseRustFile(absolutePath, { includeTests });
-  }
-  // python
-  return isGithub
-    ? await parseGithubDependencies(githubRef, { includeTests })
-    : parsePythonFile(absolutePath, { includeTests });
+  const { parseLocal, parseGithub } = PIPELINES[ecosystem];
+  return ctx.isGithub
+    ? parseGithub(ctx.githubRef, { includeTests })
+    : parseLocal(ctx.absolutePath, { includeTests });
 }
 
 /**
- * Resolves an array of parsed deps to a results Map for one ecosystem.
+ * Returns the names of the direct dependencies. Lock files that do not mark them need a
+ * look at the project file next to them.
  * @param {'npm'|'python'|'go'|'rust'} ecosystem
- * @param {Array} deps
- * @param {{ downloadStats: boolean, onProgress?: function, followTransitive?: boolean, heldBack?: string[] }} opts
- *   heldBack applies to Python only: names of packages from elsewhere, which are never looked up
- *   followTransitive applies to Go only: false when deps came from a go.mod / go.sum
- * @returns {Promise<Map<string, object>>}
+ * @param {Array<object>} deps - parsed dependencies
+ * @param {string} source - dependency file name returned by the parser
+ * @param {object} ctx - see parseSection
+ * @param {boolean} includeTests
+ * @returns {Promise<Iterable<string>>} empty when unknown
  */
-async function resolveSectionDeps(ecosystem, deps, opts) {
-  const { downloadStats, onProgress, followTransitive, heldBack } = opts;
-  if (ecosystem === "npm") return resolveNpm(deps, { onProgress });
-  if (ecosystem === "go") return resolveGo(deps, { onProgress, followTransitive });
-  if (ecosystem === "rust") return resolveRust(deps, { onProgress });
-  return resolvePython(deps, { onProgress, downloadStats, heldBack });
-}
-
-/**
- * Computes the set of direct (non-transitive) dependency names for one
- * ecosystem section. Names are normalised with the formatter's `[-_.]+ → -`
- * rule so the footer counts compare correctly later.
- *
- * In package-search mode (`ctx.isPackage`), only the searched package itself
- * is direct; all transitively resolved packages are considered indirect.
- *
- * @param {'npm'|'python'|'go'|'rust'} ecosystem
- * @param {Array}  deps
- * @param {string} source            - dep file name returned by the parser
- * @param {object} ctx               - { isGithub, githubRef, absolutePath } or { isPackage, packageDep }
- * @param {{ includeTests: boolean }} opts
- * @returns {Promise<Set<string>>}
- */
-async function directNamesForSection(ecosystem, deps, source, ctx, opts) {
-  if (ctx.isPackage) {
-    if (ecosystem === "go") return new Set([formatterNorm(ctx.packageDep.name)]);
-    if (ecosystem === "npm") return new Set([normalizeNpm(ctx.packageDep.name)]);
-    if (ecosystem === "rust") return new Set([normalizeCrateName(ctx.packageDep.name)]);
-    return new Set([normalizePython(ctx.packageDep.name)]);
-  }
-
+async function readDirectNames(ecosystem, deps, source, ctx, includeTests) {
   const { isGithub, githubRef, absolutePath } = ctx;
-  const { includeTests } = opts;
-
-  if (ecosystem === "npm") {
-    const isLockFile = NPM_LOCK_FILENAMES.has(source);
-    if (!isLockFile) return new Set(deps.map((d) => normalizeNpm(d.name)));
-    return isGithub ? new Set() : readDirectNamesFromPackageJson(absolutePath, includeTests);
+  if (NPM_LOCK_FILENAMES.has(source)) {
+    return isGithub ? [] : npm.readDirectNamesFromPackageJson(absolutePath, includeTests);
   }
-
-  if (ecosystem === "go") {
-    if (source === "go.sum" && !isGithub) {
-      return new Set([...readDirectNamesFromGoMod(absolutePath)].map(formatterNorm));
-    }
-    // A go.sum from GitHub is unmarked when there is no readable go.mod next to it.
-    const isUnknown = source === "go.sum" && deps.every((d) => d.indirect === undefined);
-    const direct = isUnknown ? [] : deps.filter((d) => !d.indirect);
-    return new Set(direct.map((d) => formatterNorm(d.name)));
+  if (source === "Cargo.lock") {
+    return isGithub
+      ? readDirectRustNamesFromGithub(githubRef)
+      : rust.readDirectNamesFromCargoToml(absolutePath, includeTests);
   }
-
-  if (ecosystem === "rust") {
-    if (source === "Cargo.lock") {
-      const raw = isGithub
-        ? await readDirectRustNamesFromGithub(githubRef)
-        : readDirectNamesFromCargoToml(absolutePath, includeTests);
-      return new Set([...raw].map(formatterNorm));
-    }
-    return new Set(deps.map((d) => formatterNorm(d.name)));
+  if (source === "go.sum") {
+    if (!isGithub) return go.readDirectNamesFromGoMod(absolutePath);
+    // Unmarked when there is no readable go.mod next to it.
+    return deps.filter((d) => d.indirect === false).map((d) => d.name);
   }
-
-  // Locked packages say themselves whether they are direct, if the file tells.
-  return new Set(deps.filter((d) => !d.version || d.direct).map((d) => normalizePython(d.name)));
+  if (ecosystem === "go") return deps.filter((d) => !d.indirect).map((d) => d.name);
+  // Locked Python packages say themselves whether they are direct, if the file tells.
+  if (ecosystem === "python") {
+    return deps.filter((d) => !d.version || d.direct).map((d) => d.name);
+  }
+  return deps.map((d) => d.name);
 }
 
 /**
- * Runs parse → resolve → directNames for one ecosystem, catching any error
- * along the way and returning it on the section so the rest of the pipeline
- * can continue.
+ * Reads and looks up the dependencies of one ecosystem. Errors are returned in the
+ * section, so that the other ecosystems can continue.
  *
  * @param {'npm'|'python'|'go'|'rust'} ecosystem
- * @param {object} ctx   - { isGithub, githubRef, absolutePath }
- * @param {object} opts  - { includeTests, downloadStats, onProgress }
+ * @param {object} ctx - see parseSection
+ * @param {object} opts - { includeTests, downloadStats, onProgress, onWarning }
  * @returns {Promise<object>} section
  */
 async function buildSection(ecosystem, ctx, opts) {
+  const { includeTests, downloadStats, onProgress, onWarning } = opts;
   try {
     const {
       deps,
@@ -216,33 +151,29 @@ async function buildSection(ecosystem, ctx, opts) {
       privateCount = 0,
       privatePkgs = [],
       dangerousDeps = [],
-    } = await parseSection(ecosystem, ctx, opts);
+    } = await parseSection(ecosystem, ctx, includeTests);
 
-    // If the lock file carries a privacy/security warning (e.g. Yarn Berry), give
-    // the caller a chance to confirm before resolution fires network requests.
-    // onWarning(warning) must return true to continue or false to abort.
-    // Fail closed: when a warning is present but no onWarning handler is wired
-    // up, abort the section rather than silently leaking private package names.
-    if (warning) {
-      const confirmed = opts.onWarning ? await opts.onWarning(warning) : false;
-      if (!confirmed)
-        return { ecosystem, error: "looking up these packages was cancelled", aborted: true };
+    // The lookup would reveal package names that may be private, so it needs a yes.
+    // Without anyone to ask, the answer is no.
+    if (warning && !(await onWarning?.(warning))) {
+      return { ecosystem, error: "looking up these packages was cancelled", aborted: true };
     }
 
-    const results = await resolveSectionDeps(ecosystem, deps, {
-      ...opts,
-      followTransitive: Boolean(ctx.isPackage),
+    const results = await PIPELINES[ecosystem].resolve(deps, {
+      onProgress,
+      // Python only
+      downloadStats,
       heldBack: [...dangerousDeps, ...privatePkgs].map((dep) => dep.name),
+      // Go only: go.mod and go.sum already list all modules
+      followTransitive: Boolean(ctx.isPackage),
     });
-    const directNames = await directNamesForSection(ecosystem, deps, source, ctx, opts);
+    const directNames = await readDirectNames(ecosystem, deps, source, ctx, includeTests);
     return {
       ecosystem,
       source,
-      deps,
       results,
-      directNames,
+      directNames: new Set([...directNames].map(comparableName)),
       note,
-      warning,
       privateCount,
       privatePkgs,
       dangerousDeps,
@@ -266,52 +197,10 @@ async function buildSection(ecosystem, ctx, opts) {
  * @returns {Promise<Map<'npm'|'python'|'go'|'rust', object>>} sections
  */
 async function orchestrate(ctx, opts) {
-  const { ecosystems, includeTests, downloadStats, onProgress, onWarning } = opts;
-  const list = [...ecosystems];
-  const sections = new Map();
-
-  const settled = await Promise.all(
-    list.map((eco) =>
-      buildSection(eco, ctx, { includeTests, downloadStats, onProgress, onWarning }),
-    ),
+  const sections = await Promise.all(
+    [...opts.ecosystems].map((ecosystem) => buildSection(ecosystem, ctx, opts)),
   );
-  for (const section of settled) sections.set(section.ecosystem, section);
-  return sections;
+  return new Map(sections.map((section) => [section.ecosystem, section]));
 }
 
-/**
- * Flattens all resolved packages from every section into the shape expected by
- * the deps.dev client (`{ name, version, ecosystem }` where
- * ecosystem is the PURL type — `npm`, `pypi`, `golang`, `cargo`).
- * Excludes packages flagged with an error so failed lookups are not retried via deps.dev.
- * @param {Map<'npm'|'python'|'go'|'rust', object>} sections
- * @returns {Array<{ name: string, version: string, ecosystem: 'npm'|'pypi'|'golang'|'cargo' }>}
- */
-function packagesForDepsDev(sections) {
-  const all = [];
-  for (const [ecosystem, section] of sections) {
-    if (section.error || !section.results) continue;
-    const purl =
-      ecosystem === "python"
-        ? "pypi"
-        : ecosystem === "go"
-          ? "golang"
-          : ecosystem === "rust"
-            ? "cargo"
-            : "npm";
-    for (const r of section.results.values()) {
-      if (r.error) continue;
-      all.push({ name: r.name, version: r.version, ecosystem: purl });
-    }
-  }
-  return all;
-}
-
-export {
-  orchestrate,
-  packagesForDepsDev,
-  buildSection,
-  parseSection,
-  resolveSectionDeps,
-  directNamesForSection,
-};
+export { orchestrate };

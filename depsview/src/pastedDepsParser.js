@@ -1,34 +1,15 @@
 /**
- * Detects and parses dependency files from pasted (not fetched) text content.
+ * Recognises and parses the pasted text of one dependency file. The ecosystem is known, but
+ * not the filename, so the format is detected from the content.
  *
- * This is the "paste a lockfile/manifest" counterpart to src/github/parser.js:
- * instead of listing a GitHub directory and picking a file by name, the caller
- * already knows the ecosystem (chosen via the UI's ecosystem picker) but has
- * only a raw text blob with no filename to key off of. detectPastedFormat
- * sniffs which of that ecosystem's known formats the content matches;
- * parsePastedDependencies then dispatches to the same parserCore/lockRegistry
- * functions the GitHub and CLI paths already use, returning the identical
- * `{ deps, source, note, warning, privateCount, privatePkgs, dangerousDeps }`
- * shape so the web UI's rendering/resolution pipeline needs no new branching.
- *
- * Pasted mode only ever analyses a single file's contents — there is no
- * multi-file merge step (unlike the GitHub Python path's settleSources). To
- * combine multiple files (e.g. pyproject.toml + a separate requirements.txt),
- * use GitHub-URL mode instead.
- *
- * No Node.js imports — loaded directly in the browser via the web/src symlink.
+ * Browser-safe — no Node.js imports.
  */
 
-import { NPM_LOCK_FILES, readLockGraph } from "./npm/lockRegistry.js";
-import { parsePackageJson } from "./npm/parserCore.js";
-import { partitionNpmPackages } from "./npm/registryFilter.js";
+import { readNpmFile } from "./npm/lockRegistry.js";
 import { stripTrailingCommas } from "./npm/bunLockParser.js";
-import { parseGoSum, parseGoMod, parseGoModReplaces, getGoModNote } from "./go/parserCore.js";
-import { partitionGoModules } from "./go/moduleFilter.js";
-import { cargoLockGraph } from "./rust/lockGraph.js";
-import { parseCargoLock, parseCargoToml } from "./rust/parserCore.js";
-import { partitionCargoPackages } from "./rust/crateFilter.js";
-import { PYTHON_LOCK_FILENAMES } from "./python/filenames.js";
+import { readGoFile } from "./go/moduleFilter.js";
+import { readCargoFile } from "./rust/crateFilter.js";
+import { PYTHON_LOCK_FILENAMES } from "./ecosystems.js";
 import { readPythonLock } from "./python/lockParser.js";
 import {
   settleSources,
@@ -271,14 +252,10 @@ function detectPythonFormat(content) {
 }
 
 /**
- * Sniffs pasted text against the known formats for one ecosystem and returns
- * the matching canonical filename, or null when nothing matches. Pure and
- * synchronous. Scoped to the caller-supplied ecosystem, so there is no
- * cross-ecosystem ambiguity to resolve (the ecosystem is already known from
- * the UI's ecosystem picker).
+ * Detects the format of pasted text among those of one ecosystem.
  * @param {string} content
  * @param {'npm'|'python'|'go'|'rust'} ecosystem
- * @returns {string|null}
+ * @returns {string|null} filename, e.g. "go.mod", or null when nothing matches
  */
 export function detectPastedFormat(content, ecosystem) {
   if (ecosystem === "npm") return detectNpmFormat(content);
@@ -289,118 +266,8 @@ export function detectPastedFormat(content, ecosystem) {
 }
 
 /**
- * Parses pasted npm content once its format has been detected.
- * Mirrors parseGithubNpmDependencies's dispatch: lock formats go through
- * NPM_LOCK_FILES + partitionNpmPackages; package.json goes through
- * parsePackageJson directly.
- * @param {string} content
- * @param {string} format
- * @param {boolean} includeTests
- * @returns {{ deps: Array, source: string, note: string|null, warning: string|null, privateCount: number, privatePkgs: Array, dangerousDeps: Array }}
- */
-function parsePastedNpm(content, format, includeTests) {
-  const lockEntry = NPM_LOCK_FILES.find((e) => e.filename === format);
-  if (lockEntry) {
-    const rawDeps = lockEntry.parse(content, includeTests);
-    const note = lockEntry.getNote(content);
-    const warning = lockEntry.getWarning(content, includeTests);
-    const dangerousDeps = lockEntry.getDangerousDeps
-      ? lockEntry.getDangerousDeps(content, includeTests)
-      : [];
-    const { publicPkgs, privateCount, privatePkgs } = partitionNpmPackages(rawDeps);
-    return {
-      deps: publicPkgs,
-      source: format,
-      note,
-      warning,
-      privateCount,
-      privatePkgs,
-      dangerousDeps,
-      graph: readLockGraph(format, content, includeTests),
-    };
-  }
-
-  const { deps, dangerousDeps } = parsePackageJson(content, includeTests);
-  return {
-    deps,
-    source: "package.json",
-    note: null,
-    warning: null,
-    privateCount: 0,
-    privatePkgs: [],
-    dangerousDeps,
-  };
-}
-
-/**
- * Parses pasted Go content once its format has been detected. Mirrors
- * parseGithubGoDependencies's dispatch: go.mod `replace` directives are only
- * inspected when go.mod is the source (no extra fetch needed, unlike GitHub
- * mode, since there is nothing else to fetch here either). Partial
- * go.mod copies are completed first so no requirement is lost.
- * @param {string} content
- * @param {string} format
- * @returns {{ deps: Array, source: string, note: string|null, warning: null, privateCount: number, privatePkgs: Array, dangerousDeps: Array }}
- */
-function parsePastedGo(content, format) {
-  const rawDeps =
-    format === "go.sum" ? parseGoSum(content) : parseGoMod(completeGoModFragment(content));
-  const { publicMods, privateCount, privateMods } = partitionGoModules(rawDeps);
-  const dangerousDeps = format === "go.mod" ? parseGoModReplaces(content).dangerousDeps : [];
-  return {
-    deps: publicMods,
-    source: format,
-    note: format === "go.mod" ? getGoModNote(content) : null,
-    warning: null,
-    privateCount,
-    privatePkgs: privateMods,
-    dangerousDeps,
-  };
-}
-
-/**
- * Parses pasted Rust content once its format has been detected. Mirrors
- * parseGithubRustDependencies's dispatch: Cargo.lock never surfaces
- * dangerousDeps (would require a second fetch of Cargo.toml, which pasted
- * mode has no way to obtain either).
- * @param {string} content
- * @param {string} format
- * @param {boolean} includeTests
- * @returns {{ deps: Array, source: string, note: null, warning: null, privateCount: number, privatePkgs: Array, dangerousDeps: Array }}
- */
-function parsePastedRust(content, format, includeTests) {
-  if (format === "Cargo.lock") {
-    const packages = parseCargoLock(content);
-    const { publicPkgs, privateCount, privatePkgs } = partitionCargoPackages(packages);
-    return {
-      deps: publicPkgs,
-      source: "Cargo.lock",
-      note: null,
-      warning: null,
-      privateCount,
-      privatePkgs,
-      dangerousDeps: [],
-      graph: cargoLockGraph(packages),
-    };
-  }
-  const { deps, dangerousDeps } = parseCargoToml(content, includeTests);
-  return {
-    deps,
-    source: "Cargo.toml",
-    note: null,
-    warning: null,
-    privateCount: 0,
-    privatePkgs: [],
-    dangerousDeps,
-  };
-}
-
-/**
- * Parses pasted Python content once its format has been detected.
- * requirements.txt is parsed via parseRequirementsTxtLines (no include
- * resolution possible from pasted text); a non-empty skippedIncludes list is
- * surfaced as a note rather than silently dropped. The other formats have no
- * filesystem/repo dependency and are parsed identically to the GitHub/CLI paths.
+ * Parses pasted Python content. Files included by a requirements.txt cannot be read here,
+ * which is said in the note.
  * @param {string} content
  * @param {string} format
  * @param {boolean} includeTests
@@ -435,29 +302,13 @@ function parsePastedPython(content, format, includeTests) {
 }
 
 /**
- * Detects the format of pasted text within the given ecosystem, then parses
- * it via the matching parserCore/lockRegistry function. Returns the same
- * shape as parseGithubNpmDependencies / parseGithubGoDependencies /
- * parseGithubRustDependencies / parseGithubDependencies:
- * `{ deps, source, note, warning, privateCount, privatePkgs, dangerousDeps }`.
- *
- * `source` is always the exact canonical filename (e.g. 'package-lock.json',
- * 'go.mod') — never a "(pasted)"-suffixed variant — because callers rely on
- * it to detect lock-file sources (NPM_LOCK_FILENAMES.has(source), etc.) the
- * same way the GitHub and CLI paths do.
- *
- * Declared `async` for signature symmetry with the parseGithub*Dependencies
- * functions callers already await uniformly; the body itself is synchronous
- * (no network or filesystem access).
- *
+ * Detects the format of pasted text and parses it.
  * @param {string} content
  * @param {'npm'|'python'|'go'|'rust'} ecosystem
  * @param {{ includeTests?: boolean }} [options]
- * @returns {Promise<{
- *   deps: Array, source: string, note: string|null, warning: string|null,
- *   privateCount: number, privatePkgs: Array, dangerousDeps: Array
- * }>}
- * @throws {Error} when the content doesn't match any known format for the ecosystem
+ * @returns {Promise<object>} see "Parser contract" in CLAUDE.md; `source` is the plain
+ *   filename, because callers recognise lock files by it
+ * @throws {Error} when the text matches no known format of the ecosystem
  */
 export async function parsePastedDependencies(content, ecosystem, options = {}) {
   const { includeTests = false } = options;
@@ -466,8 +317,10 @@ export async function parsePastedDependencies(content, ecosystem, options = {}) 
     throw new Error(`Could not recognise this as a supported ${ecosystem} dependency file format.`);
   }
 
-  if (ecosystem === "npm") return parsePastedNpm(content, format, includeTests);
-  if (ecosystem === "go") return parsePastedGo(content, format);
-  if (ecosystem === "rust") return parsePastedRust(content, format, includeTests);
+  if (ecosystem === "npm") return readNpmFile(format, content, includeTests);
+  if (ecosystem === "go") {
+    return readGoFile(format, format === "go.mod" ? completeGoModFragment(content) : content);
+  }
+  if (ecosystem === "rust") return readCargoFile(format, content, includeTests);
   return parsePastedPython(content, format, includeTests);
 }

@@ -11,6 +11,8 @@
  * corporate hostnames, single-label hostnames — is treated as private.
  */
 
+import { getGoModNote, parseGoMod, parseGoModReplaces, parseGoSum } from "./parserCore.js";
+
 const PUBLIC_GO_HOSTS = new Set([
   "github.com",
   "gitlab.com",
@@ -59,18 +61,13 @@ export function isPublicGoModule(modulePath) {
 }
 
 /**
- * Splits a list of Go modules into public and private arrays.
- * Private modules are those whose path hostname is not in the public allowlist —
- * typically internal corporate modules or single-label hostnames.
- * Returns `privateMods` with the module path (used as URL equivalent) so callers
- * can surface them to the user.
- * Does not mutate the input array.
+ * Splits modules into public and private ones.
  * @param {Array<{ name: string, version: string, indirect?: boolean }>} modules
  * @returns {{
  *   publicMods:   Array<{ name: string, version: string, indirect?: boolean }>,
  *   privateCount: number,
  *   privateMods:  Array<{ name: string, url: string }>
- * }}
+ * }} `url` is the module path
  */
 export function partitionGoModules(modules) {
   const publicMods = [];
@@ -83,4 +80,32 @@ export function partitionGoModules(modules) {
     }
   }
   return { publicMods, privateCount: privateMods.length, privateMods };
+}
+
+/**
+ * Reads the content of a Go module file.
+ * @param {string} filename - "go.sum" or "go.mod"
+ * @param {string} content
+ * @returns {{
+ *   deps: Array<{ name: string, version: string, indirect?: boolean }>,
+ *   source: string,
+ *   note: string|null,
+ *   privateCount: number,
+ *   privatePkgs: Array<{ name: string, url: string }>,
+ *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>
+ * }} `indirect` only for a go.mod
+ */
+export function readGoFile(filename, content) {
+  const isMod = filename === "go.mod";
+  const { publicMods, privateCount, privateMods } = partitionGoModules(
+    isMod ? parseGoMod(content) : parseGoSum(content),
+  );
+  return {
+    deps: publicMods,
+    source: filename,
+    note: isMod ? getGoModNote(content) : null,
+    privateCount,
+    privatePkgs: privateMods,
+    dangerousDeps: isMod ? parseGoModReplaces(content).dangerousDeps : [],
+  };
 }

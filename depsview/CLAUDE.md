@@ -13,6 +13,9 @@ Cross-cutting rules (working rules, coding style, Definition of Done) live in `y
 ```
 src/
   main.js                   CLI entry point — arg parsing, ecosystem detection, output dispatch
+  ecosystems.js             ★ Order, dependency filenames, detection, PURL types and downloads label of every
+                              ecosystem — browser-safe, no imports, eagerly loaded in web UI
+  localFiles.js             Reads the first dependency file of a local folder (Node only; used by the npm, Go and Rust parser.js)
   orchestrator.js           Runs parse → resolve pipeline per ecosystem; returns one section per ecosystem
   packageInput.js           Parses one package identifier (--package / package search) into { name, version } — browser-safe
   multiPackageParser.js     Splits the web package textarea into entries; parseGoPackageSearch holds back private
@@ -20,9 +23,9 @@ src/
   pastedDepsParser.js       Detects and parses pasted dependency files, incl. go.mod fragments (web paste mode) — browser-safe
 
   npm/
-    lockFilenames.js        Leaf Set of supported npm lock filenames (zero imports, eagerly loaded in web UI)
-    lockRegistry.js         ★ SINGLE SOURCE OF TRUTH for lock file support. Add new lock formats here only.
-                              Exports NPM_LOCK_FILES (ordered descriptors) and re-exports NPM_LOCK_FILENAMES.
+    lockRegistry.js         ★ What to do with each lock file format (steps for a new one are below).
+                              Exports NPM_LOCK_FILES (descriptors) and readNpmFile, which
+                              the CLI, GitHub and paste modes use for lock files and package.json.
     lockGraph.js            Reads links between packages from the lock files — browser-safe
     lockParser.js           package-lock.json parser (v1/v2/v3) — pure string, browser-safe
     pnpmLockParser.js       pnpm-lock.yaml parser (YAML: v5/v6/v9/v12; v13 through pnpmNextLock.js) — browser-safe
@@ -30,7 +33,7 @@ src/
     bunLockParser.js        bun.lock parser (Bun 1.2+ text format) — pure string, browser-safe
     yarnLockParser.js       yarn.lock parser (Classic v1 + Berry v2+) — pure string, browser-safe
     parserCore.js           package.json parser — pure string, browser-safe
-    parser.js               Node.js filesystem wrapper; iterates lockRegistry then falls back to package.json
+    parser.js               Node.js filesystem wrapper
     depResolver.js          Fetches package metadata from registry.npmjs.org; post-pass attaches download counts
     npmStatsClient.js       api.npmjs.org download-counts client (last-month, bulk/unscoped only) — browser-safe
     npmClient.js            registry.npmjs.org metadata client — browser-safe
@@ -38,7 +41,6 @@ src/
     registryFilter.js       Splits packages into public (registry.npmjs.org) vs private by resolved URL
 
   python/
-    filenames.js            Leaf lists of supported Python files (zero imports) — browser-safe
     parserCore.js           Pure string parsers for requirements.txt, pyproject.toml, setup.cfg, Pipfile, manifest.json.
                               read* functions also return dangerousDeps, privatePkgs and sources; settleSources
                               applies the sources of all files, so that private names are never looked up
@@ -60,31 +62,33 @@ src/
                               (go.mod / go.sum input), and never expands beyond a Go 1.17+ go.mod
     goClient.js             proxy.golang.org client; exports isValidModulePath — browser-safe
     moduleGraph.js          Which listed modules need each other, from their go.mod files — browser-safe
-    moduleFilter.js         Splits modules into public vs private by host allowlist — browser-safe
+    moduleFilter.js         Splits modules into public vs private by host allowlist; readGoFile reads go.sum and go.mod
+                              for all modes — browser-safe
 
   rust/
     parserCore.js           Pure string parsers for Cargo.toml and Cargo.lock (minimal TOML) — browser-safe
     crateGraph.js           Follows requirements and features the way Cargo.lock does; pure — browser-safe
     lockGraph.js            Links between the crates of a Cargo.lock — browser-safe
     versionResolver.js      Cargo SemVer resolver (caret-by-default, comma-AND) — browser-safe
-    crateFilter.js          Splits packages into public (crates.io index) vs private by source — browser-safe
-    parser.js               Node.js filesystem wrapper; prefers Cargo.lock, falls back to Cargo.toml
+    crateFilter.js          Splits packages into public (crates.io index) vs private by source; readCargoFile reads
+                              Cargo.lock and Cargo.toml for all modes — browser-safe
+    parser.js               Node.js filesystem wrapper
     cratesClient.js         Reads Cargo's index (versions, features, dependencies) and the crates.io JSON API (dates, downloads) — browser-safe
     depResolver.js          Resolves via crates.io in lockfile or manifest mode
 
   github/
     client.js               GitHub Contents API client (listDirectory, fetchFileContent)
     parser.js               Web/GitHub equivalents of all ecosystem parsers — fetches files via API
-                              Uses lockRegistry.js for npm lock file detection (same as CLI)
     url.js                  Parses GitHub URLs into { owner, repo, ref, subpath }
 
   output/
-    formatter.js            Terminal (ANSI), JSON, and HTML table output
+    formatter.js            Terminal (ANSI) and JSON output
     reportGenerator.js      Standalone HTML report
     nonStandardSources.js   Groups private/dangerous deps by domain for the warning block
 
   depsdev/
-    client.js               deps.dev findingsbatch client (api.deps.dev, keyless, fail-soft → Map) — browser-safe
+    client.js               deps.dev findingsbatch client (api.deps.dev, keyless, fail-soft → Map);
+                              packagesForDepsDev lists what to look up — browser-safe
     signals.js              Pure label classification, tooltip, banner lines, deps.dev URLs — browser-safe
 
   util/
@@ -93,7 +97,8 @@ src/
     http.js                 Shared sleep and fetchWithRetry for all API clients — browser-safe
     semaphore.js            Async semaphore bounding concurrent requests — browser-safe
     debugging.js            Debug logging to stderr (--debug) — browser-safe
-    countDirect.js          Counts direct dependencies for the summary line — browser-safe
+    summary.js              Direct count, summary line and skipped-packages note — browser-safe
+    semver.js               SemVer parsing and comparison for npm and Cargo — browser-safe
     dependencyPaths.js      Dependency graph shape and shortest paths ("why is this here?") — browser-safe
 
 web/
@@ -148,24 +153,24 @@ where `deps` contains only public-registry packages (private ones are in `privat
 
 ## Browser-compatibility rule
 
-Files ending in `parserCore.js`, all individual lock parser files (`lockParser.js`, `pnpmLockParser.js`, `pnpmNextLock.js`, `bunLockParser.js`, `yarnLockParser.js`, `lockGraph.js`, `lockFilenames.js`, `lockRegistry.js`), every `depResolver.js`, the top-level input parsers (`packageInput.js`, `multiPackageParser.js`, `pastedDepsParser.js`), the npm helpers (`npm/npmClient.js`, `npm/npmStatsClient.js`, `npm/versionResolver.js`, `npm/registryFilter.js`), the Python helpers (`python/filenames.js`, `python/lockParser.js`, `python/markers.js`, `python/pypiClient.js`, `python/pypiStatsClient.js`, `python/versionResolver.js`, `python/testFilter.js`), the Go helpers (`go/goClient.js`, `go/moduleFilter.js`, `go/moduleGraph.js`), the Rust helpers (`rust/cratesClient.js`, `rust/crateGraph.js`, `rust/lockGraph.js`, `rust/versionResolver.js`, `rust/crateFilter.js`), everything under `github/`, `depsdev/`, and `util/`, and `output/nonStandardSources.js` **must not import Node.js built-ins** (`fs`, `path`, etc.). They are loaded directly in the browser via the `web/src` symlink. The `{eco}/parser.js` files (`npm/`, `python/`, `go/`, `rust/`) are the Node-only fs wrappers and are never loaded in the browser.
+Files ending in `parserCore.js`, all individual lock parser files (`lockParser.js`, `pnpmLockParser.js`, `pnpmNextLock.js`, `bunLockParser.js`, `yarnLockParser.js`, `lockGraph.js`, `lockRegistry.js`), every `depResolver.js`, `ecosystems.js`, the top-level input parsers (`packageInput.js`, `multiPackageParser.js`, `pastedDepsParser.js`), the npm helpers (`npm/npmClient.js`, `npm/npmStatsClient.js`, `npm/versionResolver.js`, `npm/registryFilter.js`), the Python helpers (`python/lockParser.js`, `python/markers.js`, `python/pypiClient.js`, `python/pypiStatsClient.js`, `python/versionResolver.js`, `python/testFilter.js`), the Go helpers (`go/goClient.js`, `go/moduleFilter.js`, `go/moduleGraph.js`), the Rust helpers (`rust/cratesClient.js`, `rust/crateGraph.js`, `rust/lockGraph.js`, `rust/versionResolver.js`, `rust/crateFilter.js`), everything under `github/`, `depsdev/`, and `util/`, and `output/nonStandardSources.js` **must not import Node.js built-ins** (`fs`, `path`, etc.). They are loaded directly in the browser via the `web/src` symlink. The `{eco}/parser.js` files (`npm/`, `python/`, `go/`, `rust/`) are the Node-only fs wrappers and are never loaded in the browser.
 
 ## How to add a new npm lock file format
 
 1. Create `src/npm/myLockParser.js` — export `parseMyLock(content, includeTests)` returning the parser contract above. No Node.js imports.
 2. Add a graph reader to `src/npm/lockGraph.js`. Its package ids must match the parser's names and versions.
-3. Add one entry to `NPM_LOCK_FILES` in `src/npm/lockRegistry.js` with `filename`, `getGraph`, `parse`, `getNote`, `getWarning`, and `getDangerousDeps`. The CLI and GitHub mode pick it up automatically.
+3. Add one entry to `NPM_LOCK_FILES` in `src/npm/lockRegistry.js` with `filename`, `getGraph`, `parse`, `getNote`, `getWarning`, and `getDangerousDeps`. Add the filename to `NPM_LOCK_FILENAMES` in `src/ecosystems.js`, in the same order.
 4. Add content detection to `detectNpmFormat` in `src/pastedDepsParser.js` so web paste mode recognises the format.
 5. Follow the project Definition of Done in `yoda/CLAUDE.md`.
 
 ## How to add a new ecosystem
 
 1. Create `src/{eco}/parserCore.js` (pure string parser), `src/{eco}/parser.js` (fs wrapper), `src/{eco}/depResolver.js`. Add any registry-client or resolver helpers the ecosystem needs (e.g. Rust adds `cratesClient.js`, `versionResolver.js`, `crateFilter.js`); browser-loaded helpers must not import `node:*` and go in the browser-compatibility list.
-2. Add web support in `src/github/parser.js` (new `parseGithub{Eco}Dependencies` function + export) and paste support in `src/pastedDepsParser.js` (`detect{Eco}Format` + `parsePasted{Eco}`, wired into `detectPastedFormat` and `parsePastedDependencies`).
-3. Register in `src/orchestrator.js` (import + wire into parseSection / resolveSectionDeps / directNamesForSection / packagesForDepsDev, including the PURL type). `packagesForDepsDev` feeds deps.dev.
-4. Register in `web/app.js` (detectEcosystems, ECOSYSTEM_ORDER, ECOSYSTEM_PURL_TYPE, section rendering) and add the radio in `web/index.html`.
-5. Register in `src/main.js` (ecosystem flag + `{ECO}_FILES` set + detection).
-6. Register in `src/output/formatter.js` (ECOSYSTEM_ORDER + PURL mapping) and `src/packageInput.js` (`parse{Eco}` for `--package` input).
+2. Add web support in `src/github/parser.js` (new `parseGithub{Eco}Dependencies` function + export) and paste support in `src/pastedDepsParser.js` (`detect{Eco}Format`, wired into `detectPastedFormat` and `parsePastedDependencies`).
+3. Register in `src/ecosystems.js`: order, PURL type, filenames, downloads label.
+4. Register in `src/orchestrator.js` (`PIPELINES`, and `readDirectNames` if the lock file does not mark direct packages).
+5. Register in `web/app.js` (`RESOLVERS`, `readDependencies`, placeholder text) and add the radio in `web/index.html`.
+6. Add `--package` input to `src/packageInput.js`, and mention the new flag in the usage text of `src/main.js`.
 7. Add the deps.dev system mappings: `SYSTEM_BY_PURL_TYPE` in `src/depsdev/client.js` (PURL type → API `system` enum) and `DEPSDEV_SITE_SYSTEM` in `src/depsdev/signals.js` (ecosystem → deps.dev site URL segment). Unmapped ecosystems are silently skipped.
 8. If the ecosystem's browser-loaded code fetches any new host (registry, stats API, etc.), add that host to the `connect-src` allowlist in `web/_headers` — otherwise the web UI is blocked by CSP even though the CLI works.
 
@@ -181,7 +186,7 @@ test/
   output/   mirrors src/output/
   depsdev/  mirrors src/depsdev/
   util/     mirrors src/util/
-  *.test.js top-level src/ modules (orchestrator, packageInput, multiPackageParser,
+  *.test.js top-level src/ modules (ecosystems, orchestrator, packageInput, multiPackageParser,
             pastedDepsParser) and web/app.js (webApp.test.js)
   fixtures/ minimal real-world lock files used by parser tests
             (cargo-lock, cargo-toml, cargo-private for Rust;

@@ -113,78 +113,22 @@ function splitCssForSite(css, slice) {
  * @returns {string}
  */
 function minifyCss(css) {
-  // Pass 1: strip /* ... */ comments while leaving quoted strings intact.
-  let out = "";
-  let i = 0;
-  let quote = null;
-  while (i < css.length) {
-    const ch = css[i];
-    if (quote) {
-      out += ch;
-      if (ch === "\\" && i + 1 < css.length) {
-        out += css[i + 1];
-        i += 2;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      i++;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      out += ch;
-      i++;
-      continue;
-    }
-    if (ch === "/" && css[i + 1] === "*") {
-      const end = css.indexOf("*/", i + 2);
-      if (end === -1) break;
-      i = end + 2;
-      continue;
-    }
-    out += ch;
-    i++;
-  }
-
-  // Pass 2: minify whitespace outside quoted strings.
-  const parts = [];
-  let tokenStart = 0;
-  let inQuote = null;
-  for (let j = 0; j < out.length; j++) {
-    const ch = out[j];
-    if (inQuote) {
-      if (ch === "\\" && j + 1 < out.length) {
-        j++;
-        continue;
-      }
-      if (ch === inQuote) {
-        parts.push({ str: true, text: out.slice(tokenStart, j + 1) });
-        tokenStart = j + 1;
-        inQuote = null;
-      }
-    } else if (ch === '"' || ch === "'") {
-      if (j > tokenStart) parts.push({ str: false, text: out.slice(tokenStart, j) });
-      tokenStart = j;
-      inQuote = ch;
-    }
-  }
-  if (tokenStart < out.length) {
-    parts.push({ str: Boolean(inQuote), text: out.slice(tokenStart) });
-  }
-
-  const compact = parts
-    .map(({ str, text }) => {
-      if (str) return text;
-      return text
-        .replace(/\s+/g, " ")
-        .replace(/\s*([{};,])\s*/g, "$1")
-        .replace(/:\s+/g, ":")
-        .replace(/;}/g, "}");
-    })
+  const string = /("(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*')/;
+  const stringOrComment = new RegExp(`${string.source}|/\\*[^]*?\\*/`, "g");
+  return css
+    .replace(stringOrComment, (_, text = "") => text)
+    .split(string)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part
+            .replace(/\s+/g, " ")
+            .replace(/\s*([{};,])\s*/g, "$1")
+            .replace(/:\s+/g, ":")
+            .replace(/;}/g, "}"),
+    )
     .join("")
     .trim();
-
-  return compact;
 }
 
 /**

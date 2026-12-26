@@ -4,17 +4,6 @@
  */
 
 /**
- * Lowercases a Go module path for use as a Map key.
- * Go module paths are case-sensitive, but lowercase comparison is sufficient
- * for deduplication and result lookup since the proxy handles canonical encoding.
- * @param {string} name
- * @returns {string}
- */
-export function normalizeGoModulePath(name) {
-  return name.toLowerCase();
-}
-
-/**
  * Parses a go.sum file into a deduplicated list of module + version pairs.
  *
  * Each module version in go.sum appears as up to two lines:
@@ -62,25 +51,14 @@ function unquote(s) {
 }
 
 /**
- * Parses `replace` directives from a go.mod file.
- *
- * Local-path replacements (`=> ./path` or `=> ../path`) are returned as
- * `dangerousDeps` because they substitute a module with a local directory —
- * acceptable in development, but a red flag in production or third-party code.
- *
- * Fork/alias replacements (`=> other/module version`) redirect one module path
- * to another published module; these are common and intentional, so they are
- * returned separately as `redirectDeps` for informational display only.
- *
+ * Finds `replace` directives of a go.mod file that point to a local folder. They are fine
+ * in development, but a red flag in published code. Replacements by another published
+ * module are common and left out.
  * @param {string} content - raw go.mod file content
- * @returns {{
- *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>,
- *   redirectDeps:  Array<{ name: string, replacement: string }>
- * }}
+ * @returns {{ dangerousDeps: Array<{ name: string, spec: string, reason: string }> }}
  */
 export function parseGoModReplaces(content) {
   const dangerousDeps = [];
-  const redirectDeps = [];
   let inReplaceBlock = false;
 
   const parseLine = (line) => {
@@ -96,8 +74,6 @@ export function parseGoModReplaces(content) {
         spec: `${original} => ${replacement}`,
         reason: "local path replace",
       });
-    } else {
-      redirectDeps.push({ name: original, replacement });
     }
   };
 
@@ -122,7 +98,7 @@ export function parseGoModReplaces(content) {
     if (/^replace\s+\S/.test(line)) parseLine(line.replace(/^replace\s+/, ""));
   }
 
-  return { dangerousDeps, redirectDeps };
+  return { dangerousDeps };
 }
 
 /** Longer import paths in a `tool` directive are ignored. */

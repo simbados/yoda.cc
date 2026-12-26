@@ -2,6 +2,7 @@ import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  packagesForDepsDev,
   countUnchecked,
   fetchDepsDevFindings,
   buildFindingsRequests,
@@ -797,5 +798,35 @@ describe("countUnchecked", () => {
   it("counts every package when the lookup failed completely", () => {
     assert.equal(countUnchecked(packages, new Map()), 2);
     assert.equal(countUnchecked([], new Map()), 0);
+  });
+});
+
+describe("packagesForDepsDev", () => {
+  const section = (ecosystem, ...packages) => ({
+    ecosystem,
+    results: new Map(packages.map((pkg, i) => [i, pkg])),
+  });
+
+  it("lists the packages of all sections with their package type", () => {
+    const sections = [
+      section("npm", { name: "express", version: "4.19.2", link: "x" }),
+      section("python", { name: "Requests", version: "2.31.0" }),
+      section("go", { name: "github.com/a/b", version: "v1.0.0" }),
+      section("rust", { name: "serde", version: "1.0.0" }),
+    ];
+    assert.deepEqual(packagesForDepsDev(sections), [
+      { name: "express", version: "4.19.2", ecosystem: "npm" },
+      { name: "Requests", version: "2.31.0", ecosystem: "pypi" },
+      { name: "github.com/a/b", version: "v1.0.0", ecosystem: "golang" },
+      { name: "serde", version: "1.0.0", ecosystem: "cargo" },
+    ]);
+  });
+
+  it("leaves out failed sections and failed packages", () => {
+    const sections = [
+      { ecosystem: "npm", error: "boom" },
+      section("go", { name: "a", version: "1" }, { name: "b", version: "?", error: "not found" }),
+    ];
+    assert.deepEqual(packagesForDepsDev(sections), [{ name: "a", version: "1", ecosystem: "golang" }]);
   });
 });

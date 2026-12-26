@@ -139,35 +139,17 @@ export function formatInstalls(n) {
  */
 export function sortResultsBy(resultsMap, column, direction) {
   const sign = direction === "asc" ? 1 : -1;
-  const isNum = column === "installs365";
-  const isDate = column === "updatedAt";
+  const isText = column !== "installs365" && column !== "updatedAt";
 
   return [...resultsMap.values()].sort((a, b) => {
-    const aVal = a[column] ?? null;
-    const bVal = b[column] ?? null;
-
-    if (isNum) {
-      const aNull = aVal == null;
-      const bNull = bVal == null;
-      if (aNull && bNull) return a.name.localeCompare(b.name);
-      if (aNull) return 1;
-      if (bNull) return -1;
-      const cmp = aVal - bVal;
-      return cmp !== 0 ? sign * cmp : a.name.localeCompare(b.name);
+    const aVal = a[column] ?? (isText ? "" : null);
+    const bVal = b[column] ?? (isText ? "" : null);
+    if ((aVal === null) !== (bVal === null)) return aVal === null ? 1 : -1;
+    if (aVal !== null) {
+      const cmp = typeof aVal === "string" ? aVal.localeCompare(bVal) : aVal - bVal;
+      if (cmp !== 0) return sign * cmp;
     }
-
-    if (isDate) {
-      const aNull = aVal == null;
-      const bNull = bVal == null;
-      if (aNull && bNull) return a.name.localeCompare(b.name);
-      if (aNull) return 1;
-      if (bNull) return -1;
-      const cmp = aVal.localeCompare(bVal);
-      return cmp !== 0 ? sign * cmp : a.name.localeCompare(b.name);
-    }
-
-    const cmp = String(aVal ?? "").localeCompare(String(bVal ?? ""));
-    return cmp !== 0 ? sign * cmp : 0;
+    return isText ? 0 : a.name.localeCompare(b.name);
   });
 }
 

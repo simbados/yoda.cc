@@ -1,28 +1,11 @@
 /**
- * npm downloads API client (api.npmjs.org).
+ * Fetches last-month download counts from api.npmjs.org, up to 128 packages per request.
  *
- * Fetches last-month download counts for npm packages. Download counts live on a
- * separate endpoint from the registry document (registry.npmjs.org), so this is
- * an extra network pass on top of resolution.
+ * Scoped packages (@scope/name) are left out: npm rejects them in bulk requests, and one
+ * request per package hits the rate limit on large trees. Their count is null, like every
+ * count that cannot be fetched, and is shown as a dash.
  *
- * Only UNSCOPED packages are fetched, via the bulk endpoint:
- *   GET /downloads/point/last-month/a,b,c → `{ a: { downloads }|null, ... }`
- * for up to 128 packages per request, so an entire tree of unscoped packages
- * costs only ceil(n/128) requests.
- *
- * SCOPED packages (@scope/name) are deliberately NOT fetched. npm's bulk endpoint
- * rejects them ("scoped packages are not currently supported in bulk lookups"),
- * and there is no other API that returns scoped counts in bulk — fetching them
- * one-by-one rate-limits (429) on large trees. Their count is reported as null
- * (rendered as a dash); the individual figures of scoped packages (@types/*,
- * platform-specific binaries like @esbuild/*) are the least meaningful anyway.
- *
- * api.npmjs.org sends `Access-Control-Allow-Origin: *`, so the browser calls it
- * directly — no CORS proxy is required. This file is therefore browser-safe and
- * must not import any Node.js built-ins.
- *
- * All failures (404, network errors, unexpected shapes) resolve to null so that
- * missing stats never crash or block the main dependency output.
+ * Browser-safe — no Node.js imports.
  */
 
 import { fetchWithRetry } from "../util/http.js";
@@ -41,36 +24,15 @@ const CONCURRENCY = 10;
 const cache = new Map();
 
 /**
- * Extracts a non-negative integer download count from an api.npmjs.org entry.
- *
- * Both the bulk (`{ downloads }`) and point (`{ downloads, package }`) responses
- * expose the count on a `downloads` field. Returns null when the entry is
- * missing (a package with no download record yet), null (bulk miss), or carries
- * a non-finite / negative value. Mirrors the null-means-unavailable convention
- * used by the Rust and Python download paths so the shared formatter renders a
- * dash.
- *
- * @param {{ downloads?: number }|null|undefined} entry - one download record
- * @returns {number|null}
+ * Reads the count of one download record.
+ * @param {{ downloads?: number }|null|undefined} entry
+ * @returns {number|null} null when there is no valid count
  */
 function getDownloadCount(entry) {
   if (!entry || typeof entry !== "object") return null;
   const value = entry.downloads;
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
   return Math.floor(value);
-}
-
-/**
- * Encodes a package name for use as a path segment on the downloads API.
- * `encodeURIComponent` handles both plain names (unchanged) and scoped names
- * (@scope/name → %40scope%2Fname), both of which api.npmjs.org accepts. It also
- * percent-encodes any comma, so encoded names are safe to join for bulk calls
- * without a stray separator being mistaken for a delimiter.
- * @param {string} name
- * @returns {string}
- */
-function encodeStatsName(name) {
-  return encodeURIComponent(name);
 }
 
 /**
@@ -87,17 +49,9 @@ function chunk(arr, size) {
 }
 
 /**
- * Fetches last-month download counts for a set of npm package names.
- *
- * Names are deduplicated case-insensitively. Only unscoped names are fetched, in
- * bulk (up to BULK_CHUNK per request). Scoped names (@scope/name) are not fetched
- * — the bulk endpoint rejects them and there is no bulk alternative — so they are
- * recorded as null (a dash). Results are cached by lowercased name across calls
- * within one run. Any name whose count cannot be determined maps to null.
- *
- * @param {string[]} names - npm package names (scoped or plain)
- * @param {{ baseUrl?: string }} [opts]
- * @param {string} [opts.baseUrl] - override the downloads API base (tests only)
+ * Fetches last-month download counts. Counts are cached for the whole run.
+ * @param {string[]} names - npm package names, in any case, duplicates allowed
+ * @param {{ baseUrl?: string }} [opts] - baseUrl is for tests only
  * @returns {Promise<Map<string, number|null>>} lowercased name → count or null
  */
 async function fetchDownloadCounts(names, { baseUrl = STATS_BASE } = {}) {
@@ -132,9 +86,6 @@ async function fetchDownloadCounts(names, { baseUrl = STATS_BASE } = {}) {
     out.set(key, value);
   }
 
-  // Scoped packages cannot be looked up in bulk (npm rejects them) and per-package
-  // lookups rate-limit on large trees, so they are recorded as null without a
-  // network call. Everything else goes through the bulk endpoint.
   const unscoped = [];
   for (const [key, original] of toFetch) {
     if (original.startsWith("@")) record(key, null);
@@ -149,7 +100,7 @@ async function fetchDownloadCounts(names, { baseUrl = STATS_BASE } = {}) {
   for (const batch of chunk(unscoped, BULK_CHUNK)) {
     tasks.push(
       (async () => {
-        const path = batch.map(([, original]) => encodeStatsName(original)).join(",");
+        const path = batch.map(([, original]) => encodeURIComponent(original)).join(",");
         await semaphore.acquire();
         let data;
         try {

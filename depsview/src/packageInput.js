@@ -9,13 +9,13 @@ import { hideCredentials } from "./python/parserCore.js";
 
 /**
  * Parses a raw npm package identifier into { name, version }.
- * Handles scoped packages (e.g. "@babel/core") by skipping the leading "@" when
- * searching for the version separator.
+ * Also reads Rust crates, which are written the same way (e.g. "clap@^4.5"). The leading
+ * "@" of a scoped package (e.g. "@babel/core") does not start a version.
  * Returns version 'latest' when no version is specified.
  * @param {string} input - trimmed user input, e.g. "eslint", "eslint@8", "@babel/core@7.24"
  * @returns {{ name: string, version: string }}
  */
-function parseNpm(input) {
+function parseNpmOrRust(input) {
   const searchFrom = input.startsWith("@") ? 1 : 0;
   const atIdx = input.indexOf("@", searchFrom);
   if (atIdx === -1) return { name: input, version: "latest" };
@@ -74,24 +74,7 @@ function parseGo(input) {
 }
 
 /**
- * Parses a raw Rust crate identifier into { name, version }.
- * The version requirement is separated from the crate name by "@" (e.g.
- * "tokio@1.35", "clap@^4"). The version part may be any Cargo version
- * requirement, which the resolver interprets with Cargo SemVer rules.
- * Returns version 'latest' when no version is specified.
- * @param {string} input - trimmed user input, e.g. "serde", "tokio@1", "clap@^4.5"
- * @returns {{ name: string, version: string }}
- */
-function parseRust(input) {
-  const atIdx = input.indexOf("@");
-  if (atIdx === -1) return { name: input, version: "latest" };
-  const version = input.slice(atIdx + 1);
-  return { name: input.slice(0, atIdx), version: version || "latest" };
-}
-
-/**
  * Parses a raw user-supplied package identifier into { name, version } for the given ecosystem.
- * Delegates to the ecosystem-specific parser (parseNpm, parsePython, parseGo, parseRust).
  *
  * For npm, go, and rust, version is 'latest' when not specified.
  * For python, version is null when no PEP 440 specifier is present (resolves to latest stable).
@@ -102,8 +85,7 @@ function parseRust(input) {
  */
 export function parsePackageInput(raw, ecosystem) {
   const input = raw.trim();
-  if (ecosystem === "npm") return parseNpm(input);
   if (ecosystem === "go") return parseGo(input);
-  if (ecosystem === "rust") return parseRust(input);
-  return parsePython(input);
+  if (ecosystem === "python") return parsePython(input);
+  return parseNpmOrRust(input);
 }

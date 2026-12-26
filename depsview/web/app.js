@@ -15,8 +15,14 @@
 
 import { createPathFinder, graphFromResults, packageId } from "./src/util/dependencyPaths.js";
 import { groupByDomain } from "./src/output/nonStandardSources.js";
-import { NPM_LOCK_FILENAMES } from "./src/npm/lockFilenames.js";
-import { PYTHON_FILENAMES } from "./src/python/filenames.js";
+import {
+  ECOSYSTEM_ORDER,
+  NPM_LOCK_FILENAMES,
+  PURL_TYPE,
+  detectEcosystems,
+  downloadsLabel,
+} from "./src/ecosystems.js";
+import { skippedNote, summaryText } from "./src/util/summary.js";
 
 /**
  * Loads a lazy local ES module and converts browser chunk-fetch failures
@@ -64,9 +70,6 @@ export function safePackageLink(rawLink, fallbackName) {
   return fallbackName ? `https://pypi.org/project/${encodeURIComponent(fallbackName)}/` : "#";
 }
 
-/** Fixed rendering order for ecosystem sections. */
-export const ECOSYSTEM_ORDER = ["npm", "python", "go", "rust"];
-
 /**
  * One-click example presets shown below the input so first-time visitors can
  * inspect a live dependency tree without hunting for a repo or lock file.
@@ -107,20 +110,6 @@ export function getExamplePreset(id) {
   const preset = Object.hasOwn(EXAMPLE_PRESETS, id) ? EXAMPLE_PRESETS[id] : null;
   return preset ? { ...preset } : null;
 }
-
-/**
- * Maps the internal ecosystem identifier to the PURL type used for deps.dev lookups.
- * Go modules use 'golang', Python packages use 'pypi', Rust crates use 'cargo'.
- */
-const ECOSYSTEM_PURL_TYPE = { npm: "npm", python: "pypi", go: "golang", rust: "cargo" };
-
-/** Maps a deps.dev label colour band to an existing CSS colour class (shared/style.css). */
-const DEPSDEV_CLASS = {
-  red: "score-bad",
-  orange: "age-orange",
-  yellow: "score-warn",
-  green: "score-good",
-};
 
 /** Most lines kept in the progress log. */
 const MAX_PROGRESS_LINES = 200;
@@ -185,6 +174,18 @@ export function formatDaysAgo(dateStr, fallback) {
 }
 
 /**
+ * Returns the CSS class for a date cell: new up to 3 days, orange up to 7, fresh up to 30.
+ * @param {string|null|undefined} dateStr
+ * @returns {string} empty for older or unknown dates
+ */
+function ageClass(dateStr) {
+  const days = daysSince(dateStr);
+  if (days <= 3) return "age-new";
+  if (days <= 7) return "age-orange";
+  return days <= 30 ? "age-fresh" : "";
+}
+
+/**
  * Compares two release-date strings so that newer dates come first and
  * missing/"unknown" dates come last. Used as a tie-breaker.
  * Examples: ("2024-05-01", "2023-01-01") → negative; (null, "2023-01-01") → positive.
@@ -215,103 +216,26 @@ function compareReleaseDateDesc(a, b) {
  */
 export function sortResultsBy(resultsMap, column, direction) {
   const sign = direction === "asc" ? 1 : -1;
-  const isDate = column === "releaseDate" || column === "firstReleaseDate";
-  const isNum =
-    column === "releaseCount" ||
-    column === "downloadsLastMonth" ||
-    column === "depsDevSeverity";
+  const isText = column === "name" || column === "version";
+  const valueOf = (row) => {
+    if (isText) return String(row[column] ?? "");
+    return row[column] === "unknown" ? null : (row[column] ?? null);
+  };
 
   return [...resultsMap.values()].sort((a, b) => {
-    const aVal = a[column] ?? (isDate ? "unknown" : null);
-    const bVal = b[column] ?? (isDate ? "unknown" : null);
-
-    if (isDate) {
-      const aUnk = aVal === "unknown";
-      const bUnk = bVal === "unknown";
-      if (aUnk && bUnk) return a.name.localeCompare(b.name);
-      if (aUnk) return 1;
-      if (bUnk) return -1;
-      const cmp = aVal.localeCompare(bVal);
-      return cmp !== 0 ? sign * cmp : a.name.localeCompare(b.name);
-    }
-
-    if (isNum) {
-      const aNull = aVal == null;
-      const bNull = bVal == null;
-      if (aNull && bNull) return a.name.localeCompare(b.name);
-      if (aNull) return 1;
-      if (bNull) return -1;
-      const cmp = aVal - bVal;
+    const aVal = valueOf(a);
+    const bVal = valueOf(b);
+    if ((aVal === null) !== (bVal === null)) return aVal === null ? 1 : -1;
+    if (aVal !== null) {
+      const cmp = typeof aVal === "string" ? aVal.localeCompare(bVal) : aVal - bVal;
       if (cmp !== 0) return sign * cmp;
-      // deps.dev severity ties: newest release first (regardless of direction),
-      // unknown dates last, then name.
       if (column === "depsDevSeverity") {
         const byRelease = compareReleaseDateDesc(a.releaseDate, b.releaseDate);
         if (byRelease !== 0) return byRelease;
       }
-      return a.name.localeCompare(b.name);
     }
-
-    const cmp = String(aVal ?? "").localeCompare(String(bVal ?? ""));
-    return cmp !== 0 ? sign * cmp : 0;
+    return isText ? 0 : a.name.localeCompare(b.name);
   });
-}
-
-/**
- * Sorts a Map of resolved dependency results by release date, newest first.
- * "unknown" dates sink to the bottom, sorted alphabetically among themselves.
- * Does not mutate the input Map.
- * @param {Map<string, object>} resultsMap
- * @returns {Array<object>}
- */
-export function sortResults(resultsMap) {
-  return sortResultsBy(resultsMap, "releaseDate", "desc");
-}
-
-/**
- * Flattens the successfully resolved packages of every settled ecosystem entry into
- * the `{ name, version, ecosystem }` list expected by the deps.dev
- * client (`ecosystem` is the PURL type). Failed sections, unknown ecosystems and
- * packages with a resolution error are skipped. Does not mutate the input.
- *
- * Example:
- *   collectEnrichmentPackages([
- *     { ok: true, section: { ecosystem: "go", results: new Map([["x", { name: "github.com/a/b", version: "v1.0.0" }]]) } },
- *     { ok: false, ecosystem: "npm", error: "boom" },
- *   ])
- *   → [{ name: "github.com/a/b", version: "v1.0.0", ecosystem: "golang" }]
- *
- * @param {Array<{ ok: boolean, section?: { ecosystem: string, results: Map<string, object> } }>} settled
- * @returns {Array<{ name: string, version: string, ecosystem: 'npm'|'pypi'|'golang'|'cargo' }>}
- */
-export function collectEnrichmentPackages(settled) {
-  const all = [];
-  for (const entry of settled) {
-    if (!entry.ok) continue;
-    const purlType = ECOSYSTEM_PURL_TYPE[entry.section.ecosystem];
-    if (!purlType) continue;
-    for (const pkg of entry.section.results.values()) {
-      if (!pkg.error) all.push({ name: pkg.name, version: pkg.version, ecosystem: purlType });
-    }
-  }
-  return all;
-}
-
-/**
- * Returns the set of ecosystems whose dependency files appear in a directory listing.
- * @param {Array<{ name: string, type: string }>} listing
- * @returns {Set<'npm'|'python'|'go'|'rust'>}
- */
-export function detectEcosystems(listing) {
-  const names = new Set(listing.map((e) => e.name));
-  const found = new Set();
-  if ([...NPM_LOCK_FILENAMES].some((f) => names.has(f)) || names.has("package.json"))
-    found.add("npm");
-  if (names.has("go.sum") || names.has("go.mod")) found.add("go");
-  if (names.has("Cargo.lock") || names.has("Cargo.toml")) found.add("rust");
-  if (PYTHON_FILENAMES.some((f) => names.has(f)))
-    found.add("python");
-  return found;
 }
 
 /**
@@ -320,24 +244,8 @@ export function detectEcosystems(listing) {
  * @returns {'npm'|'python'|'go'|'rust'|null} null when the name is not a known dependency file
  */
 export function ecosystemForFilename(filename) {
-  const [ecosystem = null] = detectEcosystems([{ name: filename, type: "file" }]);
+  const [ecosystem = null] = detectEcosystems((name) => name === filename);
   return ecosystem;
-}
-
-/**
- * Legacy single-ecosystem detection retained for backwards compatibility with
- * older tests. Returns the first detected ecosystem in priority order
- * (npm → go → python) or null when none are found.
- * @param {Array<{ name: string, type: string }>} listing
- * @returns {'npm'|'go'|'python'|null}
- */
-export function detectEcosystem(listing) {
-  const set = detectEcosystems(listing);
-  if (set.has("npm")) return "npm";
-  if (set.has("go")) return "go";
-  if (set.has("rust")) return "rust";
-  if (set.has("python")) return "python";
-  return null;
 }
 
 // ── DOM helpers ───────────────────────────────────────────────────────────────
@@ -528,13 +436,12 @@ function enablePathRows(tbody, packagesByRow, pathFinder) {
  * @param {'npm'|'python'|'go'|'rust'} cfg.ecosystem
  * @param {boolean}     cfg.showHeader        - render as a collapsible <details> with a name+count summary
  * @param {Array<object>} cfg.sorted          - already-sorted rows from sortResultsBy
- * @param {number}      cfg.directCount       - 0 when unknown (lock-file resolution)
+ * @param {number}      cfg.directCount       - 0 when unknown
  * @param {string|null} cfg.source            - dependency file name
  * @param {string|null} cfg.note              - informational note (e.g. pnpm-lock v9)
  * @param {boolean}     [cfg.hasNonStandard]  - when true, skipped packages are listed below the table
  * @param {string|null} cfg.sortCol           - current sort column for sort indicators
  * @param {string|null} cfg.sortDir           - 'asc' or 'desc'
- * @param {boolean}     [cfg.showDownloads]    - when true, render a downloads column (label depends on ecosystem)
  * @param {boolean}     [cfg.showDepsDev]      - when true, render the deps.dev label column and, if any
  *                                               package is malicious or pulled, a red banner above the table
  * @param {object|null}  [cfg.pathFinder]      - from createPathFinder; when set, rows open to show paths
@@ -542,44 +449,29 @@ function enablePathRows(tbody, packagesByRow, pathFinder) {
  */
 function renderSection(container, cfg) {
   const total = cfg.sorted.length;
-  let summaryText;
-  if (cfg.directCount > 0) {
-    const transitiveCount = total - cfg.directCount;
-    summaryText = `${total} package${total !== 1 ? "s" : ""} total (${cfg.directCount} direct, ${transitiveCount} transitive)`;
-  } else {
-    summaryText = `${total} package${total !== 1 ? "s" : ""} total`;
-  }
+  const summary = document.createElement(cfg.showHeader ? "span" : "p");
+  summary.className = "summary";
+  summary.textContent = summaryText(total, cfg.directCount || null);
 
   let sectionEl;
   if (cfg.showHeader) {
-    // A <details> element so each ecosystem section can be collapsed
-    // independently — the summary line (name + package count) stays visible
-    // when collapsed, everything else is hidden natively by the browser.
     sectionEl = document.createElement("details");
     sectionEl.className = "result-section eco-section";
     sectionEl.open = true;
-    sectionEl.dataset.ecosystem = cfg.ecosystem;
 
     const summaryEl = document.createElement("summary");
     summaryEl.className = "eco-summary";
     const titleEl = document.createElement("span");
     titleEl.className = "section-title";
     titleEl.textContent = cfg.ecosystem;
-    const summary = document.createElement("span");
-    summary.className = "summary";
-    summary.textContent = summaryText;
     summaryEl.append(titleEl, summary);
     sectionEl.appendChild(summaryEl);
   } else {
     sectionEl = document.createElement("section");
     sectionEl.className = "result-section";
-    sectionEl.dataset.ecosystem = cfg.ecosystem;
-
-    const summary = document.createElement("p");
-    summary.className = "summary";
-    summary.textContent = summaryText;
     sectionEl.appendChild(summary);
   }
+  sectionEl.dataset.ecosystem = cfg.ecosystem;
 
   if (cfg.source) {
     const sourceEl = document.createElement("p");
@@ -588,12 +480,7 @@ function renderSection(container, cfg) {
     sectionEl.appendChild(sourceEl);
   }
 
-  for (const noteText of [
-    cfg.note,
-    cfg.privateCount > 0
-      ? `${cfg.privateCount} private package${cfg.privateCount === 1 ? "" : "s"} skipped (not on public registry).`
-      : null,
-  ].filter(Boolean)) {
+  for (const noteText of [cfg.note, skippedNote(cfg.privateCount)].filter(Boolean)) {
     const noteEl = document.createElement("p");
     noteEl.className = "note note-warning";
     noteEl.textContent = noteText;
@@ -640,11 +527,8 @@ function renderSection(container, cfg) {
   ];
   if (showFirst) COL_DEFS.push(["First Release", "firstReleaseDate"]);
   COL_DEFS.push(["Releases", "releaseCount"]);
-  if (cfg.showDownloads)
-    COL_DEFS.push([
-      cfg.ecosystem === "rust" ? "Downloads (90d)" : "Downloads/mo",
-      "downloadsLastMonth",
-    ]);
+  const downloads = downloadsLabel(cfg.ecosystem);
+  if (downloads) COL_DEFS.push([downloads, "downloadsLastMonth"]);
   if (cfg.showDepsDev) COL_DEFS.push(["deps.dev", "depsDevSeverity"]);
 
   for (const [label, col] of COL_DEFS) {
@@ -684,24 +568,14 @@ function renderSection(container, cfg) {
 
     addCell(tr, pkg.version).className = "version";
 
-    const relCell = addCell(tr, formatDaysAgo(pkg.releaseDate, "unknown"));
-    if (pkg.releaseDate) relCell.title = pkg.releaseDate;
-    const relAge = daysSince(pkg.releaseDate);
-    if (relAge <= 3) relCell.className = "age-new";
-    else if (relAge <= 7) relCell.className = "age-orange";
-    else if (relAge <= 30) relCell.className = "age-fresh";
-
-    if (showFirst) {
-      const firstCell = addCell(tr, formatDaysAgo(pkg.firstReleaseDate, "unknown"));
-      if (pkg.firstReleaseDate) firstCell.title = pkg.firstReleaseDate;
-      const firstAge = daysSince(pkg.firstReleaseDate);
-      if (firstAge <= 3) firstCell.className = "age-new";
-      else if (firstAge <= 7) firstCell.className = "age-orange";
-      else if (firstAge <= 30) firstCell.className = "age-fresh";
+    for (const date of showFirst ? [pkg.releaseDate, pkg.firstReleaseDate] : [pkg.releaseDate]) {
+      const dateCell = addCell(tr, formatDaysAgo(date, "unknown"));
+      if (date) dateCell.title = date;
+      dateCell.className = ageClass(date);
     }
 
     addCell(tr, formatNumber(pkg.releaseCount ?? 0));
-    if (cfg.showDownloads) addCell(tr, formatNumber(pkg.downloadsLastMonth));
+    if (downloads) addCell(tr, formatNumber(pkg.downloadsLastMonth));
     if (cfg.showDepsDev && cfg.depsDevSignals) {
       // Label text, tooltip and link are set via DOM properties only — the tooltip
       // carries registry-controlled text (deprecation reasons, alternative names).
@@ -717,7 +591,7 @@ function renderSection(container, cfg) {
         ddLink.target = "_blank";
         ddLink.rel = "noopener noreferrer";
         ddLink.textContent = text;
-        ddLink.className = DEPSDEV_CLASS[dd.color] ?? "";
+        ddLink.className = cfg.depsDevSignals.DEPSDEV_CLASS[dd.color] ?? "";
         ddCell.appendChild(ddLink);
       } else {
         ddCell.textContent = text;
@@ -871,98 +745,66 @@ function showWarningDialog(warning) {
 
 // ── Per-ecosystem parse + resolve (browser side) ──────────────────────────────
 
+/** Loads the module that looks up the packages of an ecosystem. */
+const RESOLVERS = {
+  npm: () => import("./src/npm/depResolver.js"),
+  python: () => import("./src/python/depResolver.js"),
+  go: () => import("./src/go/depResolver.js"),
+  rust: () => import("./src/rust/depResolver.js"),
+};
+
 /**
- * Runs the parse → resolve pipeline for one ecosystem.
- * Supports three modes:
- *   - GitHub mode (default): parses dependency files from a GitHub ref.
- *   - Package mode (opts.packageInputs set): skips GitHub I/O and resolves one
- *     or more packages by name using entries from parseMultiPackageInput.
- *   - Pasted-text mode (opts.pastedSection set): skips GitHub I/O and uses a
- *     precomputed { deps, source, note, warning, privateCount, privatePkgs,
- *     dangerousDeps } produced by parsePastedDependencies.
- *
- * Returns the section's data needed to render it: deps, resolved results,
- * direct dep names, source filename, and any note.
- *
+ * Reads the dependencies of one ecosystem from the chosen input.
  * @param {'npm'|'python'|'go'|'rust'} ecosystem
  * @param {object|null} githubRef
- * @param {{ includeTests: boolean, onProgress: (msg: string) => void, packageInputs?: Array<{ name: string, version: string|null }>, skippedPkgs?: Array<{ name: string, url: string }>, pastedSection?: object }} opts
- * @returns {Promise<object>}
+ * @param {object} opts - see resolveEcosystem
+ * @returns {Promise<object>} see "Parser contract" in CLAUDE.md
+ */
+async function readDependencies(ecosystem, githubRef, opts) {
+  const { includeTests, packageInputs, skippedPkgs, pastedSection } = opts;
+  if (pastedSection) return pastedSection;
+  if (packageInputs) {
+    const deps = packageInputs.map(({ name, version, extras }) =>
+      ecosystem === "go"
+        ? { name, version }
+        : { name, versionSpec: version, ...(extras && { extras }) },
+    );
+    const skipped = { privatePkgs: skippedPkgs, privateCount: skippedPkgs.length };
+    return { deps, source: "package search", ...skipped };
+  }
+  const github = await importLocal(() => import("./src/github/parser.js"));
+  const read = {
+    npm: github.parseGithubNpmDependencies,
+    python: github.parseGithubDependencies,
+    go: github.parseGithubGoDependencies,
+    rust: github.parseGithubRustDependencies,
+  }[ecosystem];
+  return read(githubRef, { includeTests });
+}
+
+/**
+ * Reads the dependencies of one ecosystem and looks them up.
+ *
+ * @param {'npm'|'python'|'go'|'rust'} ecosystem
+ * @param {object|null} githubRef - null for a package search and pasted text
+ * @param {object} opts
+ * @param {boolean} opts.includeTests
+ * @param {(msg: string) => void} opts.onProgress
+ * @param {Array<{ name: string, version: string|null }>|null} opts.packageInputs - package search
+ * @param {Array<{ name: string, url: string }>} opts.skippedPkgs - private packages of the search
+ * @param {object|null} opts.pastedSection - from parsePastedDependencies
+ * @returns {Promise<object>} what renderSection needs
+ * @throws {Error} also when the user does not want the packages to be looked up
  */
 async function resolveEcosystem(ecosystem, githubRef, opts) {
-  const {
-    includeTests,
-    onProgress,
-    packageInputs,
-    skippedPkgs = [],
-    pastedSection,
-  } = opts;
-
-  let deps,
-    source,
-    note = null,
-    warning = null,
-    privateCount = 0,
-    privatePkgs = [],
-    dangerousDeps = [],
-    graph = null;
-  if (pastedSection) {
-    ({ deps, source, note, warning, privateCount, privatePkgs, dangerousDeps, graph } =
-      pastedSection);
-    if (warning) {
-      const confirmed = await showWarningDialog(warning);
-      if (!confirmed) return null;
-    }
-    if (privateCount > 0)
-      onProgress(
-        `[${ecosystem}] Skipped ${privateCount} private package${privateCount === 1 ? "" : "s"} (not on public registry).\n`,
-      );
-  } else if (packageInputs) {
-    source = "package search";
-    privatePkgs = skippedPkgs;
-    privateCount = skippedPkgs.length;
-    deps = packageInputs.map((p) =>
-      ecosystem === "go"
-        ? { name: p.name, version: p.version }
-        : { name: p.name, versionSpec: p.version, ...(p.extras && { extras: p.extras }) },
-    );
-  } else if (ecosystem === "npm") {
-    const { parseGithubNpmDependencies } = await importLocal(() => import("./src/github/parser.js"));
-    ({ deps, source, note, warning, privateCount, privatePkgs, dangerousDeps, graph } =
-      await parseGithubNpmDependencies(githubRef, { includeTests }));
-    if (warning) {
-      const confirmed = await showWarningDialog(warning);
-      if (!confirmed) return null;
-    }
-    if (privateCount > 0)
-      onProgress(
-        `[npm] Skipped ${privateCount} private package${privateCount === 1 ? "" : "s"} (not on public registry).\n`,
-      );
-  } else if (ecosystem === "go") {
-    const { parseGithubGoDependencies } = await importLocal(() => import("./src/github/parser.js"));
-    ({ deps, source, note, privateCount, privatePkgs, dangerousDeps } =
-      await parseGithubGoDependencies(githubRef));
-    if (privateCount > 0)
-      onProgress(
-        `[go] Skipped ${privateCount} private module${privateCount === 1 ? "" : "s"} (not on public module proxy).\n`,
-      );
-  } else if (ecosystem === "rust") {
-    const { parseGithubRustDependencies } = await importLocal(() => import("./src/github/parser.js"));
-    ({ deps, source, privateCount, privatePkgs, dangerousDeps, graph } =
-      await parseGithubRustDependencies(githubRef));
-    if (privateCount > 0)
-      onProgress(
-        `[rust] Skipped ${privateCount} private crate${privateCount === 1 ? "" : "s"} (not on crates.io).\n`,
-      );
-  } else {
-    const { parseGithubDependencies } = await importLocal(() => import("./src/github/parser.js"));
-    ({ deps, source, note, privateCount, privatePkgs, dangerousDeps } =
-      await parseGithubDependencies(githubRef, { includeTests }));
-    if (privateCount > 0)
-      onProgress(
-        `[python] Skipped ${privateCount} private package${privateCount === 1 ? "" : "s"} (not on PyPI).\n`,
-      );
+  const { onProgress } = opts;
+  const parsed = await readDependencies(ecosystem, githubRef, opts);
+  const { deps, source, warning, privateCount = 0, privatePkgs = [], dangerousDeps = [] } = parsed;
+  let { note = null, graph = null } = parsed;
+  if (warning && !(await showWarningDialog(warning))) {
+    throw new Error("Not checked: looking up these packages was cancelled.");
   }
+  if (privateCount > 0) onProgress(`[${ecosystem}] ${skippedNote(privateCount)}\n`);
 
   const isLockFile =
     NPM_LOCK_FILENAMES.has(source) || source === "go.sum" || source === "Cargo.lock";
@@ -972,38 +814,21 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
     `[${ecosystem}] Found ${deps.length} ${isInstalledList ? "installed" : "direct"} dep${deps.length === 1 ? "" : "s"} in ${source}. Resolving…\n`,
   );
 
-  let results;
-  let linkGoModules = null;
-  if (ecosystem === "npm") {
-    const { resolveDependencies: resolveNpm } = await importLocal(() => import("./src/npm/depResolver.js"));
-    results = await resolveNpm(deps, { onProgress: (msg) => onProgress(`[npm] ${msg}\n`) });
-  } else if (ecosystem === "go") {
-    const [{ resolveDependencies: resolveGo }, goGraphMod] = await Promise.all([
-      importLocal(() => import("./src/go/depResolver.js")),
-      importLocal(() => import("./src/go/moduleGraph.js")),
-    ]);
-    linkGoModules = goGraphMod.linkGoModules;
-    results = await resolveGo(deps, {
-      onProgress: (msg) => onProgress(`[go] ${msg}\n`),
-      // go.mod / go.sum already list the modules to show; only package search expands them.
-      followTransitive: source === "package search",
-      withRequirements: true,
-    });
-  } else if (ecosystem === "rust") {
-    const { resolveDependencies: resolveRust } = await importLocal(() => import("./src/rust/depResolver.js"));
-    results = await resolveRust(deps, { onProgress: (msg) => onProgress(`[rust] ${msg}\n`) });
-  } else {
-    const { resolveDependencies } = await importLocal(() => import("./src/python/depResolver.js"));
-    results = await resolveDependencies(deps, {
-      onProgress: (msg) => onProgress(`[python] ${msg}\n`),
-      heldBack: [...dangerousDeps, ...privatePkgs].map((d) => d.name),
-    });
-  }
+  const { resolveDependencies } = await importLocal(RESOLVERS[ecosystem]);
+  const results = await resolveDependencies(deps, {
+    onProgress: (msg) => onProgress(`[${ecosystem}] ${msg}\n`),
+    // Python only
+    heldBack: [...dangerousDeps, ...privatePkgs].map((d) => d.name),
+    // Go only: go.mod and go.sum already list the modules to show
+    followTransitive: source === "package search",
+    withRequirements: true,
+  });
 
   // Lock files bring their own graph, or null when the links cannot be read. Otherwise the
   // resolver reports the links and which packages are direct. The direct count is 0 when
   // the source does not tell, as for a go.sum without its go.mod.
   if (ecosystem === "go") {
+    const { linkGoModules } = await importLocal(() => import("./src/go/moduleGraph.js"));
     const knowsDirect = source !== "go.sum" || deps.some((d) => d.indirect !== undefined);
     const modules = [...results.values()];
     const requirements = new Map(
@@ -1017,8 +842,8 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
       note = [note, unreadNote].filter(Boolean).join(" ");
     }
     if (privateCount > 0) {
-      const skippedNote = "Paths through skipped modules are not shown.";
-      note = [note, skippedNote].filter(Boolean).join(" ");
+      const pathsNote = "Paths through skipped modules are not shown.";
+      note = [note, pathsNote].filter(Boolean).join(" ");
     }
   } else if (!isLockFile) {
     graph = graphFromResults(results);
@@ -1033,7 +858,6 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
 
   return {
     ecosystem,
-    deps,
     results,
     directCount,
     source,
@@ -1317,98 +1141,51 @@ if (typeof document !== "undefined") {
     showOutput();
 
     try {
-      let ecosystems;
+      let ecosystems = new Set([ecosystemFilter]);
       let githubRef = null;
       let packageInputs = null;
       let skippedPkgs = [];
       let pastedSection = null;
 
       if (inputSource === "paste") {
-        // Pasted-text mode: detect the format within the selected ecosystem
-        // and parse it directly — no GitHub/network I/O for the file itself.
         const rawText = pasteInput.value.trim();
-        if (!rawText) {
-          showError("Paste some dependency-file content.");
-          setSubmitting(false);
-          return;
-        }
-
-        let parsed;
-        try {
-          const { parsePastedDependencies } = await importLocal(() =>
-            import("./src/pastedDepsParser.js"),
-          );
-          parsed = await parsePastedDependencies(rawText, ecosystemFilter, { includeTests });
-        } catch (err) {
-          showError(err.message);
-          setSubmitting(false);
-          return;
-        }
-        ecosystems = new Set([ecosystemFilter]);
-        pastedSection = parsed;
-        appendProgress(`Pasted content detected as ${parsed.source}. Resolving…\n`);
-      } else if (ecosystemFilter === "all") {
-        // GitHub repo mode: analyse all ecosystems detected in the repository.
-        const url = urlInput.value.trim();
-        if (!url) {
-          showError("Enter a GitHub repository URL.");
-          setSubmitting(false);
-          return;
-        }
-
-        const [{ parseGithubUrl }, { listDirectory, setGithubToken }] = await Promise.all([
-          importLocal(() => import("./src/github/url.js")),
-          importLocal(() => import("./src/github/client.js")),
-        ]);
-        setGithubToken(token || null);
-
-        try {
-          githubRef = parseGithubUrl(url);
-        } catch (err) {
-          showError(err.message);
-          setSubmitting(false);
-          return;
-        }
-
-        appendProgress("Detecting ecosystems…\n");
-        const listing = await listDirectory(
-          githubRef.owner,
-          githubRef.repo,
-          githubRef.subpath,
-          githubRef.ref,
+        if (!rawText) throw new Error("Paste some dependency-file content.");
+        const { parsePastedDependencies } = await importLocal(() =>
+          import("./src/pastedDepsParser.js"),
         );
-        ecosystems = detectEcosystems(listing ?? []);
-        // Fall back to 'python' so the depth-2 traversal still gets a chance
-        // (covers HA-style nested manifest.json layouts).
-        if (ecosystems.size === 0) ecosystems = new Set(["python"]);
-        const detectedOrdered = ECOSYSTEM_ORDER.filter((eco) => ecosystems.has(eco));
-        appendProgress(`Detected: ${detectedOrdered.join(", ")}. Resolving…\n`);
+        pastedSection = await parsePastedDependencies(rawText, ecosystemFilter, { includeTests });
+        appendProgress(`Pasted content detected as ${pastedSection.source}. Resolving…\n`);
       } else {
-        const rawText = pkgInput.value.trim();
+        const isAll = ecosystemFilter === "all";
+        const rawText = (isAll ? urlInput : pkgInput).value.trim();
         if (!rawText) {
-          showError("Enter at least one package name or a GitHub URL.");
-          setSubmitting(false);
-          return;
+          throw new Error(
+            isAll
+              ? "Enter a GitHub repository URL."
+              : "Enter at least one package name or a GitHub URL.",
+          );
         }
 
-        if (/^https?:\/\//i.test(rawText)) {
-          // GitHub repo mode with a specific ecosystem filter.
-          const [{ parseGithubUrl }, { setGithubToken }] = await Promise.all([
+        if (isAll || /^https?:\/\//i.test(rawText)) {
+          const [{ parseGithubUrl }, { listDirectory, setGithubToken }] = await Promise.all([
             importLocal(() => import("./src/github/url.js")),
             importLocal(() => import("./src/github/client.js")),
           ]);
           setGithubToken(token || null);
-          try {
-            githubRef = parseGithubUrl(rawText);
-          } catch (err) {
-            showError(err.message);
-            setSubmitting(false);
-            return;
+          githubRef = parseGithubUrl(rawText);
+          if (isAll) {
+            appendProgress("Detecting ecosystems…\n");
+            const { owner, repo, subpath, ref } = githubRef;
+            const listing = (await listDirectory(owner, repo, subpath, ref)) ?? [];
+            ecosystems = detectEcosystems((name) => listing.some((entry) => entry.name === name));
+            // Python files are also searched in subfolders.
+            if (ecosystems.size === 0) ecosystems = new Set(["python"]);
+            const detected = ECOSYSTEM_ORDER.filter((eco) => ecosystems.has(eco));
+            appendProgress(`Detected: ${detected.join(", ")}. Resolving…\n`);
+          } else {
+            appendProgress(`Using: ${ecosystemFilter}. Resolving…\n`);
           }
-          ecosystems = new Set([ecosystemFilter]);
-          appendProgress(`Using: ${ecosystemFilter}. Resolving…\n`);
         } else {
-          // Package search mode: one or more package names.
           const { parseMultiPackageInput, parseGoPackageSearch } = await importLocal(() =>
             import("./src/multiPackageParser.js"),
           );
@@ -1419,11 +1196,8 @@ if (typeof document !== "undefined") {
             packageInputs = parseMultiPackageInput(rawText, ecosystemFilter);
           }
           if (packageInputs.length === 0 && skippedPkgs.length === 0) {
-            showError("Enter at least one package name.");
-            setSubmitting(false);
-            return;
+            throw new Error("Enter at least one package name.");
           }
-          ecosystems = new Set([ecosystemFilter]);
           const names = packageInputs.map((p) => p.name).join(", ");
           appendProgress(
             `Resolving ${packageInputs.length} ${ecosystemFilter} package${packageInputs.length === 1 ? "" : "s"}: ${names}…\n`,
@@ -1435,20 +1209,20 @@ if (typeof document !== "undefined") {
 
       // Parse + resolve every ecosystem in parallel. Each section captures its
       // own error so a failure in one does not abort the others.
-      const settled = await Promise.all(
-        ordered.map((eco) =>
-          resolveEcosystem(eco, githubRef, {
-            includeTests,
-            onProgress: appendProgress,
-            packageInputs,
-            skippedPkgs,
-            pastedSection,
-          })
-            .then((section) =>
-              section ? { ok: true, section } : { ok: false, ecosystem: eco, error: null },
-            )
-            .catch((err) => ({ ok: false, ecosystem: eco, error: err.message })),
-        ),
+      const sections = await Promise.all(
+        ordered.map(async (ecosystem) => {
+          try {
+            return await resolveEcosystem(ecosystem, githubRef, {
+              includeTests,
+              onProgress: appendProgress,
+              packageInputs,
+              skippedPkgs,
+              pastedSection,
+            });
+          } catch (err) {
+            return { ecosystem, error: err.message };
+          }
+        }),
       );
 
       progressDiv.hidden = true;
@@ -1456,35 +1230,31 @@ if (typeof document !== "undefined") {
       // deps.dev findings (opt-in, keyless): one batched call for every ecosystem.
       let showDepsDev = false;
       let depsDevSignals = null;
-      if (depsDevActive) {
-        const allPkgs = collectEnrichmentPackages(settled);
+      const anyResolved = sections.some(({ results }) =>
+        [...(results?.values() ?? [])].some((pkg) => !pkg.error),
+      );
+      if (depsDevActive && anyResolved) {
+        const [{ countUnchecked, fetchDepsDevFindings, packagesForDepsDev }, signals, { scoreKey }] =
+          await Promise.all([
+            importLocal(() => import("./src/depsdev/client.js")),
+            importLocal(() => import("./src/depsdev/signals.js")),
+            importLocal(() => import("./src/util/scoreKey.js")),
+          ]);
+        const allPkgs = packagesForDepsDev(sections);
         if (allPkgs.length > 0) {
           appendProgress("Checking packages against deps.dev…\n");
-          progressDiv.hidden = false;
-          const [{ countUnchecked, fetchDepsDevFindings }, signalsMod, { scoreKey }] =
-            await Promise.all([
-              importLocal(() => import("./src/depsdev/client.js")),
-              importLocal(() => import("./src/depsdev/signals.js")),
-              importLocal(() => import("./src/util/scoreKey.js")),
-            ]);
-          depsDevSignals = signalsMod;
+          depsDevSignals = signals;
           const findings = await fetchDepsDevFindings(allPkgs);
           progressDiv.hidden = true;
 
           if (findings.size > 0) {
             showDepsDev = true;
-            for (const entry of settled) {
-              if (!entry.ok) continue;
-              const purlType = ECOSYSTEM_PURL_TYPE[entry.section.ecosystem];
-              if (!purlType) continue;
-              for (const pkg of entry.section.results.values()) {
+            for (const { ecosystem, results } of sections) {
+              for (const pkg of results?.values() ?? []) {
                 if (pkg.error) continue;
-                const dd = signalsMod.classifyFindings(
-                  findings.get(scoreKey(purlType, pkg.name, pkg.version)),
-                  pkg.version,
-                );
-                pkg.depsDev = dd;
-                pkg.depsDevSeverity = dd ? dd.severity : null;
+                const key = scoreKey(PURL_TYPE[ecosystem], pkg.name, pkg.version);
+                pkg.depsDev = signals.classifyFindings(findings.get(key), pkg.version);
+                pkg.depsDevSeverity = pkg.depsDev?.severity ?? null;
               }
             }
           }
@@ -1501,61 +1271,42 @@ if (typeof document !== "undefined") {
       const showHeader = ordered.length >= 2;
 
       // Each section keeps its own sort state in its own closure.
-      for (const entry of settled) {
-        if (!entry.ok) {
-          if (entry.error) renderSectionError(resultsDiv, entry.ecosystem, entry.error, showHeader);
-          else {
-            // entry.error === null means the user cancelled the warning dialog.
-            const message = "Not checked: looking up these packages was cancelled.";
-            renderSectionError(resultsDiv, entry.ecosystem, message, showHeader);
-          }
+      for (const section of sections) {
+        if (!section.results) {
+          renderSectionError(resultsDiv, section.ecosystem, section.error, showHeader);
           continue;
         }
 
-        const section = entry.section;
         // Default sort: deps.dev severity (most severe first) when that column is
         // shown, otherwise newest release first.
         let sortCol = showDepsDev ? "depsDevSeverity" : "releaseDate";
         let sortDir = "desc";
-        // The element rendered last time. Kept as a direct reference because the
-        // section is a <section> (single ecosystem) or a <details> (several), so a
-        // tag-based selector missed the <details> case and stacked duplicate
-        // sections at the bottom on every re-sort.
         let renderedEl = null;
 
         function rerender() {
-          // Tear down the existing section element if it exists, then redraw.
-          // renderSection() always appends at the end of resultsDiv, so without
-          // restoring the original position a re-sort would bump this section
-          // after every ecosystem that hasn't been re-rendered yet.
+          // renderSection() appends at the end, so the section is moved back to its place.
           const prior = renderedEl;
           const priorNextSibling = prior ? prior.nextSibling : null;
           if (prior) prior.remove();
 
-          const sortedRows = sortResultsBy(section.results, sortCol, sortDir);
           const sectionEl = renderSection(resultsDiv, {
             ecosystem: section.ecosystem,
             showHeader,
-            sorted: sortedRows,
+            sorted: sortResultsBy(section.results, sortCol, sortDir),
             directCount: section.directCount,
             source: section.source,
             note: section.note,
-            privateCount: section.privateCount ?? 0,
-            hasNonStandard: Boolean(section.dangerousDeps?.length || section.privatePkgs?.length),
+            privateCount: section.privateCount,
+            hasNonStandard: section.dangerousDeps.length + section.privatePkgs.length > 0,
             sortCol,
             sortDir,
-            showDownloads: section.ecosystem === "rust" || section.ecosystem === "npm",
             showDepsDev,
             depsDevSignals,
             pathFinder: section.pathFinder,
           });
           if (priorNextSibling) resultsDiv.insertBefore(sectionEl, priorNextSibling);
           renderedEl = sectionEl;
-          appendNonStandardSources(
-            sectionEl,
-            section.dangerousDeps ?? [],
-            section.privatePkgs ?? [],
-          );
+          appendNonStandardSources(sectionEl, section.dangerousDeps, section.privatePkgs);
 
           sectionEl.querySelectorAll("th[data-col]").forEach((th) => {
             const col = th.dataset.col;

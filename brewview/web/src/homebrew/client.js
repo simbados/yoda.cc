@@ -6,8 +6,6 @@
  * token set via setGithubToken() to raise the rate limit from 60 to 5 000/hr.
  */
 
-const FORMULA_API = "https://formulae.brew.sh/api/formula";
-
 /** Currently active GitHub personal access token, or null when unauthenticated. */
 let githubToken = null;
 
@@ -19,7 +17,6 @@ let githubToken = null;
 export function setGithubToken(token) {
   githubToken = token ?? null;
 }
-const CASK_API = "https://formulae.brew.sh/api/cask";
 
 /**
  * Encodes a formula or cask name for use in a URL path segment.
@@ -32,17 +29,34 @@ function apiSafeName(name) {
 }
 
 /**
- * Fetches the JSON metadata for a Homebrew formula.
- * Throws an Error with a human-readable message on 404 or any non-OK status.
- * @param {string} name - formula name, e.g. "wget" or "openssl@3"
- * @returns {Promise<object>} raw formula JSON from formulae.brew.sh
+ * Fetches metadata from formulae.brew.sh.
+ * @param {'formula'|'cask'} type
+ * @param {string} name
+ * @returns {Promise<object>} raw JSON
+ * @throws {Error} with a readable message when it does not exist or the request fails
  */
-export async function fetchFormula(name) {
-  const res = await fetch(`${FORMULA_API}/${apiSafeName(name)}.json`);
-  if (res.status === 404) throw new Error(`Formula not found: ${name}`);
-  if (!res.ok) throw new Error(`HTTP ${res.status} fetching formula "${name}"`);
+async function fetchMetadata(type, name) {
+  const res = await fetch(`https://formulae.brew.sh/api/${type}/${apiSafeName(name)}.json`);
+  if (res.status === 404) {
+    throw new Error(`${type === "cask" ? "Cask" : "Formula"} not found: ${name}`);
+  }
+  if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${type} "${name}"`);
   return res.json();
 }
+
+/**
+ * Fetches the metadata of a formula, e.g. "wget" or "openssl@3".
+ * @param {string} name
+ * @returns {Promise<object>} raw JSON
+ */
+export const fetchFormula = (name) => fetchMetadata("formula", name);
+
+/**
+ * Fetches the metadata of a cask, e.g. "firefox".
+ * @param {string} name
+ * @returns {Promise<object>} raw JSON
+ */
+export const fetchCask = (name) => fetchMetadata("cask", name);
 
 /** GitHub login of Homebrew's CI machine account that publishes releases. */
 const BREW_TEST_BOT = "BrewTestBot";
@@ -62,102 +76,30 @@ export class RateLimitError extends Error {
   }
 }
 
-/**
- * Fetches the date a formula was last released by looking up the most recent
- * commit to its Ruby source file made by BrewTestBot.
- *
- * BrewTestBot is Homebrew's CI machine account; it only commits release-related
- * changes (version bumps and bottle publishing), never human style/audit/relabel
- * edits — so its latest commit is a reliable "last released" signal.
- *
- * A commit counts when BrewTestBot is *either* its author or its committer: on
- * some commits it is only the committer (the change was authored by the original
- * PR contributor), on others only the author. The GitHub commits API cannot OR
- * `author` and `committer` server-side, so instead of a filtered query we fetch
- * one page of recent commits and scan it client-side — still a single request.
- *
- * Returns the committer date as an ISO date string (YYYY-MM-DD), or null when the
- * path is missing, the API is unavailable, or no BrewTestBot commit appears in the
- * most recent page (e.g. a niche or recently-renamed formula).
- *
- * Throws a {@link RateLimitError} when GitHub responds 403/429 — the
- * unauthenticated limit (primary 60/hr, or the secondary concurrent-request
- * limit) has been hit. Callers should catch this and surface it to the user
- * rather than silently showing a missing date.
- *
- * Uses the public GitHub commits API — unauthenticated, rate-limited to 60 req/hr.
- * @param {string|null} rubySourcePath - e.g. "Formula/w/wget.rb"
- * @returns {Promise<string|null>}
- * @throws {RateLimitError} when the GitHub API rate limit is exceeded
- */
-/** Expected shape for Homebrew ruby_source_path values, e.g. "Formula/w/wget.rb". */
-const RUBY_PATH_RE = /^Formula\/[A-Za-z0-9][\w@.+-]*\/[\w@.+-]+\.rb$/;
+/** Where the Ruby files are kept, and what their paths look like. */
+const SOURCES = {
+  formula: { repo: "homebrew-core", path: /^Formula\/[A-Za-z0-9][\w@.+-]*\/[\w@.+-]+\.rb$/ },
+  cask: { repo: "homebrew-cask", path: /^Casks\/[A-Za-z0-9][\w@.+-]*\/[\w@.+-]+\.rb$/ },
+};
 
-export async function fetchFormulaLastUpdated(rubySourcePath) {
-  if (!rubySourcePath || !RUBY_PATH_RE.test(rubySourcePath)) return null;
+/**
+ * Fetches the date of the last release: the latest commit by BrewTestBot to the Ruby file.
+ * BrewTestBot only commits version bumps and new bottles, never edits by people.
+ *
+ * It can be the author or only the committer. GitHub cannot search for either, so one
+ * page of recent commits is searched here, which still takes a single request.
+ *
+ * @param {'formula'|'cask'} type
+ * @param {string|null} rubySourcePath - e.g. "Formula/w/wget.rb" or "Casks/f/firefox.rb"
+ * @returns {Promise<string|null>} YYYY-MM-DD, or null when no date can be found
+ * @throws {RateLimitError} when GitHub's rate limit is reached
+ */
+export async function fetchLastUpdated(type, rubySourcePath) {
+  const { repo, path } = SOURCES[type];
+  if (!rubySourcePath || !path.test(rubySourcePath)) return null;
   try {
     const res = await fetch(
-      `https://api.github.com/repos/Homebrew/homebrew-core/commits` +
-        `?path=${encodeURIComponent(rubySourcePath)}&per_page=${COMMIT_PAGE_SIZE}`,
-      {
-        headers: {
-          Accept: "application/vnd.github.v3+json",
-          ...(githubToken ? { Authorization: `Bearer ${githubToken}` } : {}),
-        },
-      },
-    );
-    // 403/429 from GitHub means the rate limit was hit. Raise it distinctly so
-    // resolve() can report it instead of letting the date silently go missing.
-    if (res.status === 403 || res.status === 429) {
-      throw new RateLimitError();
-    }
-    if (!res.ok) return null;
-    const commits = await res.json();
-    if (!Array.isArray(commits)) return null;
-
-    // Commits come back newest-first; the first BrewTestBot match is the latest.
-    const hit = commits.find(
-      (c) => c?.author?.login === BREW_TEST_BOT || c?.committer?.login === BREW_TEST_BOT,
-    );
-    const date = hit?.commit?.committer?.date;
-    return date ? date.slice(0, 10) : null;
-  } catch (err) {
-    // Propagate rate-limit errors so the caller can surface them; ordinary
-    // network/parse failures just mean the date is unavailable → null.
-    if (err instanceof RateLimitError) throw err;
-    return null;
-  }
-}
-
-/**
- * Fetches the JSON metadata for a Homebrew cask.
- * Throws an Error with a human-readable message on 404 or any non-OK status.
- * @param {string} token - cask token, e.g. "firefox"
- * @returns {Promise<object>} raw cask JSON from formulae.brew.sh
- */
-export async function fetchCask(token) {
-  const res = await fetch(`${CASK_API}/${apiSafeName(token)}.json`);
-  if (res.status === 404) throw new Error(`Cask not found: ${token}`);
-  if (!res.ok) throw new Error(`HTTP ${res.status} fetching cask "${token}"`);
-  return res.json();
-}
-
-/** Expected shape for Homebrew cask ruby_source_path values, e.g. "Cask/f/firefox.rb". */
-const CASK_RUBY_PATH_RE = /^Casks\/[A-Za-z0-9][\w@.+-]*\/[\w@.+-]+\.rb$/;
-
-/**
- * Fetches the date a cask was last updated by looking up the most recent
- * BrewTestBot commit to its Ruby source file in homebrew-cask.
- * Mirrors fetchFormulaLastUpdated() but queries Homebrew/homebrew-cask.
- * @param {string|null} rubySourcePath - e.g. "Cask/f/firefox.rb"
- * @returns {Promise<string|null>}
- * @throws {RateLimitError} when the GitHub API rate limit is exceeded
- */
-export async function fetchCaskLastUpdated(rubySourcePath) {
-  if (!rubySourcePath || !CASK_RUBY_PATH_RE.test(rubySourcePath)) return null;
-  try {
-    const res = await fetch(
-      `https://api.github.com/repos/Homebrew/homebrew-cask/commits` +
+      `https://api.github.com/repos/Homebrew/${repo}/commits` +
         `?path=${encodeURIComponent(rubySourcePath)}&per_page=${COMMIT_PAGE_SIZE}`,
       {
         headers: {
@@ -170,11 +112,12 @@ export async function fetchCaskLastUpdated(rubySourcePath) {
     if (!res.ok) return null;
     const commits = await res.json();
     if (!Array.isArray(commits)) return null;
+
+    // Newest first
     const hit = commits.find(
       (c) => c?.author?.login === BREW_TEST_BOT || c?.committer?.login === BREW_TEST_BOT,
     );
-    const date = hit?.commit?.committer?.date;
-    return date ? date.slice(0, 10) : null;
+    return hit?.commit?.committer?.date?.slice(0, 10) || null;
   } catch (err) {
     if (err instanceof RateLimitError) throw err;
     return null;

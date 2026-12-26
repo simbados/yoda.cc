@@ -382,7 +382,7 @@ function readPipfileLock(content, includeTests, manifest) {
  * @param {string} filename - "uv.lock", "poetry.lock" or "Pipfile.lock"
  * @param {string} content
  * @param {{ includeTests?: boolean, manifest?: string|null }} [options]
- *   `manifest` is the content of the file named in MANIFEST_OF_LOCK (filenames.js), if there is one
+ *   `manifest` is the content of the file named in MANIFEST_OF_LOCK (ecosystems.js), if there is one
  * @returns {{ deps: object[], dangerousDeps: object[], privatePkgs: object[], note: string|null, sources: object[], coveredFolders?: string[] }}
  * @throws {Error} when the file is damaged
  */
