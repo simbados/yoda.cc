@@ -121,4 +121,25 @@ describe("landing security documentation and social preview", () => {
     const buf = fs.readFileSync(path.join(ROOT, "landing/og-image.png"));
     assert.deepEqual([...buf.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   });
+
+  it("constrains mobile CSS grid tracks so wide code blocks cannot widen the viewport", () => {
+    const css = fs.readFileSync(path.join(ROOT, "shared/style.css"), "utf8");
+    for (const selector of [".landing", ".detail-grid", ".options", ".about"]) {
+      const escaped = selector.replace(".", "\\.");
+      const block = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+      assert.ok(block, `missing ${selector} rule`);
+      assert.match(
+        block[1],
+        /grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+        `${selector} must constrain mobile grid track to minmax(0, 1fr)`,
+      );
+    }
+    for (const selector of [".cli-block", ".tool-cli"]) {
+      const escaped = selector.replace(".", "\\.");
+      const block = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+      assert.ok(block, `missing ${selector} rule`);
+      assert.match(block[1], /max-width:\s*100%/, `${selector} must set max-width: 100%`);
+      assert.match(block[1], /overflow-x:\s*auto/, `${selector} must scroll horizontally`);
+    }
+  });
 });
