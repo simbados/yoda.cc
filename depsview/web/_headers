@@ -1,7 +1,7 @@
 /*
   # Block everything by default; allow only what the page needs. Trusted Types make
   # the browser refuse any HTML or script built from a string, such as innerHTML.
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-uds7U0HHVmoVW2kN9LDb+fHXMSvFB0M04j2l1D37Q7Q='; style-src 'self'; img-src 'self'; connect-src https://api.github.com https://pypi.org https://registry.npmjs.org https://api.npmjs.org https://proxy.golang.org https://crates.io https://api.deps.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-uds7U0HHVmoVW2kN9LDb+fHXMSvFB0M04j2l1D37Q7Q='; style-src 'self'; img-src 'self'; connect-src https://api.github.com https://pypi.org https://registry.npmjs.org https://api.npmjs.org https://proxy.golang.org https://crates.io https://raw.githubusercontent.com/rust-lang/crates.io-index/ https://api.deps.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'; upgrade-insecure-requests
 
   # Isolate the page from other origins, windows and processes.
   Cross-Origin-Opener-Policy: same-origin

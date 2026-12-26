@@ -2,7 +2,7 @@
 
 depsview lists the dependencies and transitive dependencies of a Python, npm, Go, or Rust project. It runs as a CLI and as a browser-only web UI. All metadata is fetched live from public registries — no local language toolchain is required.
 
-External data sources: `pypi.org`, `pypistats.org` (optional Python download stats), `registry.npmjs.org`, `api.npmjs.org` (npm download counts), `proxy.golang.org`, `crates.io`, `api.github.com`, `api.deps.dev` (optional deps.dev findings, `--deps-dev`).
+External data sources: `pypi.org`, `pypistats.org` (optional Python download stats), `registry.npmjs.org`, `api.npmjs.org` (npm download counts), `proxy.golang.org`, `crates.io`, `index.crates.io` (CLI) or its copy on `raw.githubusercontent.com` (web), `api.github.com`, `api.deps.dev` (optional deps.dev findings, `--deps-dev`).
 
 Cross-cutting rules (working rules, coding style, Definition of Done) live in `yoda/CLAUDE.md` and apply here.
 
@@ -55,10 +55,11 @@ src/
 
   rust/
     parserCore.js           Pure string parsers for Cargo.toml and Cargo.lock (minimal TOML) — browser-safe
+    crateGraph.js           Follows requirements and features the way Cargo.lock does; pure — browser-safe
     versionResolver.js      Cargo SemVer resolver (caret-by-default, comma-AND) — browser-safe
     crateFilter.js          Splits packages into public (crates.io index) vs private by source — browser-safe
     parser.js               Node.js filesystem wrapper; prefers Cargo.lock, falls back to Cargo.toml
-    cratesClient.js         crates.io JSON API client (crate info, version metadata, transitive deps)
+    cratesClient.js         Reads Cargo's index (versions, features, dependencies) and the crates.io JSON API (dates, downloads) — browser-safe
     depResolver.js          Resolves via crates.io in lockfile or manifest mode
 
   github/
@@ -136,7 +137,7 @@ where `deps` contains only public-registry packages (private ones are in `privat
 
 ## Browser-compatibility rule
 
-Files ending in `parserCore.js`, all individual lock parser files (`lockParser.js`, `pnpmLockParser.js`, `bunLockParser.js`, `yarnLockParser.js`, `lockGraph.js`, `lockRegistry.js`), every `depResolver.js`, the top-level input parsers (`packageInput.js`, `multiPackageParser.js`, `pastedDepsParser.js`), the npm helpers (`npm/npmClient.js`, `npm/npmStatsClient.js`, `npm/versionResolver.js`, `npm/registryFilter.js`), the Python helpers (`python/pypiClient.js`, `python/pypiStatsClient.js`, `python/versionResolver.js`, `python/testFilter.js`), the Go helpers (`go/goClient.js`, `go/moduleFilter.js`), the Rust helpers (`rust/cratesClient.js`, `rust/versionResolver.js`, `rust/crateFilter.js`), everything under `github/`, `depsdev/`, and `util/`, and `output/nonStandardSources.js` **must not import Node.js built-ins** (`fs`, `path`, etc.). They are loaded directly in the browser via the `web/src` symlink. The `{eco}/parser.js` files (`npm/`, `python/`, `go/`, `rust/`) are the Node-only fs wrappers and are never loaded in the browser.
+Files ending in `parserCore.js`, all individual lock parser files (`lockParser.js`, `pnpmLockParser.js`, `bunLockParser.js`, `yarnLockParser.js`, `lockGraph.js`, `lockRegistry.js`), every `depResolver.js`, the top-level input parsers (`packageInput.js`, `multiPackageParser.js`, `pastedDepsParser.js`), the npm helpers (`npm/npmClient.js`, `npm/npmStatsClient.js`, `npm/versionResolver.js`, `npm/registryFilter.js`), the Python helpers (`python/pypiClient.js`, `python/pypiStatsClient.js`, `python/versionResolver.js`, `python/testFilter.js`), the Go helpers (`go/goClient.js`, `go/moduleFilter.js`), the Rust helpers (`rust/cratesClient.js`, `rust/crateGraph.js`, `rust/versionResolver.js`, `rust/crateFilter.js`), everything under `github/`, `depsdev/`, and `util/`, and `output/nonStandardSources.js` **must not import Node.js built-ins** (`fs`, `path`, etc.). They are loaded directly in the browser via the `web/src` symlink. The `{eco}/parser.js` files (`npm/`, `python/`, `go/`, `rust/`) are the Node-only fs wrappers and are never loaded in the browser.
 
 ## How to add a new npm lock file format
 

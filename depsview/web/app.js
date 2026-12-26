@@ -1008,14 +1008,9 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
       ).length;
     }
   } else if (ecosystem === "rust") {
-    // Cargo.lock enumerates the full closure without marking direct crates, so
-    // the split is only known from Cargo.toml or package-search input.
-    if (source === "Cargo.toml" || source === "package search") {
-      const directNames = new Set(deps.map((d) => d.name.toLowerCase()));
-      directCount = [...results.values()].filter((r) =>
-        directNames.has(r.name.toLowerCase()),
-      ).length;
-    }
+    // Cargo.lock lists all crates without marking the direct ones; from other input the
+    // resolver marks them, because one crate can be listed in several versions.
+    if (!isLockFile) directCount = [...results.values()].filter((r) => r.direct).length;
   } else {
     const directNames = new Set(deps.map((d) => d.name.toLowerCase()));
     directCount = [...results.values()].filter((r) => directNames.has(r.name.toLowerCase())).length;
