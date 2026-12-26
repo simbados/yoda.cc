@@ -243,19 +243,7 @@ async function buildSection(ecosystem, ctx, opts) {
     if (warning) {
       const confirmed = opts.onWarning ? await opts.onWarning(warning) : false;
       if (!confirmed)
-        return {
-          ecosystem,
-          source,
-          deps: [],
-          results: new Map(),
-          directNames: new Set(),
-          note,
-          warning,
-          privateCount: 0,
-          privatePkgs: [],
-          dangerousDeps: [],
-          aborted: true,
-        };
+        return { ecosystem, error: "looking up these packages was cancelled", aborted: true };
     }
 
     const results = await resolveSectionDeps(ecosystem, deps, {

@@ -273,7 +273,10 @@
               scripts can inspect packages before installing them. The CLI currently exits
               <code>0</code> regardless of findings, so scripts should inspect the JSON fields
               (<code>depsDev.label</code>, <code>released</code>, <code>error</code>) rather than
-              the exit code.
+              the exit code. It exits with <code>1</code> when a lookup needs
+              confirmation and does not get it (pnpm and Yarn Berry
+              lock files, listed under <code>notChecked</code>); pass
+              <code>--yes</code> if the project uses public packages only.
             </p>
             <pre class="tool-cli"><code>node depsview/src/main.js --package express --npm --deps-dev --json
 node depsview/src/main.js /path/to/project --deps-dev --json</code></pre>

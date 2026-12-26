@@ -10,6 +10,7 @@
  * Usage:
  *   node src/main.js <path-or-github-url> [--npm] [--python] [--go] [--rust]
  *                    [--json] [--debug] [--include-tests] [--download-stats|--ds]
+ *                    [--yes|-y]
  *                    [--deps-dev] [--report[=<file>]]
  *   node src/main.js --package|-p <name> --npm|--python|--go|--rust
  */
@@ -62,6 +63,8 @@ const PYTHON_FILES = new Set([
  * `--deps-dev` opts in to deps.dev findings (malicious / pulled / vulnerable / …),
  * which sends package names and versions to api.deps.dev.
  *
+ * `--yes` / `-y` answers privacy questions with yes, for scripts and CI.
+ *
  * @returns {{
  *   projectPath: string|null,
  *   packageName: string|null,
@@ -72,6 +75,7 @@ const PYTHON_FILES = new Set([
  *   requestedEcosystems: Set<'npm'|'python'|'go'|'rust'>,
  *   depsDev: boolean,
  *   reportPath: string|null,
+ *   yes: boolean,
  * }}
  */
 function parseArgs() {
@@ -81,6 +85,7 @@ function parseArgs() {
   const includeTestsFlag = args.includes("--include-tests");
   const downloadStatsFlag = args.includes("--download-stats") || args.includes("--ds");
   const depsDevFlag = args.includes("--deps-dev");
+  const yesFlag = args.includes("--yes") || args.includes("-y");
 
   const requestedEcosystems = new Set();
   if (args.includes("--npm")) requestedEcosystems.add("npm");
@@ -124,7 +129,7 @@ function parseArgs() {
 
   if (!packageName && positional.length === 0) {
     console.error(
-      "Usage: depsview <path-to-project|github-url> [--npm] [--python] [--go] [--rust] [--json] [--debug] [--include-tests]",
+      "Usage: depsview <path-to-project|github-url> [--npm] [--python] [--go] [--rust] [--json] [--debug] [--include-tests] [--yes]",
     );
     console.error(
       "       [--download-stats|--ds] [--deps-dev] [--report[=<file>]]",
@@ -148,6 +153,7 @@ function parseArgs() {
     projectPath: positional[0] ?? null,
     packageName,
     json: jsonFlag,
+    yes: yesFlag,
     debug: debugFlag,
     includeTests: includeTestsFlag,
     downloadStats: downloadStatsFlag,
@@ -250,24 +256,28 @@ function resolveEcosystems(requested, detected) {
 /**
  * Prints a ⚠ warning to stderr and asks the user to confirm before proceeding.
  * When stdin is not a TTY (CI, piped output) the warning is still printed but
- * execution is aborted — the user must re-run interactively to proceed.
+ * execution is aborted — the user must re-run interactively or with --yes.
  * @param {string} warning
+ * @param {boolean} yes - true when the user already agreed with --yes
  * @returns {Promise<boolean>} true = continue, false = abort
  */
-async function confirmWarning(warning) {
+async function confirmWarning(warning, yes) {
   process.stderr.write(`\n⚠  WARNING\n${warning}\n\n`);
-  if (!process.stdin.isTTY) {
+  if (yes) return true;
+  if (!process.stdin.isTTY || !process.stderr.isTTY) {
     process.stderr.write(
-      "Non-interactive session detected — aborting. Re-run in a terminal to confirm.\n\n",
+      "Non-interactive session detected — aborting. Re-run in a terminal to confirm, or pass --yes to continue without asking.\n\n",
     );
     return false;
   }
   const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
   return new Promise((resolve) => {
     rl.question("Continue anyway? [y/N] ", (answer) => {
+      resolve(/^y(es)?$/i.test(answer.trim()));
       rl.close();
-      resolve(answer.trim().toLowerCase() === "y");
     });
+    // Ctrl+C and Ctrl+D close the question without an answer.
+    rl.on("close", () => resolve(false));
   });
 }
 
@@ -282,6 +292,7 @@ async function main() {
     requestedEcosystems,
     depsDev,
     reportPath,
+    yes,
   } = parseArgs();
   if (debug) setDebug(true);
 
@@ -331,13 +342,28 @@ async function main() {
     }
   }
 
+  // Other ecosystems keep running during a question; their progress waits for the answer.
+  let heldLines = null;
+  const showProgress = (msg) => {
+    if (heldLines) heldLines.push(msg);
+    else process.stderr.write(`${msg}\n`);
+  };
+  const askBeforeLookup = async (warning) => {
+    heldLines = [];
+    const isConfirmed = await confirmWarning(warning, yes);
+    const lines = heldLines;
+    heldLines = null;
+    lines.forEach(showProgress);
+    return isConfirmed;
+  };
+
   // ── Orchestrate parse + resolve in parallel ───────────────────────────────
   const sections = await orchestrate(ctx, {
     ecosystems,
     includeTests,
     downloadStats,
-    onProgress: json ? undefined : (msg) => process.stderr.write(msg + "\n"),
-    onWarning: (warning) => confirmWarning(warning),
+    onProgress: json ? undefined : showProgress,
+    onWarning: askBeforeLookup,
   });
 
   // ── Surface per-ecosystem failures to stderr ──────────────────────────────
@@ -345,12 +371,12 @@ async function main() {
   for (const ecosystem of ECOSYSTEM_ORDER) {
     const section = sections.get(ecosystem);
     if (!section) continue;
+    // A cancelled check must not look like a passed one to a script.
+    if (section.aborted) process.exitCode = 1;
     if (section.error) {
-      console.error(`[${ecosystem}] failed: ${section.error}`);
+      console.error(`[${ecosystem}] ${section.aborted ? "not checked" : "failed"}: ${section.error}`);
     } else if (section.results && section.results.size > 0) {
       anyResults = true;
-      // The other output formats show notes themselves.
-      if (json && section.note) console.error(`[note] ${section.note}`);
     }
   }
   if (
@@ -362,7 +388,9 @@ async function main() {
       if (note) console.error(`[note] ${note}`);
       if (!json) printNonStandardSources(dangerousDeps ?? [], privatePkgs ?? []);
     }
-    process.exit(0);
+    if (json && [...sections.values()].some((s) => s.error)) formatJson(sections);
+    if (reportPath) console.error("No report was written.");
+    process.exit();
   }
 
   if (!json) process.stderr.write("\n");
@@ -386,6 +414,10 @@ async function main() {
   const outputOpts = { downloadStats, depsDevFindings };
 
   if (json) {
+    // The other output formats show notes themselves.
+    for (const [ecosystem, { note }] of sections) {
+      if (note) console.error(`[note] ${ecosystem}: ${note}`);
+    }
     formatJson(sections, outputOpts);
   } else {
     formatMulti(sections, outputOpts);

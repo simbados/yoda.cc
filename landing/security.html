@@ -104,9 +104,10 @@
             Lock-file entries pointing to non-public npm registries, non-public Go module hosts
             (such as <code>corp.internal/…</code>) and non-crates.io Rust sources are filtered
             locally before any outbound request is made, and reported in the terminal, HTML report
-            and web UI non-standard sources summary. Yarn Berry lock files (which omit registry
-            URLs) trigger a fail-closed confirmation dialog in the browser and abort in
-            non-interactive CLI sessions.
+            and web UI non-standard sources summary. Yarn Berry and most pnpm lock files (which omit
+            registry URLs) trigger a fail-closed confirmation dialog in the browser. In
+            non-interactive CLI sessions their packages are not looked up unless
+            <code>--yes</code> is passed.
           </dd>
 
           <dt>Silent security-check failure</dt>
@@ -159,7 +160,9 @@ node depsview/src/main.js /path/to/project --deps-dev --json</code></pre>
         <p>
           The CLI currently exits <code>0</code> regardless of findings or lookup errors; automated
           callers should inspect stdout JSON (<code>depsDev.label</code>, <code>released</code>,
-          <code>error</code>) and stderr rather than relying on the process exit code.
+          <code>error</code>) and stderr rather than relying on the process exit code. The exception
+          is a lookup that needs confirmation and does not get it (pnpm and Yarn Berry lock files): it
+          is listed under <code>notChecked</code> and the exit code is <code>1</code>.
         </p>
       </section>
 

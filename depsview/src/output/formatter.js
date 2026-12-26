@@ -356,6 +356,12 @@ function formatMulti(sections, opts = {}) {
   const printHeader = present.length >= 2;
 
   for (const ecosystem of present) {
+    const { error } = sections.get(ecosystem);
+    if (error) {
+      if (printHeader) console.log(`=== ${ecosystem} ===`);
+      console.log(`Not checked: ${error}\n`);
+      continue;
+    }
     const {
       results,
       directNames,
@@ -412,7 +418,12 @@ function formatJson(sections, opts = {}) {
 
   for (const ecosystem of ECOSYSTEM_ORDER) {
     if (!sections.has(ecosystem)) continue;
-    const { results } = sections.get(ecosystem);
+    const { results, error } = sections.get(ecosystem);
+    if (error) {
+      // An empty list would look like a check without findings.
+      out.notChecked = [...(out.notChecked ?? []), ecosystem];
+      continue;
+    }
     const includeFirst = ecosystem !== "go";
     const includeDownloads =
       ecosystem === "rust" || ecosystem === "npm" || (downloadStats && ecosystem === "python");

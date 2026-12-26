@@ -233,7 +233,7 @@ function renderSection(
     return {
       html: `<section class="section" data-section="${escapeHtml(sectionId)}">
   ${headerHtml}
-  <p class="error-banner">${escapeHtml(section.error)}</p>
+  <p class="error-banner">${escapeHtml(`Not checked: ${section.error}`)}</p>
 </section>`,
       scriptCfg: null,
     };

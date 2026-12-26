@@ -404,6 +404,20 @@ function parsePnpmLock(content, includeTests = false) {
 }
 
 /**
+ * Returns the question to ask before packages are looked up. pnpm leaves out where a
+ * package comes from when it can work out the address from .npmrc, so a private package
+ * then looks like a public one.
+ * @param {string}  content              - raw pnpm-lock.yaml file content
+ * @param {boolean} [includeTests=false] - when true, dev packages are looked up too
+ * @returns {string|null} null when the source of every package is known
+ */
+function getPnpmWarning(content, includeTests = false) {
+  return parsePnpmLock(content, includeTests).some((pkg) => !pkg.resolved)
+    ? "pnpm-lock.yaml usually does not say which registry a package comes from. If this project uses a private registry, depsview cannot tell its packages apart from public ones and will look them up on the public npm registry. This can reveal internal package names to npm. If the project only uses public packages, you can safely continue."
+    : null;
+}
+
+/**
  * Extracts non-registry package entries from pnpm-lock.yaml for the
  * "non-standard sources" panel. Walks the packages: section and emits one row
  * per entry whose `resolution:` block carries an explicit `type:` field
@@ -429,6 +443,7 @@ function parsePnpmDangerousDeps(content) {
 
 export {
   getPnpmNote,
+  getPnpmWarning,
   parsePnpmLock,
   parsePnpmDangerousDeps,
   getPnpmMajorVersion,

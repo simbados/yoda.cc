@@ -47,7 +47,7 @@ function parseDependencyFile(projectPath, options = {}) {
           deps: publicPkgs,
           source: filename,
           note: getNote(content),
-          warning: getWarning(content),
+          warning: getWarning(content, includeTests),
           privateCount,
           privatePkgs,
           dangerousDeps,
