@@ -451,6 +451,7 @@ function formatJson(sections, opts = {}) {
 }
 
 export {
+  printNonStandardSources,
   formatTable,
   formatMulti,
   formatJson,

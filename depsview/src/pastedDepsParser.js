@@ -69,12 +69,16 @@ function detectNpmFormat(content) {
     // pnpm 10+/11 emits multi-document lockfiles that begin with a YAML "---" separator.
     const pnpmHeader = firstNonBlankLine(content.replace(/^(\s*---[ \t]*\r?\n)+/, ""));
     if (pnpmHeader && /^lockfileVersion:\s*['"]?\d/.test(pnpmHeader)) return "pnpm-lock.yaml";
+    if (/^(?:\s*---)?\s*\{\s*"lockfileVersion":\s*"\d/.test(content)) return "pnpm-lock.yaml";
     if (/^# yarn lockfile v1\s*$/m.test(content)) return "yarn.lock";
     if (firstLine === "__metadata:") return "yarn.lock";
     return null;
   }
 
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+
+  // Only pnpm (from v13 on) writes the version as text; npm and Bun write a number.
+  if (typeof data.lockfileVersion === "string" && (data.projects || data.packages)) return "pnpm-lock.yaml";
 
   if (data.packages && typeof data.packages === "object" && !Array.isArray(data.packages)) {
     const values = Object.values(data.packages);

@@ -156,15 +156,21 @@ Supports lockfileVersion 1, 2, and 3.
 
 When a `pnpm-lock.yaml` is present, depsview reads the flat package list from the `packages:` section.
 
-Supports lockfile versions 5, 6, and 9:
+Supports lockfile versions 5, 6, 9, 12 and 13:
 
 | Version | pnpm | Dev-package detection                                                  |
 | ------- | ---- | ---------------------------------------------------------------------- |
 | 5       | ≤6   | `dev: true` flag inside each entry                                     |
 | 6       | 7/8  | `dev: true` flag inside each entry                                     |
 | 9       | 9+   | `devDependencies` across every importer (see workspace handling below) |
+| 12      | 12   | same as 9                                                              |
+| 13      | 12+  | same as 9, read from `projects`                                        |
 
 **Multi-document lockfiles** — pnpm 10+/11 can write a leading `---` YAML document (the `packageManagerDependencies` environment lockfile) before the main document. Pasted text that starts with `---` is still detected as `pnpm-lock.yaml`, and entries from both documents are merged into one package list.
+
+**Version 13** — pnpm 12 writes it when `lockfile.format` is set to `v13`. The file is JSON with trailing commas instead of YAML, and often follows a YAML document that pins pnpm itself; depsview reads both. The format has no public specification yet, so depsview follows pnpm's own reader.
+
+**Unknown versions** — if a file contains a lockfile version depsview does not know, it lists what it can read and warns that packages may be missing. A version 13 file that is cut off in the middle or damaged gives an error.
 
 **depPath parsing (v6/v9)** follows pnpm's own [`@pnpm/deps.path`](https://github.com/pnpm/pnpm/blob/main/deps/path/src/index.ts) algorithm: `indexOf('@', 1)` for the name/version boundary (so npm aliases and `git+ssh://` URLs in the spec don't break splitting) and a backwards paren-counting walk for the outermost peer-deps and `(patch_hash=…)` suffix groups. Keys like `@tanstack/react-query@5.0.0(react@18.0.0)(react-dom@18.0.0)` are stripped correctly even with multiple peer groups, nested parens, or a patch-hash suffix.
 
@@ -178,6 +184,9 @@ Supports lockfile versions 5, 6, and 9:
 | `git`             | `resolution: {commit: abc, repo: 'git+ssh://…', type: git}` | Listed in non-standard sources (⚠)                                                                            |
 | `binary`          | `resolution: {type: binary, url: …}`                        | Listed in non-standard sources (⚠)                                                                            |
 | `custom:…`        | `resolution: {type: custom:foo}`                            | Listed in non-standard sources (⚠)                                                                            |
+| any other         | `resolution: {type: variations, …}`                         | Listed in non-standard sources (⚠)                                                                            |
+
+Packages from a named registry (`name@corp:1.2.3`) and tools that pnpm installs (`node@runtime:24.1.0`) are listed there too. Their names are never looked up on `registry.npmjs.org`.
 
 Tarball URLs pointing to anywhere other than `registry.npmjs.org` are dropped before the resolver and surfaced grouped by hostname, so a corporate mirror, an internal CDN, or an attacker-controlled host all show up as ℹ rows for human review rather than being silently resolved. Entries with an explicit `resolution.type` are routed into the stronger ⚠ category to reflect the intentional non-registry source declaration.
 
@@ -275,7 +284,7 @@ Dependencies declared with non-registry specs in `package.json` — `file:`, `li
 
 ### Private registries
 
-Packages from private or custom registries are **automatically skipped**. When a `package-lock.json`, `pnpm-lock.yaml`, `bun.lock`, or `yarn.lock` (Classic only) contains a package whose `resolved` URL does not start with `https://registry.npmjs.org/`, that package is excluded and not looked up. Yarn Berry lockfiles do not contain registry URLs — see the yarn.lock section above for the privacy implications. All skipped packages are listed with their resolved URL, grouped by domain, in the non-standard sources block.
+Packages from private or custom registries are **automatically skipped**. When a `package-lock.json`, `pnpm-lock.yaml`, `bun.lock`, or `yarn.lock` (Classic only) contains a package whose `resolved` URL does not start with `https://registry.npmjs.org/`, that package is excluded and not looked up. Yarn Berry lockfiles do not contain registry URLs — see the yarn.lock section above for the privacy implications. pnpm lockfiles often do not contain them either: when a scope is sent to a private registry through `.npmrc`, pnpm usually leaves the URL out, and the package looks like a public one. depsview then looks its name up on `registry.npmjs.org`. pnpm packages are only recognised as private when the lockfile holds a tarball URL or a registry name (`name@corp:1.2.3`). All skipped packages are listed with their resolved URL, grouped by domain, in the non-standard sources block.
 
 ## Python support
 
