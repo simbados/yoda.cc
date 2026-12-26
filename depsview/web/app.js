@@ -540,6 +540,7 @@ function enablePathRows(tbody, packagesByRow, pathFinder) {
  * @param {number}      cfg.directCount       - 0 when unknown (lock-file resolution)
  * @param {string|null} cfg.source            - dependency file name
  * @param {string|null} cfg.note              - informational note (e.g. pnpm-lock v9)
+ * @param {boolean}     [cfg.hasNonStandard]  - when true, skipped packages are listed below the table
  * @param {string|null} cfg.sortCol           - current sort column for sort indicators
  * @param {string|null} cfg.sortDir           - 'asc' or 'desc'
  * @param {boolean}     [cfg.showDownloads]    - when true, render a downloads column (label depends on ecosystem)
@@ -630,7 +631,9 @@ function renderSection(container, cfg) {
 
   if (total === 0) {
     const msg = document.createElement("p");
-    msg.textContent = "No dependencies found.";
+    msg.textContent = cfg.hasNonStandard
+      ? "None of the packages can be looked up. They are listed under non-standard sources."
+      : "No dependencies found.";
     sectionEl.appendChild(msg);
     container.appendChild(sectionEl);
     return sectionEl;
@@ -1498,6 +1501,7 @@ if (typeof document !== "undefined") {
             source: section.source,
             note: section.note,
             privateCount: section.privateCount ?? 0,
+            hasNonStandard: Boolean(section.dangerousDeps?.length || section.privatePkgs?.length),
             sortCol,
             sortDir,
             showDownloads: section.ecosystem === "rust" || section.ecosystem === "npm",

@@ -12,7 +12,7 @@
  */
 
 import { parsePackageLock } from "./lockParser.js";
-import { parsePnpmLock, getPnpmMajorVersion, parsePnpmDangerousDeps } from "./pnpmLockParser.js";
+import { getPnpmNote, parsePnpmLock, parsePnpmDangerousDeps } from "./pnpmLockParser.js";
 import { parseBunLock, parseBunDangerousDeps } from "./bunLockParser.js";
 import { parseYarnLock, getYarnMajorVersion } from "./yarnLockParser.js";
 import {
@@ -58,10 +58,7 @@ export const NPM_LOCK_FILES = [
     filename: "pnpm-lock.yaml",
     getGraph: readPnpmLockGraph,
     parse: parsePnpmLock,
-    getNote: (content) =>
-      getPnpmMajorVersion(content) >= 9
-        ? "pnpm-lock.yaml v9 does not flag transitive packages as dev-only — dev classification is derived from direct devDependencies across every importer."
-        : null,
+    getNote: getPnpmNote,
     getWarning: () => null,
     getDangerousDeps: parsePnpmDangerousDeps,
   },

@@ -1,7 +1,9 @@
 /**
  * pnpm-lock.yaml parser.
  * Uses a line-based state machine instead of a YAML library to avoid
- * third-party dependencies.  Supports lockfile format versions 5, 6, and 9.
+ * third-party dependencies.  Supports lockfile format versions 5, 6, 9 and 12.
+ * Version 13 is written as JSON and read through pnpmNextLock.js. One file can hold
+ * documents of both kinds; their packages are combined.
  *
  * Format summary:
  *   v5  (pnpm ≤6)  lockfileVersion: 5.x
@@ -20,6 +22,9 @@
  *                            followed by (peer@x)(peer2@y) suffix
  *     dev flag:              absent from packages; read from importers: section
  *
+ *   v12 (pnpm 12)  like v9; packages from a named registry carry its name:
+ *     packages section key:  name@registry-name:version:
+ *
  * v6/v9 key parsing mirrors pnpm's @pnpm/deps.path package (see
  * deps/path/src/index.ts upstream): use indexOf('@', 1) to find the
  * name/version boundary (handles scoped names and specs that themselves
@@ -31,6 +36,119 @@
  * parsePnpmDangerousDeps so they appear in the "non-standard sources" panel
  * instead of being sent to the public registry with a junk version string.
  */
+
+import {
+  nextDirectDependencies,
+  nextMajorVersion,
+  nextPackages,
+  splitPnpmLock,
+} from "./pnpmNextLock.js";
+
+/** Lock file versions depsview can read, by the way the document is written. */
+const KNOWN_YAML_VERSIONS = new Set([5, 6, 9, 12]);
+const KNOWN_NEXT_VERSIONS = new Set([13]);
+
+/** Explains each `resolution.type`. */
+const TYPE_REASONS = {
+  directory: "local folder (resolution.type: directory)",
+  git: "git source (resolution.type: git)",
+  binary: "binary download (resolution.type: binary)",
+};
+
+/** Version prefixes of tools that pnpm installs from somewhere other than npm. */
+const TOOL_PREFIXES = new Set(["runtime", "tool", "aqua", "gh-release", "crate"]);
+
+/**
+ * Explains why a package cannot be looked up on the public npm registry.
+ *
+ * Examples:
+ *   ("a@1.0.0", "1.0.0", null, null)               → null (a normal package)
+ *   ("a@1.0.0", "1.0.0", "git", null)              → "git source (resolution.type: git)"
+ *   ("a@corp:1.2.3", "corp:1.2.3", null, null)     → 'other registry ("corp")'
+ *   ("npm.corp.invalid/a/1.0.0", "1.0.0", null, null) → 'other registry ("npm.corp.invalid")'
+ *
+ * @param {string}      key     - package key as written in the file
+ * @param {string}      version - version part of the package key
+ * @param {string|null} type    - `resolution.type`
+ * @param {string|null} tarball - `resolution.tarball`; its host is checked later
+ * @returns {string|null}
+ */
+function nonRegistryReason(key, version, type, tarball) {
+  if (type && Object.hasOwn(TYPE_REASONS, type)) return TYPE_REASONS[type];
+  if (type?.startsWith("custom:")) return `custom resolver (${type})`;
+  // Up to v6, a key can start with the host of another registry: "host/name/1.0.0".
+  const host = key.match(/^([^@/]+)\//)?.[1];
+  const prefix = version.match(/^([^:/]+):/)?.[1];
+  if (TOOL_PREFIXES.has(prefix)) return `tool installed by pnpm (${prefix})`;
+  if (type) return `other source (resolution.type: ${type})`;
+  if (prefix === "file") return TYPE_REASONS.directory;
+  if (prefix && !/^(?:https?|ssh|git(?:\+\w+)?)$/.test(prefix)) return `other registry ("${prefix}")`;
+  if (tarball) return null;
+  if (prefix) return "direct URL";
+  return host ? `other registry ("${host}")` : null;
+}
+
+/**
+ * Lists every package of the JSON-style documents with the reason why it cannot be
+ * looked up, if there is one.
+ * @param {object[]} documents
+ * @returns {Array<{ name: string, version: string, dev: boolean, resolved: string|null, reason: string|null }>}
+ */
+function readNextPackages(documents) {
+  return documents.flatMap((doc) =>
+    nextPackages(doc).flatMap(([key, { resolution }]) => {
+      const parsed = parsePackageKey(key, nextMajorVersion(doc));
+      if (!parsed) return [];
+      const type = typeof resolution?.type === "string" ? resolution.type : null;
+      const resolved = typeof resolution?.tarball === "string" ? resolution.tarball : null;
+      return [{ ...parsed, dev: false, resolved, reason: nonRegistryReason(key, parsed.version, type, resolved) }];
+    }),
+  );
+}
+
+/**
+ * Lists the lock file versions in a file that depsview does not know.
+ * @param {string} content
+ * @returns {string[]}
+ */
+function unknownPnpmVersions(content) {
+  const { yaml, next } = splitPnpmLock(content);
+  const yamlVersions = [...yaml.matchAll(/^['"]?lockfileVersion['"]?:\s*['"]?([\d.]+)/gm)].map((m) => m[1]);
+  return [
+    ...yamlVersions.filter((version) => !KNOWN_YAML_VERSIONS.has(parseInt(version, 10))),
+    ...next
+      .filter((doc) => !KNOWN_NEXT_VERSIONS.has(nextMajorVersion(doc)))
+      .map((doc) => (typeof doc.lockfileVersion === "string" && doc.lockfileVersion.match(/^\d[\d.]*$/)?.[0]) || "unknown"),
+  ];
+}
+
+/**
+ * Returns the notes shown with the results of a pnpm-lock.yaml.
+ * @param {string} content
+ * @returns {string|null}
+ */
+function getPnpmNote(content) {
+  const { yaml, next } = splitPnpmLock(content);
+  const unknown = unknownPnpmVersions(content);
+  const major = next.length ? nextMajorVersion(next.at(-1)) : getPnpmMajorVersion(yaml);
+  const notes = [
+    unknown.length > 0 &&
+      `depsview does not know pnpm lock file version ${unknown.join(", ")}. Packages may be missing from this list.`,
+    unknown.length === 0 &&
+      major >= 9 &&
+      `pnpm-lock.yaml v${major} does not flag transitive packages as dev-only — dev classification is derived from direct devDependencies across every importer.`,
+  ].filter(Boolean);
+  return notes.length ? notes.join(" ") : null;
+}
+
+/**
+ * Removes one pair of surrounding quotes.
+ * @param {string} text
+ * @returns {string}
+ */
+function unquote(text) {
+  return text.replace(/^['"]|['"]$/g, "");
+}
 
 /**
  * Walks backwards from a trailing ')' counting paren nesting, mirroring
@@ -117,7 +235,7 @@ function parsePackageKey(key, majorVersion) {
  */
 function getPnpmMajorVersion(content) {
   for (const line of content.split("\n")) {
-    const m = line.match(/^lockfileVersion:\s*['"]?(\d+)/);
+    const m = line.match(/^['"]?lockfileVersion['"]?:\s*['"]?(\d+)/);
     if (m) return parseInt(m[1], 10);
   }
   return 6;
@@ -135,8 +253,66 @@ function getPnpmMajorVersion(content) {
  * @returns {string|null}
  */
 function extractResolutionType(resolutionLine) {
-  const m = resolutionLine.match(/[{,]\s*type:\s*['"]?([^,}\s'"]+)/);
+  const m = resolutionLine.match(/[{,]\s*['"]?type['"]?:\s*['"]?([^,}\s'"]+)/);
   return m ? m[1] : null;
+}
+
+/**
+ * Extracts the tarball URL from a single-line `resolution: {…}` block.
+ * @param {string} resolutionLine - the trimmed line beginning with "resolution:"
+ * @returns {string|null}
+ */
+function extractTarball(resolutionLine) {
+  const m = resolutionLine.match(/[{,]\s*['"]?tarball['"]?:\s*([^,}\s]+)/);
+  return m ? m[1].replace(/^['"]|['"]$/g, "") : null;
+}
+
+/**
+ * Lists every package of the YAML documents with the reason why it cannot be looked up,
+ * if there is one. Reading starts from the package key alone, so an entry with missing
+ * or unusual details never loses its reason.
+ * @param {string} yaml
+ * @param {number} majorVersion
+ * @returns {Array<{ name: string, version: string, dev: boolean, resolved: string|null, reason: string|null }>}
+ */
+function readYamlPackages(yaml, majorVersion) {
+  const packages = [];
+  let inPackages = false;
+  let current = null;
+  let inResolution = false;
+
+  for (const rawLine of yaml.split("\n")) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+
+    if (indent === 0) {
+      inPackages = unquote(trimmed.slice(0, -1)) === "packages" && trimmed.endsWith(":");
+      current = null;
+    } else if (!inPackages) {
+      continue;
+    } else if (indent === 2 && trimmed.endsWith(":")) {
+      const key = unquote(trimmed.slice(0, -1));
+      const parsed = parsePackageKey(key, majorVersion);
+      current = parsed && { ...parsed, key, dev: false, resolution: [] };
+      inResolution = false;
+      if (current) packages.push(current);
+    } else if (indent === 4 && current) {
+      inResolution = trimmed.startsWith("resolution:");
+      if (inResolution) current.resolution.push(trimmed);
+      if (trimmed === "dev: true") current.dev = true;
+    } else if (inResolution && current) {
+      current.resolution.push(trimmed);
+    }
+  }
+
+  return packages.map(({ key, resolution, ...pkg }) => {
+    // Joined, a resolution reads the same whether it was written on one line or several.
+    const text = resolution.join(",");
+    const resolved = extractTarball(text);
+    const reason = nonRegistryReason(key, pkg.version, extractResolutionType(text), resolved);
+    return { ...pkg, resolved, reason };
+  });
 }
 
 /**
@@ -145,14 +321,9 @@ function extractResolutionType(resolutionLine) {
  *
  * Algorithm:
  *   1. Detect the lockfile major version from the lockfileVersion: field.
- *   2. Walk the packages: section line by line.
- *      - 2-space-indented lines ending with : are package entry keys.
- *      - 4-space-indented "dev: true" marks a package as dev-only (v5/v6).
- *      - 4-space-indented "resolution: {…}" lines are inspected for a `type:`
- *        field; entries whose type is anything other than the implicit
- *        TarballResolution (no type) are filtered out here so non-registry
- *        deps don't reach the resolver. They are surfaced separately via
- *        parsePnpmDangerousDeps.
+ *   2. Read the packages (readYamlPackages, readNextPackages). Packages that are not on
+ *      an npm registry carry a reason; they are left out here so that they never reach
+ *      the resolver, and are reported by parsePnpmDangerousDeps.
  *   3. For v9, walk the importers: section to collect direct dep classifications:
  *        prodImporterNames  — names under dependencies / optionalDependencies
  *        devImporterNames   — names under devDependencies
@@ -163,95 +334,47 @@ function extractResolutionType(resolutionLine) {
  *   4. Deduplicate by name@version.
  *   5. Filter out dev-only packages unless includeTests is true.
  *
- * flushEntry() is called both inside the loop (when a new entry starts or a new
- * top-level section begins) and once after the loop ends — that final call is
- * necessary because the very last package entry has no subsequent trigger.
- *
  * @param {string}  content              - raw pnpm-lock.yaml file content
  * @param {boolean} [includeTests=false] - when true, dev packages are included
  * @returns {Array<{ name: string, version: string, resolved: string|null }>}
  */
 function parsePnpmLock(content, includeTests = false) {
-  const lines = content.split("\n");
-  const majorVersion = getPnpmMajorVersion(content);
+  const { yaml, next } = splitPnpmLock(content);
+  const lines = yaml.split("\n");
+  const majorVersion = getPnpmMajorVersion(yaml);
 
-  /** @type {Map<string, { name: string, version: string, dev: boolean, resolved: string|null }>} */
-  const pkgMap = new Map();
   /** @type {Set<string>} direct prod/optional dep names across every importer (v9) */
   const prodImporterNames = new Set();
   /** @type {Set<string>} direct devDependency names across every importer (v9) */
   const devImporterNames = new Set();
 
-  let section = "other";
-  let currentEntry = null;
-  let nonRegistry = false; // current entry has a non-tarball resolution.type — drop it
-  let importerDepType = null; // 'prod' | 'dev' | null (v9 importer sub-section)
-
-  /** Commits currentEntry into pkgMap; deduplicates by name@version only. */
-  function flushEntry() {
-    if (currentEntry && !nonRegistry) {
-      const dedupeKey = `${currentEntry.name}@${currentEntry.version}`;
-      if (!pkgMap.has(dedupeKey)) pkgMap.set(dedupeKey, currentEntry);
-    }
-    currentEntry = null;
-    nonRegistry = false;
-  }
+  let inImporters = false;
+  let importerDepType = null; // 'prod' | 'dev' | null
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
-    if (!trimmed || trimmed === "---") continue;
-
+    if (!trimmed || trimmed.startsWith("#")) continue;
     const indent = rawLine.length - rawLine.trimStart().length;
+    const key = trimmed.endsWith(":") ? unquote(trimmed.slice(0, -1)) : null;
 
     if (indent === 0) {
-      flushEntry();
       importerDepType = null;
-      if (trimmed === "packages:") section = "packages";
-      else if (trimmed === "importers:") section = "importers";
-      else if (trimmed === "snapshots:") section = "snapshots";
-      else section = "other";
+      inImporters = key === "importers";
+    } else if (!inImporters || key === null) {
       continue;
-    }
-
-    if (section === "packages") {
-      if (indent === 2 && trimmed.endsWith(":")) {
-        flushEntry();
-        const key = trimmed.slice(0, -1).replace(/^['"]|['"]$/g, "");
-        const parsed = parsePackageKey(key, majorVersion);
-        currentEntry = parsed ? { ...parsed, dev: false, resolved: null } : null;
-      } else if (indent === 4 && currentEntry) {
-        if (trimmed === "dev: true") currentEntry.dev = true;
-        else if (trimmed === "dev: false") currentEntry.dev = false;
-        else if (trimmed.startsWith("resolution:")) {
-          const type = extractResolutionType(trimmed);
-          // Anything with a `type:` field is a non-TarballResolution variant
-          // (directory / git / binary / custom:*) and is not resolvable via
-          // registry.npmjs.org — drop it from the resolver pipeline.
-          if (type) nonRegistry = true;
-          const tarballMatch = trimmed.match(/^resolution:\s*\{[^}]*tarball:\s*([^,}\s]+)/);
-          if (tarballMatch) currentEntry.resolved = tarballMatch[1].replace(/^['"]|['"]$/g, "");
-        }
-      }
-      continue;
-    }
-
-    if (section === "importers") {
-      if (indent === 2 && trimmed.endsWith(":")) {
-        importerDepType = null;
-      } else if (indent === 4 && trimmed.endsWith(":")) {
-        const key = trimmed.slice(0, -1);
-        if (key === "dependencies" || key === "optionalDependencies") importerDepType = "prod";
-        else if (key === "devDependencies") importerDepType = "dev";
-        else importerDepType = null;
-      } else if (indent === 6 && importerDepType && trimmed.endsWith(":")) {
-        const name = trimmed.slice(0, -1).replace(/^['"]|['"]$/g, "");
-        if (importerDepType === "prod") prodImporterNames.add(name);
-        else devImporterNames.add(name);
-      }
+    } else if (indent === 2) {
+      importerDepType = null;
+    } else if (indent === 4) {
+      if (key === "dependencies" || key === "optionalDependencies") importerDepType = "prod";
+      else if (key === "devDependencies") importerDepType = "dev";
+      else importerDepType = null;
+    } else if (indent === 6 && importerDepType) {
+      (importerDepType === "prod" ? prodImporterNames : devImporterNames).add(key);
     }
   }
-
-  flushEntry();
+  for (const { name, dev } of next.flatMap(nextDirectDependencies)) {
+    (dev ? devImporterNames : prodImporterNames).add(name);
+  }
 
   // v9 dev-only set: names that appear in devDependencies of at least one
   // importer AND never appear in dependencies/optionalDependencies of any
@@ -263,10 +386,19 @@ function parsePnpmLock(content, includeTests = false) {
   }
 
   const results = [];
-  for (const entry of pkgMap.values()) {
-    const isDev = majorVersion >= 9 ? devOnly.has(entry.name) : entry.dev;
+  const seen = new Set();
+  const packages = [...readYamlPackages(yaml, majorVersion), ...readNextPackages(next)];
+  // Several entries can describe one version with different peers. It is only a
+  // development package when all of them are.
+  const shipped = new Set(packages.filter((p) => !p.dev).map((p) => `${p.name}@${p.version}`));
+  for (const entry of packages) {
+    const id = `${entry.name}@${entry.version}`;
+    // Packages with a reason are reported by parsePnpmDangerousDeps instead.
+    if (entry.reason || seen.has(id)) continue;
+    seen.add(id);
+    const isDev = majorVersion >= 9 || next.length ? devOnly.has(entry.name) : !shipped.has(id);
     if (!includeTests && isDev) continue;
-    results.push({ name: entry.name, version: entry.version, resolved: entry.resolved ?? null });
+    results.push({ name: entry.name, version: entry.version, resolved: entry.resolved });
   }
   return results;
 }
@@ -275,77 +407,28 @@ function parsePnpmLock(content, includeTests = false) {
  * Extracts non-registry package entries from pnpm-lock.yaml for the
  * "non-standard sources" panel. Walks the packages: section and emits one row
  * per entry whose `resolution:` block carries an explicit `type:` field
- * (directory, git, binary, custom:*). Entries with the implicit
+ * (directory, git, binary, custom:*) or that comes from a named registry. Entries with the implicit
  * TarballResolution shape (no `type:`) are excluded — tarball URLs pointing
  * to non-registry hosts are already handled by the partitionNpmPackages
  * "private registry" pathway and should not be double-reported here.
  *
- * Returns an empty array on parse errors; this is a best-effort helper and
- * must never abort the npm pipeline.
+ * Throws for a damaged version 13 file, like parsePnpmLock.
  *
  * @param {string} content - raw pnpm-lock.yaml file content
  * @returns {Array<{ name: string, spec: string, reason: string }>}
  */
 function parsePnpmDangerousDeps(content) {
-  const lines = content.split("\n");
-  const majorVersion = getPnpmMajorVersion(content);
-
-  /** Human-readable reason strings per Resolution.type variant. */
-  const REASONS = {
-    directory: "local folder (resolution.type: directory)",
-    git: "git source (resolution.type: git)",
-    binary: "binary download (resolution.type: binary)",
-  };
-
-  let section = "other";
-  let pending = null; // { name, version } from the most recent key seen
-  const seen = new Set();
-  const out = [];
-
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed === "---") continue;
-    const indent = rawLine.length - rawLine.trimStart().length;
-
-    if (indent === 0) {
-      pending = null;
-      section = trimmed === "packages:" ? "packages" : "other";
-      continue;
-    }
-
-    if (section !== "packages") continue;
-
-    if (indent === 2 && trimmed.endsWith(":")) {
-      const key = trimmed.slice(0, -1).replace(/^['"]|['"]$/g, "");
-      pending = parsePackageKey(key, majorVersion);
-      continue;
-    }
-
-    if (indent === 4 && pending && trimmed.startsWith("resolution:")) {
-      const type = extractResolutionType(trimmed);
-      if (!type) {
-        pending = null;
-        continue;
-      }
-
-      const reason =
-        REASONS[type] ?? (type.startsWith("custom:") ? `custom resolver (${type})` : null);
-
-      if (reason) {
-        const dedupeKey = `${pending.name}|${pending.version}`;
-        if (!seen.has(dedupeKey)) {
-          seen.add(dedupeKey);
-          out.push({ name: pending.name, spec: pending.version, reason });
-        }
-      }
-      pending = null;
-    }
-  }
-
-  return out;
+  const { yaml, next } = splitPnpmLock(content);
+  const packages = [
+    ...readYamlPackages(yaml, getPnpmMajorVersion(yaml)),
+    ...readNextPackages(next),
+  ].filter((pkg) => pkg.reason);
+  const unique = new Map(packages.map((pkg) => [`${pkg.name}|${pkg.version}`, pkg]));
+  return [...unique.values()].map(({ name, version, reason }) => ({ name, spec: version, reason }));
 }
 
 export {
+  getPnpmNote,
   parsePnpmLock,
   parsePnpmDangerousDeps,
   getPnpmMajorVersion,

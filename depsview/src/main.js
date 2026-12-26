@@ -19,7 +19,12 @@ import path from "node:path";
 import readline from "node:readline";
 
 import { orchestrate, packagesForDepsDev } from "./orchestrator.js";
-import { formatMulti, formatJson, ECOSYSTEM_ORDER } from "./output/formatter.js";
+import {
+  formatMulti,
+  formatJson,
+  printNonStandardSources,
+  ECOSYSTEM_ORDER,
+} from "./output/formatter.js";
 import { generateReport } from "./output/reportGenerator.js";
 import { countUnchecked, fetchDepsDevFindings } from "./depsdev/client.js";
 import { setDebug } from "./util/debugging.js";
@@ -344,13 +349,19 @@ async function main() {
       console.error(`[${ecosystem}] failed: ${section.error}`);
     } else if (section.results && section.results.size > 0) {
       anyResults = true;
+      // The other output formats show notes themselves.
+      if (json && section.note) console.error(`[note] ${section.note}`);
     }
   }
   if (
     !anyResults &&
     [...sections.values()].every((s) => s.error || !s.results || s.results.size === 0)
   ) {
-    if (!json) console.error("No dependencies resolved in any ecosystem.");
+    console.error("No dependencies resolved in any ecosystem.");
+    for (const { note, dangerousDeps, privatePkgs } of sections.values()) {
+      if (note) console.error(`[note] ${note}`);
+      if (!json) printNonStandardSources(dangerousDeps ?? [], privatePkgs ?? []);
+    }
     process.exit(0);
   }
 

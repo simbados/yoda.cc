@@ -16,6 +16,13 @@ import { packageId } from "../util/dependencyPaths.js";
 import { detectBunResolution, stripTrailingCommas } from "./bunLockParser.js";
 import { resolveAlias } from "./parserCore.js";
 import { getPnpmMajorVersion, parsePackageKey, stripPnpmSuffix } from "./pnpmLockParser.js";
+import {
+  nextDirectDependencies,
+  nextMajorVersion,
+  nextPackageReferences,
+  nextPackages,
+  splitPnpmLock,
+} from "./pnpmNextLock.js";
 import { getYarnMajorVersion } from "./yarnLockParser.js";
 
 /** Limits far above real projects, so that crafted files cannot freeze the page. */
@@ -298,7 +305,8 @@ function pnpmReferenceId(name, reference, majorVersion) {
 }
 
 /**
- * Reads the dependency graph of a pnpm-lock.yaml (v5, v6 or v9).
+ * Reads the dependency graph of a pnpm-lock.yaml. The YAML documents are read here and
+ * the JSON-style ones (v13) through pnpmNextLock.js.
  * Links are listed under `packages:` up to v6 and under `snapshots:` from v9 on.
  * Direct dependencies are listed under `importers:`, or at the top level when the
  * project has no workspaces.
@@ -307,7 +315,8 @@ function pnpmReferenceId(name, reference, majorVersion) {
  * @returns {object} dependency graph
  */
 export function readPnpmLockGraph(content, includeTests = false) {
-  const majorVersion = getPnpmMajorVersion(content);
+  const { yaml, next } = splitPnpmLock(content);
+  const majorVersion = getPnpmMajorVersion(yaml);
   const linkSection = majorVersion >= 9 ? "snapshots" : "packages";
   const { edges, link } = createEdges();
   const prod = new Set();
@@ -325,7 +334,7 @@ export function readPnpmLockGraph(content, includeTests = false) {
   let current = null; // links of the package entry being read
   let directName = null;
 
-  for (const line of content.split("\n")) {
+  for (const line of yaml.split("\n")) {
     let trimmed = line.trim();
     if (!trimmed || trimmed[0] === "#") continue;
     let indent = line.length - line.trimStart().length;
@@ -372,6 +381,21 @@ export function readPnpmLockGraph(content, includeTests = false) {
     } else if (targets && indent === nameIndent + 2 && key === "version") {
       const id = pnpmReferenceId(directName, value, majorVersion);
       if (id) targets.add(id);
+    }
+  }
+
+  for (const doc of next) {
+    const major = nextMajorVersion(doc);
+    for (const [key, entry] of nextPackages(doc)) {
+      const needed = nextPackageReferences(entry);
+      link(
+        pnpmKeyId(key, major),
+        needed.map(([name, reference]) => pnpmReferenceId(name, reference, major)),
+      );
+    }
+    for (const { name, reference, dev: isDev } of nextDirectDependencies(doc)) {
+      const id = pnpmReferenceId(name, reference, major);
+      if (id) (isDev ? dev : prod).add(id);
     }
   }
   return buildGraph(edges, prod, dev, includeTests);
