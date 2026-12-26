@@ -5,10 +5,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseGithubDependencies } from "../../src/github/parser.js";
-import { buildSection } from "../../src/orchestrator.js";
+import { orchestrate } from "../../src/orchestrator.js";
 import { parsePastedDependencies } from "../../src/pastedDepsParser.js";
 import { parseMultiPackageInput } from "../../src/multiPackageParser.js";
 import { resolveDependencies } from "../../src/python/depResolver.js";
+
+/** Runs one ecosystem the way the CLI does. */
+const buildSection = async (ecosystem, ctx) =>
+  (await orchestrate(ctx, { ecosystems: new Set([ecosystem]) })).get(ecosystem);
 
 const GIT = 'corp-lib = { git = "https://me:SECRET@host.invalid/corp-lib.git" }';
 const PRIVATE_LOCK = `[[package]]
@@ -143,7 +147,7 @@ describe("names of packages from elsewhere are not sent to PyPI", () => {
     it(`GitHub: ${title}`, async () => {
       const asked = serve(files);
       const githubRef = { owner: "o", repo: "r", ref: "HEAD", subpath: "" };
-      const section = await buildSection("python", { isGithub: true, githubRef }, {});
+      const section = await buildSection("python", { isGithub: true, githubRef });
       assert.equal(section.error, undefined);
       assert.ok(isClean(asked), asked.join());
       assert.ok([...section.results.keys()].includes("public-a"));
@@ -159,7 +163,7 @@ describe("names of packages from elsewhere are not sent to PyPI", () => {
         const folder = fs.mkdtempSync(path.join(os.tmpdir(), "depsview-private-"));
         folders.push(folder);
         for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(folder, name), content);
-        const { results, dangerousDeps } = await buildSection("python", { absolutePath: folder }, {});
+        const { results, dangerousDeps } = await buildSection("python", { absolutePath: folder });
         assert.ok(isClean(asked), asked.join());
         assert.deepEqual([...results.keys()], ["public-a"]);
         assert.equal(dangerousDeps.length, 1);
@@ -173,7 +177,7 @@ describe("names of packages from elsewhere are not sent to PyPI", () => {
       const folder = fs.mkdtempSync(path.join(os.tmpdir(), "depsview-private-"));
       folders.push(folder);
       fs.writeFileSync(path.join(folder, first), files[first]);
-      await buildSection("python", { absolutePath: folder }, {});
+      await buildSection("python", { absolutePath: folder });
       const { deps } = await parsePastedDependencies(files[first], "python");
       assert.ok(isClean(asked), asked.join());
       assert.deepEqual(deps.map((d) => d.name), ["public-a"]);
@@ -186,7 +190,7 @@ describe("names of packages from elsewhere are not sent to PyPI", () => {
     folders.push(folder);
     fs.writeFileSync(path.join(folder, "requirements.txt"), "corp-lib\npublic-a");
     fs.writeFileSync(path.join(folder, "Pipfile"), `[packages]\n${GIT}\n[broken`);
-    const { results } = await buildSection("python", { absolutePath: folder }, {});
+    const { results } = await buildSection("python", { absolutePath: folder });
     assert.ok(isClean(asked), asked.join());
     assert.deepEqual([...results.keys()], ["public-a"]);
   });

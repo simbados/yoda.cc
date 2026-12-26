@@ -78,7 +78,6 @@ function parseBerrySpecifier(spec) {
  * @returns {Array<{ name: string, version: string, resolved: string|null }>}
  */
 function parseYarnLock(content, includeTests = false) {
-  // eslint-disable-line no-unused-vars
   const isBerry = getYarnMajorVersion(content) === 2;
   const lines = content.split("\n");
 

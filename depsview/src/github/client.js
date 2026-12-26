@@ -121,101 +121,74 @@ function buildHeaders() {
 }
 
 /**
- * Lists the contents of a directory in a GitHub repository using the Contents API.
- * Returns an array of entry objects (each with `name`, `type`, and `path` fields)
- * or null when the path does not exist in the repository.
- * Throws when the API returns an unexpected error status.
- * @param {string} owner   - GitHub user or organisation name
- * @param {string} repo    - repository name
- * @param {string} dirPath - path within the repository (empty string for root)
- * @param {string} ref     - branch, tag, or commit SHA
- * @returns {Promise<Array<{ name: string, type: string, path: string }>|null>}
+ * Requests a path of a repository from the Contents API.
+ * @param {string} owner - GitHub user or organisation name
+ * @param {string} repo
+ * @param {string} safePath - already encoded path, empty for the root
+ * @param {string} ref - branch, tag, or commit SHA
+ * @returns {Promise<{ url: string, data: any }|null>} null when the path does not exist
+ * @throws {Error} on network errors and all other error statuses
  */
-async function listDirectory(owner, repo, dirPath, ref) {
+async function fetchContents(owner, repo, safePath, ref) {
   const safeOwner = encodeRepoIdentifier(owner, "owner");
   const safeRepo = encodeRepoIdentifier(repo, "repo");
-  const safeDir = encodeRepoPath(dirPath);
-  const apiPath = safeDir ? `/${safeDir}` : "";
+  const apiPath = safePath ? `/${safePath}` : "";
   const url = `${GITHUB_API}/repos/${safeOwner}/${safeRepo}/contents${apiPath}?ref=${encodeURIComponent(ref)}`;
 
   let response;
   try {
     response = await fetch(url, { headers: buildHeaders() });
   } catch (networkErr) {
-    debugLog(`GitHub network error listing ${url}: ${networkErr.message}`);
+    debugLog(`GitHub network error for ${url}: ${networkErr.message}`);
     throw new Error(`Network error reaching GitHub API: ${networkErr.message}`);
   }
+  if (response.ok) return { url, data: await response.json() };
 
-  if (response.status === 404) {
-    debugLog(`GitHub 404 listing directory: ${url}`);
-    return null;
+  debugLog(`GitHub HTTP ${response.status} for ${url}`);
+  if (response.status === 404) return null;
+  if (response.status === 401) {
+    throw new Error("GitHub API: Unauthorized — set GITHUB_TOKEN for private repos");
   }
-  if (response.status === 403 || response.status === 401) {
-    const msg =
-      response.status === 401
-        ? "Unauthorized — set GITHUB_TOKEN for private repos"
-        : "Forbidden — rate limit may be exceeded; set GITHUB_TOKEN to increase it";
-    debugLog(`GitHub ${response.status} for ${url}: ${msg}`);
-    throw new Error(`GitHub API: ${msg}`);
+  if (response.status === 403) {
+    throw new Error(
+      "GitHub API: Forbidden — rate limit may be exceeded; set GITHUB_TOKEN to increase it",
+    );
   }
-  if (!response.ok) {
-    debugLog(`GitHub HTTP ${response.status} for ${url}`);
-    throw new Error(`GitHub API returned HTTP ${response.status} for ${url}`);
-  }
-
-  const data = await response.json();
-  if (!Array.isArray(data)) {
-    // The path resolved to a file, not a directory
-    debugLog(`GitHub: expected directory listing but got a file object at ${url}`);
-    return null;
-  }
-  return data;
+  throw new Error(`GitHub API returned HTTP ${response.status} for ${url}`);
 }
 
 /**
- * Fetches and decodes the text content of a single file from a GitHub repository.
- * The Contents API returns file content as base64; this function decodes it to a
- * UTF-8 string. Returns null when the file does not exist or cannot be decoded.
- * Throws when the API returns an unexpected error status.
+ * Lists a directory of a repository.
+ * @param {string} owner   - GitHub user or organisation name
+ * @param {string} repo    - repository name
+ * @param {string} dirPath - path within the repository (empty string for root)
+ * @param {string} ref     - branch, tag, or commit SHA
+ * @returns {Promise<Array<{ name: string, type: string, path: string }>|null>} null when
+ *   there is no such directory
+ * @throws {Error} see fetchContents
+ */
+async function listDirectory(owner, repo, dirPath, ref) {
+  const found = await fetchContents(owner, repo, encodeRepoPath(dirPath), ref);
+  // For a file, the API answers with an object.
+  return Array.isArray(found?.data) ? found.data : null;
+}
+
+/**
+ * Fetches the text of a file.
  * @param {string} owner    - GitHub user or organisation name
  * @param {string} repo     - repository name
  * @param {string} filePath - path to the file within the repository
  * @param {string} ref      - branch, tag, or commit SHA
- * @returns {Promise<string|null>} decoded file content, or null if not found
+ * @returns {Promise<string|null>} null when there is no such file
+ * @throws {Error} see fetchContents
  */
 async function fetchFileContent(owner, repo, filePath, ref) {
-  const safeOwner = encodeRepoIdentifier(owner, "owner");
-  const safeRepo = encodeRepoIdentifier(repo, "repo");
   const safePath = encodeRepoPath(filePath);
   if (!safePath) throw new Error(`Invalid GitHub repository path: ${filePath}`);
-  const url = `${GITHUB_API}/repos/${safeOwner}/${safeRepo}/contents/${safePath}?ref=${encodeURIComponent(ref)}`;
+  const found = await fetchContents(owner, repo, safePath, ref);
+  if (!found) return null;
+  const { url, data } = found;
 
-  let response;
-  try {
-    response = await fetch(url, { headers: buildHeaders() });
-  } catch (networkErr) {
-    debugLog(`GitHub network error fetching ${url}: ${networkErr.message}`);
-    throw new Error(`Network error reaching GitHub API: ${networkErr.message}`);
-  }
-
-  if (response.status === 404) {
-    debugLog(`GitHub 404 fetching file: ${url}`);
-    return null;
-  }
-  if (response.status === 403 || response.status === 401) {
-    const msg =
-      response.status === 401
-        ? "Unauthorized — set GITHUB_TOKEN for private repos"
-        : "Forbidden — rate limit may be exceeded; set GITHUB_TOKEN to increase it";
-    debugLog(`GitHub ${response.status} for ${url}: ${msg}`);
-    throw new Error(`GitHub API: ${msg}`);
-  }
-  if (!response.ok) {
-    debugLog(`GitHub HTTP ${response.status} for ${url}`);
-    throw new Error(`GitHub API returned HTTP ${response.status} for ${url}`);
-  }
-
-  const data = await response.json();
   // GitHub leaves the content of files over 1 MB out. The raw format has it.
   if (data.encoding === "none") {
     const raw = await fetch(url, {
@@ -228,7 +201,6 @@ async function fetchFileContent(owner, repo, filePath, ref) {
     debugLog(`GitHub: unexpected response shape for ${url} (encoding=${data.encoding})`);
     return null;
   }
-
   return decodeBase64(data.content);
 }
 

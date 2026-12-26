@@ -28,6 +28,14 @@ const LABELS = [
 
 const LABEL_INFO = new Map(LABELS.map((l) => [l.label, l]));
 
+/** Maps a label colour to its CSS class in the web page and the HTML report. */
+const DEPSDEV_CLASS = {
+  red: "score-bad",
+  orange: "age-orange",
+  yellow: "score-warn",
+  green: "score-good",
+};
+
 /** Maps a depsview ecosystem to the deps.dev website system slug. */
 const DEPSDEV_SITE_SYSTEM = { npm: "npm", python: "pypi", go: "go", rust: "cargo" };
 
@@ -263,6 +271,7 @@ function depsDevPackageUrl(ecosystem, name, version) {
 }
 
 export {
+  DEPSDEV_CLASS,
   classifyFindings,
   depsDevCellText,
   depsDevTooltip,

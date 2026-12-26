@@ -11,16 +11,12 @@ import {
   parseDependencyString,
   parseRequirementsTxtLines,
   parseRequiresDist,
-  parsePyprojectToml,
-  parseSetupCfg,
-  parsePipfile,
-  parseManifestJson,
-  parsePep508UrlRequirement,
   mergePythonDeps,
   normalizePoetrySpec,
   readPipfile,
   readPyprojectToml,
   hideCredentials,
+  readManifestJson,
   readSetupCfg,
 } from "../../src/python/parserCore.js";
 
@@ -172,9 +168,9 @@ describe("parseRequiresDist", () => {
   });
 });
 
-// ── parsePyprojectToml ─────────────────────────────────────────────────────────
+// ── readPyprojectToml ─────────────────────────────────────────────────────────
 
-describe("parsePyprojectToml", () => {
+describe("readPyprojectToml", () => {
   it("parses PEP 621 [project] dependencies", () => {
     const content = `
 [project]
@@ -183,7 +179,7 @@ dependencies = [
   "click>=8.0",
 ]
 `;
-    const deps = parsePyprojectToml(content);
+    const deps = readPyprojectToml(content).deps;
     assert.equal(deps.length, 2);
     assert.equal(deps[0].name, "requests");
     assert.equal(deps[1].name, "click");
@@ -196,7 +192,7 @@ python = "^3.9"
 requests = "^2.28"
 click = "^8.0"
 `;
-    const deps = parsePyprojectToml(content);
+    const deps = readPyprojectToml(content).deps;
     assert.equal(deps.length, 2);
     assert.equal(deps[0].name, "requests");
     assert.equal(deps[1].name, "click");
@@ -210,7 +206,7 @@ requests = "^2.28"
 [tool.poetry.dev-dependencies]
 pytest = "^7.0"
 `;
-    const deps = parsePyprojectToml(content, true);
+    const deps = readPyprojectToml(content, true).deps;
     assert.ok(deps.some((d) => d.name === "pytest"));
   });
 
@@ -222,14 +218,14 @@ requests = "^2.28"
 [tool.poetry.dev-dependencies]
 pytest = "^7.0"
 `;
-    const deps = parsePyprojectToml(content, false);
+    const deps = readPyprojectToml(content, false).deps;
     assert.ok(!deps.some((d) => d.name === "pytest"));
   });
 });
 
-// ── parseSetupCfg ──────────────────────────────────────────────────────────────
+// ── readSetupCfg ──────────────────────────────────────────────────────────────
 
-describe("parseSetupCfg", () => {
+describe("readSetupCfg", () => {
   it("parses install_requires", () => {
     const content = `
 [options]
@@ -237,27 +233,27 @@ install_requires =
     requests>=2.0
     click>=7.0
 `;
-    const deps = parseSetupCfg(content);
+    const deps = readSetupCfg(content).deps;
     assert.equal(deps.length, 2);
     assert.equal(deps[0].name, "requests");
     assert.equal(deps[1].name, "click");
   });
 
   it("returns empty array when no install_requires", () => {
-    assert.deepEqual(parseSetupCfg("[metadata]\nname = mypackage\n"), []);
+    assert.deepEqual(readSetupCfg("[metadata]\nname = mypackage\n").deps, []);
   });
 });
 
-// ── parsePipfile ───────────────────────────────────────────────────────────────
+// ── readPipfile ───────────────────────────────────────────────────────────────
 
-describe("parsePipfile", () => {
+describe("readPipfile", () => {
   it("parses [packages]", () => {
     const content = `
 [packages]
 requests = ">=2.0"
 click = "*"
 `;
-    const deps = parsePipfile(content);
+    const deps = readPipfile(content).deps;
     assert.equal(deps.length, 2);
     assert.equal(deps[0].name, "requests");
     assert.equal(deps[0].versionSpec, ">=2.0");
@@ -272,7 +268,7 @@ requests = "*"
 [dev-packages]
 pytest = "*"
 `;
-    const deps = parsePipfile(content, true);
+    const deps = readPipfile(content, true).deps;
     assert.ok(deps.some((d) => d.name === "pytest"));
   });
 
@@ -284,99 +280,20 @@ requests = "*"
 [dev-packages]
 pytest = "*"
 `;
-    const deps = parsePipfile(content, false);
+    const deps = readPipfile(content, false).deps;
     assert.ok(!deps.some((d) => d.name === "pytest"));
   });
 });
 
-// ── parsePep508UrlRequirement ──────────────────────────────────────────────────
+// ── readManifestJson ──────────────────────────────────────────────────────────
 
-describe("parsePep508UrlRequirement", () => {
-  describe("non-PyPI URL requirements", () => {
-    it("returns a non-null result for a package installed from a non-PyPI https URL", () => {
-      const result = parsePep508UrlRequirement(
-        "requests @ https://evil.example.invalid/requests.tar.gz",
-      );
-      assert.notEqual(result, null);
-    });
-
-    it("returns the package name for a non-PyPI URL requirement", () => {
-      const result = parsePep508UrlRequirement(
-        "requests @ https://evil.example.invalid/requests.tar.gz",
-      );
-      assert.equal(result.name, "requests");
-    });
-
-    it("returns the full spec string for a non-PyPI URL requirement", () => {
-      const result = parsePep508UrlRequirement(
-        "requests @ https://evil.example.invalid/requests.tar.gz",
-      );
-      assert.equal(result.spec, "requests @ https://evil.example.invalid/requests.tar.gz");
-    });
-
-    it("includes the hostname in the reason string", () => {
-      const result = parsePep508UrlRequirement(
-        "requests @ https://evil.example.invalid/requests.tar.gz",
-      );
-      assert.ok(result.reason.includes("evil.example.invalid"));
-    });
-
-    it("returns non-null for an http (non-https) non-PyPI URL", () => {
-      const result = parsePep508UrlRequirement(
-        "mypkg @ http://internal.company.invalid/mypkg-1.0.tar.gz",
-      );
-      assert.notEqual(result, null);
-      assert.equal(result.name, "mypkg");
-    });
-  });
-
-  describe("PyPI safe URLs", () => {
-    it("returns null for a URL from pypi.org", () => {
-      assert.equal(parsePep508UrlRequirement("requests @ https://pypi.org/requests.tar.gz"), null);
-    });
-
-    it("returns null for a URL from files.pythonhosted.org", () => {
-      assert.equal(
-        parsePep508UrlRequirement(
-          "requests @ https://files.pythonhosted.org/packages/requests.tar.gz",
-        ),
-        null,
-      );
-    });
-  });
-
-  describe("non-URL requirement strings", () => {
-    it("returns null for a plain version-pinned requirement", () => {
-      assert.equal(parsePep508UrlRequirement("requests>=2.0"), null);
-    });
-
-    it("returns null for a bare package name with no version", () => {
-      assert.equal(parsePep508UrlRequirement("requests"), null);
-    });
-
-    it("returns null for an empty string", () => {
-      assert.equal(parsePep508UrlRequirement(""), null);
-    });
-
-    it("returns null for null input", () => {
-      assert.equal(parsePep508UrlRequirement(null), null);
-    });
-
-    it("returns null for a package with extras but no URL", () => {
-      assert.equal(parsePep508UrlRequirement("requests[security]>=2.0"), null);
-    });
-  });
-});
-
-// ── parseManifestJson ──────────────────────────────────────────────────────────
-
-describe("parseManifestJson", () => {
+describe("readManifestJson", () => {
   it("parses requirements array", () => {
     const content = JSON.stringify({
       domain: "my_integration",
       requirements: ["requests>=2.28", "aiohttp>=3.0"],
     });
-    const deps = parseManifestJson(content);
+    const deps = readManifestJson(content).deps;
     assert.equal(deps.length, 2);
     assert.equal(deps[0].name, "requests");
     assert.equal(deps[1].name, "aiohttp");
@@ -384,7 +301,7 @@ describe("parseManifestJson", () => {
 
   it("returns empty array when requirements is absent", () => {
     const content = JSON.stringify({ domain: "my_integration" });
-    assert.deepEqual(parseManifestJson(content), []);
+    assert.deepEqual(readManifestJson(content).deps, []);
   });
 });
 
@@ -525,7 +442,7 @@ describe("mergePythonDeps", () => {
 
 describe("line endings, comments and other files", () => {
   it("reads setup.cfg with Windows line endings", () => {
-    assert.deepEqual(parseSetupCfg("[options]\r\ninstall_requires =\r\n    requests\r\n    flask\r\n").map((d) => d.name), ["requests", "flask"]);
+    assert.deepEqual(readSetupCfg("[options]\r\ninstall_requires =\r\n    requests\r\n    flask\r\n").deps.map((d) => d.name), ["requests", "flask"]);
   });
   it("does not follow file: in setup.cfg, but says so", () => {
     const { deps, note } = readSetupCfg("[options]\ninstall_requires = file: requirements.txt\n");

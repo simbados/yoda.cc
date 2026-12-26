@@ -110,22 +110,6 @@ function detectBunResolution(canonical) {
 }
 
 /**
- * Back-compat wrapper around detectBunResolution. Returns the parsed
- * { name, version } only for plain npm-registry entries; returns null for
- * every other resolution kind (workspace, root, alias, file, link, git,
- * github, tarball) so callers using this for npm-only lookups do not see
- * junk version strings.
- *
- * @param {string} canonical
- * @returns {{ name: string, version: string }|null}
- */
-function parseBunPackageKey(canonical) {
-  const res = detectBunResolution(canonical);
-  if (!res || res.kind !== "npm") return null;
-  return { name: res.name, version: res.version };
-}
-
-/**
  * Strips the "#hash" integrity suffix that Bun appends to some resolved URLs.
  * Returns the URL unchanged when no hash suffix is present.
  *
@@ -298,7 +282,6 @@ function parseBunDangerousDeps(content) {
 export {
   parseBunLock,
   parseBunDangerousDeps,
-  parseBunPackageKey,
   detectBunResolution,
   findVersionDelimiter,
   stripUrlHash,

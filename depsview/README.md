@@ -241,12 +241,7 @@ Neither format flags packages as dev-only in the lockfile, so `--include-tests` 
 
 ### Adding a new lock file format
 
-Lock file support is centralised in `src/npm/lockRegistry.js`. Adding a new format requires two steps:
-
-1. Create a parser module (e.g. `src/npm/myLockParser.js`) that exports `parse(content, includeTests)` returning `Array<{ name, version, resolved }>`.
-2. Add one entry to the `NPM_LOCK_FILES` array in `src/npm/lockRegistry.js` with the filename, the parse function, and a `getNote(content)` function (return `null` if no informational note is needed).
-
-Both the CLI and the web/GitHub code paths read from the registry automatically — no other files need to change.
+See [`CLAUDE.md`](CLAUDE.md#how-to-add-a-new-npm-lock-file-format).
 
 ### package.json fallback
 

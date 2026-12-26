@@ -8,6 +8,7 @@
  * Browser-safe — no Node.js imports. Loaded by the web UI via the `web/src` symlink.
  */
 
+import { PURL_TYPE } from "../ecosystems.js";
 import { fetchWithRetry } from "../util/http.js";
 import { scoreKey } from "../util/scoreKey.js";
 
@@ -29,7 +30,25 @@ const MAX_ALTERNATIVES = 5;
 const SYSTEM_BY_PURL_TYPE = { npm: "NPM", pypi: "PYPI", golang: "GO", cargo: "CARGO" };
 
 /** Reverse of SYSTEM_BY_PURL_TYPE, used to rebuild the Map key from the echoed request. */
-const PURL_TYPE_BY_SYSTEM = { NPM: "npm", PYPI: "pypi", GO: "golang", CARGO: "cargo" };
+const PURL_TYPE_BY_SYSTEM = Object.fromEntries(
+  Object.entries(SYSTEM_BY_PURL_TYPE).map(([type, system]) => [system, type]),
+);
+
+/**
+ * Lists the packages to look up. Failed sections and packages that could not be
+ * resolved are left out.
+ * @param {Iterable<{ ecosystem: 'npm'|'python'|'go'|'rust', results?: Map<string, object>, error?: string }>} sections
+ * @returns {Array<{ name: string, version: string, ecosystem: 'npm'|'pypi'|'golang'|'cargo' }>}
+ */
+function packagesForDepsDev(sections) {
+  return [...sections]
+    .filter((section) => !section.error && section.results)
+    .flatMap(({ ecosystem, results }) =>
+      [...results.values()]
+        .filter((pkg) => !pkg.error)
+        .map(({ name, version }) => ({ name, version, ecosystem: PURL_TYPE[ecosystem] })),
+    );
+}
 
 /**
  * Strips control characters (C0/C1, incl. ANSI ESC), bidi / directional marks,
@@ -276,6 +295,7 @@ function countUnchecked(packages, findings) {
 }
 
 export {
+  packagesForDepsDev,
   countUnchecked,
   fetchDepsDevFindings,
   buildFindingsRequests,

@@ -9,19 +9,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isTestRequirementsFile } from "./testFilter.js";
-import { MANIFEST_OF_LOCK, PYTHON_FILENAMES, PYTHON_LOCK_FILENAMES } from "./filenames.js";
+import { MANIFEST_OF_LOCK, PYTHON_FILENAMES, PYTHON_LOCK_FILENAMES } from "../ecosystems.js";
 import { readPythonFile, readPythonLock } from "./lockParser.js";
 import {
   mergePythonDeps,
   guessSources,
   settleSources,
   sourcesOf,
-  parseDependencyString,
-  parseRequiresDist,
-  parsePyprojectToml,
-  parseSetupCfg,
-  parsePipfile,
-  parseManifestJson,
   readManifestJson,
   readPipfile,
   readPyprojectToml,
@@ -296,13 +290,4 @@ function parseDependencyFile(projectPath, options = {}) {
   );
 }
 
-export {
-  parseDependencyFile,
-  parseRequirementsFiles,
-  parseRequiresDist,
-  parseDependencyString,
-  parsePyprojectToml,
-  parseManifestJson,
-  parseSetupCfg,
-  parsePipfile,
-};
+export { parseDependencyFile, parseRequirementsFiles };

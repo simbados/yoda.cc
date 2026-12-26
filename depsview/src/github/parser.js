@@ -11,9 +11,15 @@
  */
 
 import { listDirectory, fetchFileContent } from "./client.js";
-import { parsePackageJson } from "../npm/parserCore.js";
-import { NPM_LOCK_FILES, NPM_LOCK_FILENAMES, readLockGraph } from "../npm/lockRegistry.js";
-import { MANIFEST_OF_LOCK, PYTHON_FILENAMES, PYTHON_LOCK_FILENAMES } from "../python/filenames.js";
+import {
+  CARGO_FILENAMES,
+  GO_FILENAMES,
+  MANIFEST_OF_LOCK,
+  NPM_FILENAMES,
+  PYTHON_FILENAMES,
+  PYTHON_LOCK_FILENAMES,
+} from "../ecosystems.js";
+import { readNpmFile } from "../npm/lockRegistry.js";
 import { readPythonFile, readPythonLock } from "../python/lockParser.js";
 import {
   guessSources,
@@ -23,21 +29,9 @@ import {
   sourcesOf,
 } from "../python/parserCore.js";
 import { isTestDirectory, isTestRequirementsFile } from "../python/testFilter.js";
-import {
-  parseGoSum,
-  parseGoMod,
-  parseGoModReplaces,
-  parseUsedModules,
-  getGoModNote,
-} from "../go/parserCore.js";
-import { cargoLockGraph } from "../rust/lockGraph.js";
-import { parseCargoLock, parseCargoToml } from "../rust/parserCore.js";
-import { partitionNpmPackages } from "../npm/registryFilter.js";
-import { partitionGoModules } from "../go/moduleFilter.js";
-import { partitionCargoPackages } from "../rust/crateFilter.js";
-
-/** Recognised dependency filenames, checked case-sensitively against the repo listing. */
-const DEP_FILENAMES = new Set(PYTHON_FILENAMES);
+import { readGoFile } from "../go/moduleFilter.js";
+import { parseUsedModules } from "../go/parserCore.js";
+import { readCargoFile } from "../rust/crateFilter.js";
 
 /**
  * How many directory levels below the starting path to search.
@@ -156,6 +150,44 @@ async function parseRequirementsTxtAsync(
 }
 
 /**
+ * Lists the folder that was asked for.
+ * @param {{ owner: string, repo: string, ref: string, subpath: string }} githubRef
+ * @returns {Promise<Array<{ name: string, type: string, path: string }>>}
+ * @throws {Error} when it does not exist
+ */
+async function listRoot({ owner, repo, ref, subpath }) {
+  const listing = await listDirectory(owner, repo, subpath, ref);
+  if (listing) return listing;
+  throw new Error(`Directory not found: ${subpath || "/"} in ${owner}/${repo} at ref "${ref}"`);
+}
+
+/**
+ * Fetches the first of the wanted files that a folder has. Other folders are not searched.
+ * @param {{ owner: string, repo: string, ref: string, subpath: string }} githubRef
+ * @param {string} label - ecosystem name for error messages, e.g. "Rust"
+ * @param {string[]} wanted - filenames in order of preference
+ * @returns {Promise<{ filename: string, content: string, fileNames: Set<string> }>}
+ *   `fileNames` are all files of the folder
+ * @throws {Error} when there is none, or when it cannot be fetched
+ */
+async function fetchFirstFile(githubRef, label, wanted) {
+  const { owner, repo, ref, subpath } = githubRef;
+  const listing = await listRoot(githubRef);
+  const fileNames = new Set(listing.filter((e) => e.type === "file").map((e) => e.name));
+  const filename = wanted.find((name) => fileNames.has(name));
+  if (!filename) {
+    const location = [owner, repo, subpath].filter(Boolean).join("/");
+    throw new Error(
+      `No ${label} dependency file found in ${location} (ref: ${ref}). Looked for: ${wanted.join(", ")}`,
+    );
+  }
+  const filePath = resolvePath(subpath, filename);
+  const content = await fetchFileContent(owner, repo, filePath, ref);
+  if (!content) throw new Error(`Failed to fetch ${filePath} from ${owner}/${repo}`);
+  return { filename, content, fileNames };
+}
+
+/**
  * Recursively lists the given directory and all subdirectories up to maxDepth
  * levels below it. Returns an array of { dirPath, depFiles } objects — one entry
  * for each directory that contains at least one recognised dependency filename.
@@ -174,7 +206,7 @@ async function findDepFiles(owner, repo, ref, dirPath, depth, includeTests = fal
   if (!listing) return [];
 
   const depFiles = listing
-    .filter((entry) => entry.type === "file" && DEP_FILENAMES.has(entry.name))
+    .filter((entry) => entry.type === "file" && PYTHON_FILENAMES.includes(entry.name))
     .map((entry) => entry.name);
 
   const localResult = depFiles.length > 0 ? [{ dirPath, depFiles }] : [];
@@ -229,21 +261,14 @@ function pickPythonFiles(found) {
 async function parseGithubDependencies({ owner, repo, ref, subpath }, options = {}) {
   const { includeTests = false } = options;
 
-  // Check that the starting directory actually exists before traversing, so we
-  // can give a clear "Directory not found" error instead of "no dep files found".
-  const rootListing = await listDirectory(owner, repo, subpath, ref);
-  if (!rootListing) {
-    const dir = subpath || "/";
-    throw new Error(`Directory not found: ${dir} in ${owner}/${repo} at ref "${ref}"`);
-  }
-
+  await listRoot({ owner, repo, ref, subpath });
   const found = await findDepFiles(owner, repo, ref, subpath, 0, includeTests);
 
   if (found.length === 0) {
     const location = subpath ? `${owner}/${repo}/${subpath}` : `${owner}/${repo}`;
     throw new Error(
       `No dependency file found in ${location} (ref: ${ref}, searched ${MAX_DEPTH} levels deep). ` +
-        `Looked for: ${[...DEP_FILENAMES].join(", ")}`,
+        `Looked for: ${PYTHON_FILENAMES.join(", ")}`,
     );
   }
 
@@ -333,89 +358,24 @@ async function parseGithubDependencies({ owner, repo, ref, subpath }, options = 
 }
 
 /**
- * Parses npm dependencies from a GitHub repository.
- * Checks the starting directory for each registered lock file in priority order
- * (defined by NPM_LOCK_FILES), then falls back to package.json. No directory
- * traversal is performed; pass a subpath to point at a nested package root.
- *
+ * Reads the npm dependencies of a folder in a GitHub repository.
  * @param {{ owner: string, repo: string, ref: string, subpath: string }} githubRef
  * @param {{ includeTests?: boolean }} [options]
- * @returns {Promise<{ deps: Array<{ name: string, version?: string, versionSpec?: string|null }>, source: string }>}
+ * @returns {Promise<object>} see readNpmFile
  */
-async function parseGithubNpmDependencies({ owner, repo, ref, subpath }, options = {}) {
-  const { includeTests = false } = options;
-
-  const listing = await listDirectory(owner, repo, subpath, ref);
-  if (!listing) {
-    const dir = subpath || "/";
-    throw new Error(`Directory not found: ${dir} in ${owner}/${repo} at ref "${ref}"`);
-  }
-
-  const fileNames = new Set(listing.filter((e) => e.type === "file").map((e) => e.name));
-
-  const lockEntry = NPM_LOCK_FILES.find((e) => fileNames.has(e.filename));
-  const preferred = lockEntry
-    ? lockEntry.filename
-    : fileNames.has("package.json")
-      ? "package.json"
-      : null;
-
-  if (!preferred) {
-    const location = subpath ? `${owner}/${repo}/${subpath}` : `${owner}/${repo}`;
-    throw new Error(
-      `No npm dependency file found in ${location} (ref: ${ref}). Looked for: ${[...NPM_LOCK_FILENAMES].join(", ")}, package.json`,
-    );
-  }
-
-  const filePath = subpath ? `${subpath}/${preferred}` : preferred;
-  const content = await fetchFileContent(owner, repo, filePath, ref);
-  if (!content) {
-    throw new Error(`Failed to fetch ${filePath} from ${owner}/${repo}`);
-  }
-
-  if (lockEntry) {
-    const rawDeps = lockEntry.parse(content, includeTests);
-    const note = lockEntry.getNote(content);
-    const warning = lockEntry.getWarning(content, includeTests);
-    const dangerousDeps = lockEntry.getDangerousDeps
-      ? lockEntry.getDangerousDeps(content, includeTests)
-      : [];
-    const { publicPkgs, privateCount, privatePkgs } = partitionNpmPackages(rawDeps);
-    return {
-      deps: publicPkgs,
-      source: preferred,
-      note,
-      warning,
-      privateCount,
-      privatePkgs,
-      dangerousDeps,
-      graph: readLockGraph(preferred, content, includeTests),
-    };
-  }
-
-  // package.json fallback: returns { deps, dangerousDeps }
-  const { deps, dangerousDeps } = parsePackageJson(content, includeTests);
-  return {
-    deps,
-    source: preferred,
-    note: null,
-    warning: null,
-    privateCount: 0,
-    privatePkgs: [],
-    dangerousDeps,
-  };
+async function parseGithubNpmDependencies(githubRef, { includeTests = false } = {}) {
+  const { filename, content } = await fetchFirstFile(githubRef, "npm", NPM_FILENAMES);
+  return readNpmFile(filename, content, includeTests);
 }
 
 /**
  * Marks which modules of a go.sum are direct and which versions are in use, according to
  * the go.mod next to it.
  * @param {Array<{ name: string, version: string }>} modules - from parseGoSum
- * @param {string|null} modContent - go.mod content, null when there is none
- * @returns {Array<{ name: string, version: string, indirect?: boolean, selected?: boolean }>}
- *   without the marks when there is no go.mod
+ * @param {string} modContent - go.mod content
+ * @returns {Array<{ name: string, version: string, indirect: boolean, selected: boolean }>}
  */
 function markFromGoMod(modules, modContent) {
-  if (!modContent) return modules;
   const listed = new Set(modules.map((m) => `${m.name}@${m.version}`));
   const used = new Map();
   for (const { name, version, indirect } of parseUsedModules(modContent)) {
@@ -435,128 +395,35 @@ function markFromGoMod(modules, modContent) {
 }
 
 /**
- * Parses Go dependencies from a GitHub repository.
- * Checks the starting directory for go.sum first (preferred, full transitive
- * closure), then falls back to go.mod. No directory traversal is performed;
- * pass a subpath to point at a nested module root.
- *
+ * Reads the Go modules of a folder in a GitHub repository. A go.sum does not say which
+ * modules are direct, so the go.mod next to it is read as well.
  * @param {{ owner: string, repo: string, ref: string, subpath: string }} githubRef
- * @returns {Promise<{ deps: Array<{ name: string, version: string, indirect?: boolean }>, source: string, note: string|null, privateCount: number, privatePkgs: Array, dangerousDeps: Array }>}
+ * @returns {Promise<object>} see readGoFile; modules of a go.sum carry `indirect` and
+ *   `selected` when the go.mod could be read
  */
-async function parseGithubGoDependencies({ owner, repo, ref, subpath }) {
-  const listing = await listDirectory(owner, repo, subpath, ref);
-  if (!listing) {
-    const dir = subpath || "/";
-    throw new Error(`Directory not found: ${dir} in ${owner}/${repo} at ref "${ref}"`);
-  }
+async function parseGithubGoDependencies(githubRef) {
+  const { filename, content, fileNames } = await fetchFirstFile(githubRef, "Go", GO_FILENAMES);
+  const result = readGoFile(filename, content);
+  if (filename === "go.mod" || !fileNames.has("go.mod")) return result;
 
-  const fileNames = new Set(listing.filter((e) => e.type === "file").map((e) => e.name));
-
-  const preferred = fileNames.has("go.sum") ? "go.sum" : fileNames.has("go.mod") ? "go.mod" : null;
-
-  if (!preferred) {
-    const location = subpath ? `${owner}/${repo}/${subpath}` : `${owner}/${repo}`;
-    throw new Error(
-      `No Go dependency file found in ${location} (ref: ${ref}). Looked for: go.sum, go.mod`,
-    );
-  }
-
-  const filePath = subpath ? `${subpath}/${preferred}` : preferred;
-  const content = await fetchFileContent(owner, repo, filePath, ref);
-  if (!content) {
-    throw new Error(`Failed to fetch ${filePath} from ${owner}/${repo}`);
-  }
-
-  // go.sum does not say which modules are direct; the go.mod next to it does.
-  const modPath = subpath ? `${subpath}/go.mod` : "go.mod";
-  const modContent =
-    preferred === "go.sum" && fileNames.has("go.mod")
-      ? await fetchFileContent(owner, repo, modPath, ref).catch(() => null)
-      : null;
-  const rawDeps =
-    preferred === "go.sum" ? markFromGoMod(parseGoSum(content), modContent) : parseGoMod(content);
-  const unreadNote =
-    fileNames.has("go.mod") && !modContent
-      ? "The go.mod next to this go.sum could not be read, so direct dependencies are unknown."
-      : null;
-  const note = preferred === "go.mod" ? getGoModNote(content) : unreadNote;
-  const { publicMods, privateCount, privateMods } = partitionGoModules(rawDeps);
-  // Replace directives are only reported when go.mod is the primary source.
-  const dangerousDeps = preferred === "go.mod" ? parseGoModReplaces(content).dangerousDeps : [];
-  return {
-    deps: publicMods,
-    source: preferred,
-    note,
-    privateCount,
-    privatePkgs: privateMods,
-    dangerousDeps,
-  };
+  const { owner, repo, ref, subpath } = githubRef;
+  const modPath = resolvePath(subpath, "go.mod");
+  const modContent = await fetchFileContent(owner, repo, modPath, ref).catch(() => null);
+  if (modContent) return { ...result, deps: markFromGoMod(result.deps, modContent) };
+  const note =
+    "The go.mod next to this go.sum could not be read, so direct dependencies are unknown.";
+  return { ...result, note };
 }
 
 /**
- * Parses Rust dependencies from a GitHub repository.
- * Checks the starting directory for Cargo.lock first (preferred, full transitive
- * closure with exact versions), then falls back to Cargo.toml. No directory
- * traversal is performed; pass a subpath to point at a nested crate root.
- *
- * When Cargo.lock is the source, `dangerousDeps` is empty because detecting
- * non-registry specs would require a second fetch of Cargo.toml; those specs
- * are only surfaced when Cargo.toml is the primary source (mirrors how Go
- * only reports go.mod `replace` directives when go.mod is primary).
- *
+ * Reads the Rust crates of a folder in a GitHub repository. With a Cargo.lock, crates from
+ * outside a registry are not reported, because they are only named in Cargo.toml.
  * @param {{ owner: string, repo: string, ref: string, subpath: string }} githubRef
- * @returns {Promise<{
- *   deps: Array<{ name: string, version?: string, source?: string|null, versionSpec?: string|null }>,
- *   source: string,
- *   privateCount: number,
- *   privatePkgs: Array<{ name: string, url: string }>,
- *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>,
- *   graph?: object
- * }>} `graph` (Cargo.lock only) is described in util/dependencyPaths.js
+ * @returns {Promise<object>} see readCargoFile
  */
-async function parseGithubRustDependencies({ owner, repo, ref, subpath }) {
-  const listing = await listDirectory(owner, repo, subpath, ref);
-  if (!listing) {
-    const dir = subpath || "/";
-    throw new Error(`Directory not found: ${dir} in ${owner}/${repo} at ref "${ref}"`);
-  }
-
-  const fileNames = new Set(listing.filter((e) => e.type === "file").map((e) => e.name));
-
-  const preferred = fileNames.has("Cargo.lock")
-    ? "Cargo.lock"
-    : fileNames.has("Cargo.toml")
-      ? "Cargo.toml"
-      : null;
-
-  if (!preferred) {
-    const location = subpath ? `${owner}/${repo}/${subpath}` : `${owner}/${repo}`;
-    throw new Error(
-      `No Rust dependency file found in ${location} (ref: ${ref}). Looked for: Cargo.lock, Cargo.toml`,
-    );
-  }
-
-  const filePath = subpath ? `${subpath}/${preferred}` : preferred;
-  const content = await fetchFileContent(owner, repo, filePath, ref);
-  if (!content) {
-    throw new Error(`Failed to fetch ${filePath} from ${owner}/${repo}`);
-  }
-
-  if (preferred === "Cargo.lock") {
-    const packages = parseCargoLock(content);
-    const { publicPkgs, privateCount, privatePkgs } = partitionCargoPackages(packages);
-    return {
-      deps: publicPkgs,
-      source: "Cargo.lock",
-      privateCount,
-      privatePkgs,
-      dangerousDeps: [],
-      graph: cargoLockGraph(packages),
-    };
-  }
-
-  const { deps, dangerousDeps } = parseCargoToml(content);
-  return { deps, source: "Cargo.toml", privateCount: 0, privatePkgs: [], dangerousDeps };
+async function parseGithubRustDependencies(githubRef) {
+  const { filename, content } = await fetchFirstFile(githubRef, "Rust", CARGO_FILENAMES);
+  return readCargoFile(filename, content);
 }
 
 export {

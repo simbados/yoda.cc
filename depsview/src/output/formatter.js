@@ -17,8 +17,9 @@
  * ecosystems are present.
  */
 
-import { countDirect } from "../util/countDirect.js";
-import { domainOf, groupByDomain } from "./nonStandardSources.js";
+import { ECOSYSTEM_ORDER, PURL_TYPE, downloadsLabel as labelForDownloads } from "../ecosystems.js";
+import { countDirect, skippedNote } from "../util/summary.js";
+import { groupByDomain } from "./nonStandardSources.js";
 import { scoreKey } from "../util/scoreKey.js";
 import { classifyFindings, depsDevCellText, depsDevBannerLines } from "../depsdev/signals.js";
 
@@ -30,26 +31,6 @@ const ANSI_RESET = "\x1b[0m";
 
 /** Maps a deps.dev label colour band to its ANSI escape code. */
 const DEPSDEV_ANSI = { red: ANSI_RED, orange: ANSI_ORANGE, yellow: ANSI_YELLOW, green: ANSI_GREEN };
-
-/** Ecosystems are always rendered in this fixed order. */
-const ECOSYSTEM_ORDER = ["npm", "python", "go", "rust"];
-
-/**
- * Maps a depsview ecosystem label to the corresponding PURL type.
- * Used only for looking up deps.dev findings by the canonical map key
- * (`${purl}:${name.toLowerCase()}@${version}`).
- * @param {'npm'|'python'|'go'|'rust'|'rust'} ecosystem
- * @returns {'npm'|'pypi'|'golang'|'cargo'}
- */
-function purlEcosystem(ecosystem) {
-  return ecosystem === "python"
-    ? "pypi"
-    : ecosystem === "go"
-      ? "golang"
-      : ecosystem === "rust"
-        ? "cargo"
-        : "npm";
-}
 
 /**
  * Returns the number of whole days between a date string and a reference date.
@@ -63,6 +44,19 @@ function daysSince(dateStr, now) {
   if (!dateStr || dateStr === "unknown") return Infinity;
   const diffMs = now - new Date(dateStr);
   return Math.floor(diffMs / (1000 * 60 * 60 * 24));
+}
+
+/**
+ * Returns the colour for a date cell: red up to 3 days old, orange up to 7, yellow up to 30.
+ * @param {string} dateStr - ISO date, or "unknown"
+ * @param {Date} now
+ * @returns {string|null} null for older or unknown dates
+ */
+function ageColor(dateStr, now) {
+  const days = daysSince(dateStr, now);
+  if (days <= 3) return ANSI_RED;
+  if (days <= 7) return ANSI_ORANGE;
+  return days <= 30 ? ANSI_YELLOW : null;
 }
 
 /**
@@ -101,8 +95,7 @@ function applyColor(cell, color) {
  */
 function sortedResults(results, opts = {}) {
   const { ecosystem, depsDevFindings = null } = opts;
-  const purlEco = ecosystem ? purlEcosystem(ecosystem) : null;
-  const withDepsDev = depsDevFindings != null && purlEco != null;
+  const withDepsDev = depsDevFindings != null && ecosystem != null;
 
   return [...results.values()]
     .map((r) => ({
@@ -119,7 +112,7 @@ function sortedResults(results, opts = {}) {
             depsDev: r.error
               ? null
               : classifyFindings(
-                  depsDevFindings.get(scoreKey(purlEco, r.name, r.version)),
+                  depsDevFindings.get(scoreKey(PURL_TYPE[ecosystem], r.name, r.version)),
                   r.version,
                 ),
           }
@@ -221,7 +214,7 @@ function formatTable(results, directNames, opts = {}) {
     privateCount = 0,
     privatePkgs = [],
     dangerousDeps = [],
-    firstRelease = true,
+    firstRelease: showFirst = true,
     printHeader = false,
   } = opts;
 
@@ -229,10 +222,7 @@ function formatTable(results, directNames, opts = {}) {
     console.log(`=== ${ecosystem} ===`);
   }
   if (note) console.log(`[note] ${note}`);
-  if (privateCount > 0)
-    console.log(
-      `[note] ${privateCount} private package${privateCount === 1 ? "" : "s"} skipped (not on public registry).`,
-    );
+  if (privateCount > 0) console.log(`[note] ${skippedNote(privateCount)}`);
 
   const rows = sortedResults(results, { ecosystem, depsDevFindings });
   if (rows.length === 0) {
@@ -243,7 +233,6 @@ function formatTable(results, directNames, opts = {}) {
   }
 
   const showDepsDev = depsDevFindings != null && ecosystem != null;
-  const showFirst = firstRelease;
 
   if (showDepsDev) {
     for (const line of depsDevBannerLines(rows)) console.log(applyColor(line, ANSI_RED));
@@ -285,24 +274,10 @@ function formatTable(results, directNames, opts = {}) {
 
   const now = new Date();
   for (const row of rows) {
-    const relAge = daysSince(row.released, now);
-    const relColor =
-      relAge <= 3 ? ANSI_RED : relAge <= 7 ? ANSI_ORANGE : relAge <= 30 ? ANSI_YELLOW : null;
-    const releasedCell = applyColor(pad(row.released, colRel), relColor);
-
-    let firstRelCell = "";
-    if (showFirst) {
-      const firstAge = daysSince(row.firstReleased, now);
-      const firstColor =
-        firstAge <= 3
-          ? ANSI_RED
-          : firstAge <= 7
-            ? ANSI_ORANGE
-            : firstAge <= 30
-              ? ANSI_YELLOW
-              : null;
-      firstRelCell = applyColor(pad(row.firstReleased, colFirst), firstColor);
-    }
+    const releasedCell = applyColor(pad(row.released, colRel), ageColor(row.released, now));
+    const firstRelCell = showFirst
+      ? applyColor(pad(row.firstReleased, colFirst), ageColor(row.firstReleased, now))
+      : "";
 
     let depsDevCell = "";
     if (showDepsDev) {
@@ -362,24 +337,13 @@ function formatMulti(sections, opts = {}) {
       console.log(`Not checked: ${error}\n`);
       continue;
     }
-    const {
-      results,
-      directNames,
-      source,
-      note,
-      privateCount = 0,
-      privatePkgs = [],
-      dangerousDeps = [],
-    } = sections.get(ecosystem);
+    const { results, directNames, source, note, privateCount, privatePkgs, dangerousDeps } =
+      sections.get(ecosystem);
+    const label = labelForDownloads(ecosystem, downloadStats);
     formatTable(results, directNames, {
       ecosystem,
-      // Per-ecosystem column rules. Rust (crates.io 90-day figure) and npm
-      // (api.npmjs.org last-month figure) always show downloads — cheap bulk
-      // fetches. Python shows them only when the user opted in with
-      // --download-stats (pypistats is rate-limited).
-      downloadStats:
-        ecosystem === "rust" || ecosystem === "npm" || (downloadStats && ecosystem === "python"),
-      downloadsLabel: ecosystem === "rust" ? "Downloads (90d)" : "Downloads/mo",
+      downloadStats: label !== null,
+      downloadsLabel: label ?? undefined,
       depsDevFindings,
       source,
       note,
@@ -425,8 +389,7 @@ function formatJson(sections, opts = {}) {
       continue;
     }
     const includeFirst = ecosystem !== "go";
-    const includeDownloads =
-      ecosystem === "rust" || ecosystem === "npm" || (downloadStats && ecosystem === "python");
+    const includeDownloads = labelForDownloads(ecosystem, downloadStats) !== null;
 
     out[ecosystem] = sortedResults(results, {
       ecosystem,
@@ -468,11 +431,8 @@ export {
   formatJson,
   sortedResults,
   daysSince,
-  purlEcosystem,
-  ECOSYSTEM_ORDER,
   ANSI_RED,
   ANSI_ORANGE,
   ANSI_YELLOW,
   ANSI_GREEN,
-  ANSI_RESET,
 };

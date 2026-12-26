@@ -2,7 +2,7 @@ import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { resolveDependencies } from "../../src/npm/depResolver.js";
 import { parsePackageJson } from "../../src/npm/parserCore.js";
-import { countDirect } from "../../src/util/countDirect.js";
+import { countDirect } from "../../src/util/summary.js";
 import { _clearCache } from "../../src/npm/npmClient.js";
 import { _clearCache as _clearStatsCache } from "../../src/npm/npmStatsClient.js";
 

@@ -1,7 +1,5 @@
 /**
  * Shared HTTP utilities used by all registry API clients.
- * Centralises sleep() and the fetchWithRetry() pattern that was previously
- * duplicated across npmClient.js, pypiClient.js, and pypiStatsClient.js.
  */
 
 import { debugLog } from "./debugging.js";
@@ -63,6 +61,7 @@ function sleep(ms) {
  * @param {number}  [opts.retryBaseMs=1000]          - base delay for exponential backoff
  * @param {object}  [opts.headers={}]                - additional request headers
  * @param {(waitMs: number) => void} [opts.onRetry]  - called before each wait
+ * @param {number}  [opts.maxRetryAfterMs=60000]     - longest wait a Retry-After header may ask for
  * @param {string}  [opts.method='GET']              - HTTP method
  * @param {string}  [opts.body]                      - request body (for POST/PUT)
  * @param {'json'|'text'} [opts.responseType='json'] - how to parse a successful response
@@ -79,6 +78,7 @@ async function fetchWithRetry(url, opts = {}) {
     body,
     responseType = "json",
     onRetry,
+    maxRetryAfterMs,
   } = opts;
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -102,7 +102,7 @@ async function fetchWithRetry(url, opts = {}) {
     if (response.status === 429) {
       const retryAfter = response.headers.get("retry-after");
       const fallbackMs = retryBaseMs * 2 ** attempt;
-      const waitMs = parseRetryAfterMs(retryAfter, fallbackMs, opts.maxRetryAfterMs);
+      const waitMs = parseRetryAfterMs(retryAfter, fallbackMs, maxRetryAfterMs);
       debugLog(
         `${serviceName} rate-limited (429) for ${url}, waiting ${waitMs}ms (attempt ${attempt + 1}/${maxRetries})`,
       );

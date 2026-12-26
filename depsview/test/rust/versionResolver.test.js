@@ -2,9 +2,6 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  parseSemver,
-  compareSemver,
-  isPreRelease,
   matchVersions,
 } from "../../src/rust/versionResolver.js";
 
@@ -15,74 +12,6 @@ import {
  * @returns {boolean}
  */
 const satisfies = (version, requirement) => matchVersions(requirement, [version]).length === 1;
-
-// ── parseSemver ───────────────────────────────────────────────────────────────
-
-describe("parseSemver", () => {
-  it("parses a plain three-component version", () => {
-    assert.deepEqual(parseSemver("1.2.3"), { major: 1, minor: 2, patch: 3, pre: null });
-  });
-
-  it("defaults missing components to zero", () => {
-    assert.deepEqual(parseSemver("1"), { major: 1, minor: 0, patch: 0, pre: null });
-  });
-
-  it("strips build metadata", () => {
-    assert.deepEqual(parseSemver("1.2.3+build.5"), { major: 1, minor: 2, patch: 3, pre: null });
-  });
-
-  it("splits pre-release identifiers into numbers and strings", () => {
-    assert.deepEqual(parseSemver("1.0.0-alpha.1"), {
-      major: 1,
-      minor: 0,
-      patch: 0,
-      pre: ["alpha", 1],
-    });
-  });
-});
-
-// ── compareSemver ─────────────────────────────────────────────────────────────
-
-describe("compareSemver", () => {
-  it("orders by major then minor then patch", () => {
-    assert.ok(compareSemver(parseSemver("2.0.0"), parseSemver("1.9.9")) > 0);
-    assert.ok(compareSemver(parseSemver("1.2.0"), parseSemver("1.1.9")) > 0);
-    assert.ok(compareSemver(parseSemver("1.1.1"), parseSemver("1.1.2")) < 0);
-  });
-
-  it("returns 0 for equal versions", () => {
-    assert.equal(compareSemver(parseSemver("1.2.3"), parseSemver("1.2.3")), 0);
-  });
-
-  it("ranks a pre-release below the corresponding release", () => {
-    assert.ok(compareSemver(parseSemver("1.0.0-alpha"), parseSemver("1.0.0")) < 0);
-    assert.ok(compareSemver(parseSemver("1.0.0"), parseSemver("1.0.0-alpha")) > 0);
-  });
-
-  it("compares numeric pre-release identifiers numerically", () => {
-    assert.ok(compareSemver(parseSemver("1.0.0-alpha.2"), parseSemver("1.0.0-alpha.10")) < 0);
-  });
-
-  it("ranks numeric pre-release identifiers below string ones", () => {
-    assert.ok(compareSemver(parseSemver("1.0.0-1"), parseSemver("1.0.0-alpha")) < 0);
-  });
-
-  it("ranks a shorter pre-release set below a longer one with the same prefix", () => {
-    assert.ok(compareSemver(parseSemver("1.0.0-alpha"), parseSemver("1.0.0-alpha.1")) < 0);
-  });
-});
-
-// ── isPreRelease ──────────────────────────────────────────────────────────────
-
-describe("isPreRelease", () => {
-  it("returns true for a pre-release version", () => {
-    assert.equal(isPreRelease("1.0.0-beta.1"), true);
-  });
-
-  it("returns false for a stable version", () => {
-    assert.equal(isPreRelease("1.0.0"), false);
-  });
-});
 
 // ── matchVersions ──────────────────────────────────────────────────────
 

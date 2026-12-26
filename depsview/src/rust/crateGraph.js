@@ -16,7 +16,8 @@
  */
 
 import { normalizeCrateName } from "./parserCore.js";
-import { compareSemver, isPreRelease, matchVersions, parseSemver } from "./versionResolver.js";
+import { matchVersions } from "./versionResolver.js";
+import { compareSemver, isPreRelease, parseSemver } from "../util/semver.js";
 
 /** Marks an entry in a requirement set that stands for "must have this feature". */
 const FEATURE_PREFIX = "feature:";

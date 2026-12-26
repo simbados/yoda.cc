@@ -250,7 +250,7 @@ describe("buildSite", () => {
         "_headers",
         ".well-known/security.txt",
         `v/js-${jsHash}/app.js`,
-        `v/js-${jsHash}/src/npm/lockFilenames.js`,
+        `v/js-${jsHash}/src/ecosystems.js`,
         `v/js-${jsHash}/src/depsdev/client.js`,
         `v/js-${jsHash}/src/github/url.js`,
         `v/js-${jsHash}/src/multiPackageParser.js`,

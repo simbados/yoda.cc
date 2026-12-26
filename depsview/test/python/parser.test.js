@@ -10,15 +10,13 @@ import path from "node:path";
 import os from "node:os";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import { parseDependencyFile, parseRequirementsFiles } from "../../src/python/parser.js";
 import {
-  parseDependencyFile,
-  parseRequirementsFiles,
-  parseRequiresDist,
+  mergePythonDeps,
   parseDependencyString,
-  parsePyprojectToml,
-  parsePipfile,
-} from "../../src/python/parser.js";
-import { mergePythonDeps } from "../../src/python/parserCore.js";
+  parseRequiresDist,
+  readPyprojectToml,
+} from "../../src/python/parserCore.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(__dirname, "../fixtures");
@@ -398,9 +396,9 @@ describe("pyproject.toml — PEP 621 [project] dependencies", () => {
   });
 });
 
-// ── parsePyprojectToml: PEP 508 environment markers ──────────────────────────
+// ── readPyprojectToml: PEP 508 environment markers ──────────────────────────
 
-describe("parsePyprojectToml — PEP 508 environment markers in [project] dependencies", () => {
+describe("readPyprojectToml — PEP 508 environment markers in [project] dependencies", () => {
   /**
    * Asserts that the multiline dependency array from pyca/cryptography (single-quoted
    * marker values inside double-quoted strings, interleaved comments) yields exactly
@@ -419,7 +417,7 @@ describe("parsePyprojectToml — PEP 508 environment markers in [project] depend
       "]",
       "",
     ].join("\n");
-    assert.deepEqual(parsePyprojectToml(content), [
+    assert.deepEqual(readPyprojectToml(content).deps, [
       { name: "cffi", versionSpec: ">=2.0.0,>=2.1.1" },
       { name: "typing-extensions", versionSpec: ">=4.13.2", inactive: true },
     ]);
@@ -439,7 +437,7 @@ describe("parsePyprojectToml — PEP 508 environment markers in [project] depend
       "]",
       "",
     ].join("\n");
-    assert.deepEqual(parsePyprojectToml(content), [
+    assert.deepEqual(readPyprojectToml(content).deps, [
       { name: "requests", versionSpec: ">=2.0" },
       { name: "click", versionSpec: null },
     ]);
@@ -457,7 +455,7 @@ describe("parsePyprojectToml — PEP 508 environment markers in [project] depend
       "]",
       "",
     ].join("\n");
-    assert.deepEqual(parsePyprojectToml(content), [
+    assert.deepEqual(readPyprojectToml(content).deps, [
       { name: "click", versionSpec: ">=7", inactive: true },
       { name: "rich", versionSpec: null },
     ]);
@@ -472,7 +470,7 @@ describe("parsePyprojectToml — PEP 508 environment markers in [project] depend
       'dependencies = ["cffi>=2.0.0; platform_python_implementation != \'PyPy\'", \'click>=7; os_name == "nt"\', "idna"]',
       "",
     ].join("\n");
-    assert.deepEqual(parsePyprojectToml(content), [
+    assert.deepEqual(readPyprojectToml(content).deps, [
       { name: "cffi", versionSpec: ">=2.0.0" },
       { name: "click", versionSpec: ">=7", inactive: true },
       { name: "idna", versionSpec: null },
@@ -488,16 +486,16 @@ describe("parsePyprojectToml — PEP 508 environment markers in [project] depend
       'dependencies = ["click>=7; python_version < \\"3.8\\"", "idna"]',
       "",
     ].join("\n");
-    assert.deepEqual(parsePyprojectToml(content), [
+    assert.deepEqual(readPyprojectToml(content).deps, [
       { name: "click", versionSpec: ">=7", inactive: true },
       { name: "idna", versionSpec: null },
     ]);
   });
 });
 
-// ── parsePyprojectToml: brackets inside [project] dependency arrays ──────────
+// ── readPyprojectToml: brackets inside [project] dependency arrays ──────────
 
-describe("parsePyprojectToml — brackets inside [project] dependency arrays", () => {
+describe("readPyprojectToml — brackets inside [project] dependency arrays", () => {
   /**
    * Asserts that an extras entry on its own line does not close the multiline array,
    * so entries after it are still collected.
@@ -511,7 +509,7 @@ describe("parsePyprojectToml — brackets inside [project] dependency arrays", (
       "]",
       "",
     ].join("\n");
-    assert.deepEqual(parsePyprojectToml(content), [
+    assert.deepEqual(readPyprojectToml(content).deps, [
       { name: "requests", versionSpec: ">=2", extras: ["socks"] },
       { name: "click", versionSpec: null },
     ]);
@@ -533,7 +531,7 @@ describe("parsePyprojectToml — brackets inside [project] dependency arrays", (
       'name = "x"',
       "",
     ].join("\n");
-    assert.deepEqual(parsePyprojectToml(content), [
+    assert.deepEqual(readPyprojectToml(content).deps, [
       { name: "attrs", versionSpec: null },
       { name: "idna", versionSpec: ">=3" },
       { name: "rich", versionSpec: null },
@@ -545,7 +543,7 @@ describe("parsePyprojectToml — brackets inside [project] dependency arrays", (
    */
   test("parses a single-line array containing an extras entry", () => {
     const content = ["[project]", 'dependencies = ["requests[socks]>=2", "click"]', ""].join("\n");
-    assert.deepEqual(parsePyprojectToml(content), [
+    assert.deepEqual(readPyprojectToml(content).deps, [
       { name: "requests", versionSpec: ">=2", extras: ["socks"] },
       { name: "click", versionSpec: null },
     ]);
@@ -564,7 +562,7 @@ describe("parsePyprojectToml — brackets inside [project] dependency arrays", (
       "]",
       "",
     ].join("\n");
-    assert.deepEqual(parsePyprojectToml(content), [
+    assert.deepEqual(readPyprojectToml(content).deps, [
       { name: "uvicorn", versionSpec: ">=0.30", extras: ["standard"] },
       { name: "httpx", versionSpec: null },
     ]);
@@ -584,7 +582,7 @@ describe("parsePyprojectToml — brackets inside [project] dependency arrays", (
       'docs = "sphinx>=7"',
       "",
     ].join("\n");
-    assert.throws(() => parsePyprojectToml(content), /Invalid TOML in line 5/);
+    assert.throws(() => readPyprojectToml(content).deps, /Invalid TOML in line 5/);
   });
 });
 
@@ -930,47 +928,7 @@ describe("parseRequirementsTxt — test -r include filtering", () => {
   });
 });
 
-// ── parsePyprojectToml: --include-tests (Poetry dev-deps) ────────────────────
-
-describe("parsePyprojectToml — includeTests: Poetry dev-dependencies", () => {
-  const content = `
-[tool.poetry.dependencies]
-python = "^3.11"
-requests = "^2.28"
-
-[tool.poetry.dev-dependencies]
-pytest = "^8.0"
-black = "^24.0"
-`;
-
-  test("excludes dev-dependencies by default", () => {
-    const deps = parsePyprojectToml(content);
-    assert.ok(!deps.some((d) => d.name === "pytest"), "pytest should be absent by default");
-    assert.ok(!deps.some((d) => d.name === "black"), "black should be absent by default");
-  });
-
-  test("includes dev-dependencies when includeTests is true", () => {
-    const deps = parsePyprojectToml(content, true);
-    assert.ok(
-      deps.some((d) => d.name === "pytest"),
-      "pytest should be present with includeTests",
-    );
-    assert.ok(
-      deps.some((d) => d.name === "black"),
-      "black should be present with includeTests",
-    );
-  });
-
-  test("still includes prod deps when includeTests is true", () => {
-    const deps = parsePyprojectToml(content, true);
-    assert.ok(
-      deps.some((d) => d.name === "requests"),
-      "requests should always be present",
-    );
-  });
-});
-
-describe("parsePyprojectToml — includeTests: Poetry group dependencies", () => {
+describe("readPyprojectToml — includeTests: Poetry group dependencies", () => {
   const content = `
 [tool.poetry.dependencies]
 requests = "^2.28"
@@ -983,13 +941,13 @@ ruff = "^0.4"
 `;
 
   test("excludes group dependencies by default", () => {
-    const deps = parsePyprojectToml(content);
+    const deps = readPyprojectToml(content).deps;
     assert.ok(!deps.some((d) => d.name === "pytest"), "pytest should be absent by default");
     assert.ok(!deps.some((d) => d.name === "ruff"), "ruff should be absent by default");
   });
 
   test("includes group dependencies when includeTests is true", () => {
-    const deps = parsePyprojectToml(content, true);
+    const deps = readPyprojectToml(content, true).deps;
     assert.ok(
       deps.some((d) => d.name === "pytest"),
       "pytest should be present with includeTests",
@@ -998,60 +956,6 @@ ruff = "^0.4"
       deps.some((d) => d.name === "ruff"),
       "ruff should be present with includeTests",
     );
-  });
-});
-
-// ── parsePipfile: --include-tests (dev-packages) ──────────────────────────────
-
-describe("parsePipfile — includeTests: dev-packages", () => {
-  const content = `
-[packages]
-requests = ">=2.28.0"
-click = "*"
-
-[dev-packages]
-pytest = "*"
-black = ">=24.0"
-`;
-
-  test("excludes dev-packages by default", () => {
-    const deps = parsePipfile(content);
-    assert.ok(!deps.some((d) => d.name === "pytest"), "pytest should be absent by default");
-    assert.ok(!deps.some((d) => d.name === "black"), "black should be absent by default");
-  });
-
-  test("includes dev-packages when includeTests is true", () => {
-    const deps = parsePipfile(content, true);
-    assert.ok(
-      deps.some((d) => d.name === "pytest"),
-      "pytest should be present with includeTests",
-    );
-    assert.ok(
-      deps.some((d) => d.name === "black"),
-      "black should be present with includeTests",
-    );
-  });
-
-  test("still includes [packages] entries when includeTests is true", () => {
-    const deps = parsePipfile(content, true);
-    assert.ok(
-      deps.some((d) => d.name === "requests"),
-      "requests should always be present",
-    );
-    assert.ok(
-      deps.some((d) => d.name === "click"),
-      "click should always be present",
-    );
-  });
-
-  test("[packages] count is exactly 2 by default", () => {
-    const deps = parsePipfile(content);
-    assert.equal(deps.length, 2);
-  });
-
-  test("[packages] + [dev-packages] count is exactly 4 with includeTests", () => {
-    const deps = parsePipfile(content, true);
-    assert.equal(deps.length, 4);
   });
 });
 

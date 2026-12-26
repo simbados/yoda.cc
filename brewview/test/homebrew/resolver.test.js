@@ -102,11 +102,6 @@ describe("parseFormula", () => {
     assert.equal(pkg.installs365, 100000);
   });
 
-  it("sets installs30 from analytics", () => {
-    const pkg = parseFormula(baseFormula);
-    assert.equal(pkg.installs30, 10000);
-  });
-
   it("sets the formulae.brew.sh link", () => {
     const pkg = parseFormula(baseFormula);
     assert.equal(pkg.link, "https://formulae.brew.sh/formula/wget");

@@ -1,35 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { isPublicCratesIo, partitionCargoPackages } from "../../src/rust/crateFilter.js";
-
-// ── isPublicCratesIo ──────────────────────────────────────────────────────────
-
-describe("isPublicCratesIo", () => {
-  it("returns true for the registry+ crates.io source", () => {
-    assert.equal(isPublicCratesIo("registry+https://github.com/rust-lang/crates.io-index"), true);
-  });
-
-  it("returns true for the sparse+ crates.io source", () => {
-    assert.equal(isPublicCratesIo("sparse+https://index.crates.io/"), true);
-  });
-
-  it("returns false for a git+ source", () => {
-    assert.equal(isPublicCratesIo("git+https://github.com/example/foo"), false);
-  });
-
-  it("returns false for an alternative registry source", () => {
-    assert.equal(isPublicCratesIo("registry+https://registry.corp.invalid/index"), false);
-  });
-
-  it("returns false for a non-crates.io sparse source", () => {
-    assert.equal(isPublicCratesIo("sparse+https://index.corp.invalid/"), false);
-  });
-
-  it("returns false for null", () => {
-    assert.equal(isPublicCratesIo(null), false);
-  });
-});
+import { partitionCargoPackages } from "../../src/rust/crateFilter.js";
 
 // ── partitionCargoPackages ────────────────────────────────────────────────────
 
@@ -43,6 +15,7 @@ describe("partitionCargoPackages — basic partitioning", () => {
     { name: "tokio", version: "1.36.0", source: "sparse+https://index.crates.io/" },
     { name: "internal", version: "0.2.0", source: "git+https://github.com/example/internal" },
     { name: "corp", version: "2.1.0", source: "registry+https://registry.corp.invalid/index" },
+    { name: "corp-sparse", version: "1.0.0", source: "sparse+https://index.corp.invalid/" },
     { name: "demo-app", version: "0.1.0", source: null },
   ];
 
@@ -54,9 +27,9 @@ describe("partitionCargoPackages — basic partitioning", () => {
 
   it("puts git+ and alternative registry sources into privatePkgs", () => {
     const { privatePkgs, privateCount } = partitionCargoPackages(packages);
-    assert.equal(privateCount, 2);
+    assert.equal(privateCount, 3);
     const names = privatePkgs.map((p) => p.name).sort();
-    assert.deepEqual(names, ["corp", "internal"]);
+    assert.deepEqual(names, ["corp", "corp-sparse", "internal"]);
   });
 
   it("records the source as the private package url", () => {

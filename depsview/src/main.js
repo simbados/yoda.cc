@@ -19,30 +19,15 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 
-import { orchestrate, packagesForDepsDev } from "./orchestrator.js";
-import {
-  formatMulti,
-  formatJson,
-  printNonStandardSources,
-  ECOSYSTEM_ORDER,
-} from "./output/formatter.js";
+import { ECOSYSTEM_ORDER, detectEcosystems } from "./ecosystems.js";
+import { orchestrate } from "./orchestrator.js";
+import { formatMulti, formatJson, printNonStandardSources } from "./output/formatter.js";
 import { generateReport } from "./output/reportGenerator.js";
-import { countUnchecked, fetchDepsDevFindings } from "./depsdev/client.js";
+import { countUnchecked, packagesForDepsDev, fetchDepsDevFindings } from "./depsdev/client.js";
 import { setDebug } from "./util/debugging.js";
 import { isGithubUrl, parseGithubUrl } from "./github/url.js";
-import { NPM_LOCK_FILENAMES } from "./npm/lockRegistry.js";
 import { listDirectory } from "./github/client.js";
 import { parsePackageInput } from "./packageInput.js";
-import { PYTHON_FILENAMES } from "./python/filenames.js";
-
-/** npm-specific filenames checked during ecosystem detection. */
-const NPM_FILES = new Set([...NPM_LOCK_FILENAMES, "package.json"]);
-/** Go-specific filenames checked during ecosystem detection. */
-const GO_FILES = new Set(["go.sum", "go.mod"]);
-/** Rust-specific filenames checked during ecosystem detection. */
-const RUST_FILES = new Set(["Cargo.lock", "Cargo.toml"]);
-/** Python-specific filenames checked during ecosystem detection. */
-const PYTHON_FILES = new Set(PYTHON_FILENAMES);
 
 /**
  * Parses CLI arguments from process.argv.
@@ -74,26 +59,14 @@ const PYTHON_FILES = new Set(PYTHON_FILENAMES);
  */
 function parseArgs() {
   const args = process.argv.slice(2);
-  const jsonFlag = args.includes("--json");
-  const debugFlag = args.includes("--debug");
-  const includeTestsFlag = args.includes("--include-tests");
-  const downloadStatsFlag = args.includes("--download-stats") || args.includes("--ds");
-  const depsDevFlag = args.includes("--deps-dev");
-  const yesFlag = args.includes("--yes") || args.includes("-y");
-
-  const requestedEcosystems = new Set();
-  if (args.includes("--npm")) requestedEcosystems.add("npm");
-  if (args.includes("--python")) requestedEcosystems.add("python");
-  if (args.includes("--go")) requestedEcosystems.add("go");
-  if (args.includes("--rust")) requestedEcosystems.add("rust");
+  const has = (...flags) => flags.some((flag) => args.includes(flag));
+  const requestedEcosystems = new Set(ECOSYSTEM_ORDER.filter((eco) => has(`--${eco}`)));
 
   // --package <name> or -p <name> or --package=<name> or -p=<name>
   let packageName = null;
-  const pkgEqArg = args.find((a) => a.startsWith("--package=") || a.startsWith("-p="));
+  const pkgEqArg = args.find((a) => /^(--package|-p)=/.test(a));
   if (pkgEqArg) {
-    packageName = pkgEqArg.startsWith("--package=")
-      ? pkgEqArg.slice("--package=".length)
-      : pkgEqArg.slice("-p=".length);
+    packageName = pkgEqArg.slice(pkgEqArg.indexOf("=") + 1);
   } else {
     const pkgFlagIdx = args.findIndex((a) => a === "--package" || a === "-p");
     if (pkgFlagIdx !== -1) packageName = args[pkgFlagIdx + 1] ?? null;
@@ -146,84 +119,15 @@ function parseArgs() {
   return {
     projectPath: positional[0] ?? null,
     packageName,
-    json: jsonFlag,
-    yes: yesFlag,
-    debug: debugFlag,
-    includeTests: includeTestsFlag,
-    downloadStats: downloadStatsFlag,
+    json: has("--json"),
+    yes: has("--yes", "-y"),
+    debug: has("--debug"),
+    includeTests: has("--include-tests"),
+    downloadStats: has("--download-stats", "--ds"),
     requestedEcosystems,
-    depsDev: depsDevFlag,
+    depsDev: has("--deps-dev"),
     reportPath,
   };
-}
-
-/**
- * Returns the set of ecosystems whose dep files are present in a local directory.
- * @param {string} dirPath
- * @returns {Set<'npm'|'python'|'go'|'rust'>}
- */
-function detectLocalEcosystems(dirPath) {
-  const found = new Set();
-  for (const f of NPM_FILES) {
-    if (fs.existsSync(path.join(dirPath, f))) {
-      found.add("npm");
-      break;
-    }
-  }
-  for (const f of GO_FILES) {
-    if (fs.existsSync(path.join(dirPath, f))) {
-      found.add("go");
-      break;
-    }
-  }
-  for (const f of RUST_FILES) {
-    if (fs.existsSync(path.join(dirPath, f))) {
-      found.add("rust");
-      break;
-    }
-  }
-  for (const f of PYTHON_FILES) {
-    if (fs.existsSync(path.join(dirPath, f))) {
-      found.add("python");
-      break;
-    }
-  }
-  return found;
-}
-
-/**
- * Returns the set of ecosystems whose dep files appear in a GitHub directory listing.
- * @param {Array<{ name: string, type: string }>} listing
- * @returns {Set<'npm'|'python'|'go'|'rust'>}
- */
-function detectGithubEcosystems(listing) {
-  const names = new Set(listing.map((e) => e.name));
-  const found = new Set();
-  for (const f of NPM_FILES) {
-    if (names.has(f)) {
-      found.add("npm");
-      break;
-    }
-  }
-  for (const f of GO_FILES) {
-    if (names.has(f)) {
-      found.add("go");
-      break;
-    }
-  }
-  for (const f of RUST_FILES) {
-    if (names.has(f)) {
-      found.add("rust");
-      break;
-    }
-  }
-  for (const f of PYTHON_FILES) {
-    if (names.has(f)) {
-      found.add("python");
-      break;
-    }
-  }
-  return found;
 }
 
 /**
@@ -243,10 +147,6 @@ function resolveEcosystems(requested, detected) {
   return new Set(["python"]);
 }
 
-/**
- * Main entry point.
- * @returns {Promise<void>}
- */
 /**
  * Prints a ⚠ warning to stderr and asks the user to confirm before proceeding.
  * When stdin is not a TTY (CI, piped output) the warning is still printed but
@@ -275,6 +175,10 @@ async function confirmWarning(warning, yes) {
   });
 }
 
+/**
+ * Main entry point.
+ * @returns {Promise<void>}
+ */
 async function main() {
   const {
     projectPath,
@@ -322,9 +226,9 @@ async function main() {
         githubRef.subpath,
         githubRef.ref,
       );
-      detected = detectGithubEcosystems(listing ?? []);
+      detected = detectEcosystems((file) => (listing ?? []).some((entry) => entry.name === file));
     } else {
-      detected = detectLocalEcosystems(absolutePath);
+      detected = detectEcosystems((file) => fs.existsSync(path.join(absolutePath, file)));
     }
 
     ecosystems = resolveEcosystems(requestedEcosystems, detected);
@@ -361,7 +265,6 @@ async function main() {
   });
 
   // ── Surface per-ecosystem failures to stderr ──────────────────────────────
-  let anyResults = false;
   for (const ecosystem of ECOSYSTEM_ORDER) {
     const section = sections.get(ecosystem);
     if (!section) continue;
@@ -369,14 +272,9 @@ async function main() {
     if (section.aborted) process.exitCode = 1;
     if (section.error) {
       console.error(`[${ecosystem}] ${section.aborted ? "not checked" : "failed"}: ${section.error}`);
-    } else if (section.results && section.results.size > 0) {
-      anyResults = true;
     }
   }
-  if (
-    !anyResults &&
-    [...sections.values()].every((s) => s.error || !s.results || s.results.size === 0)
-  ) {
+  if ([...sections.values()].every((s) => !s.results?.size)) {
     console.error("No dependencies resolved in any ecosystem.");
     for (const { note, dangerousDeps, privatePkgs } of sections.values()) {
       if (note) console.error(`[note] ${note}`);
@@ -393,7 +291,7 @@ async function main() {
   let depsDevFindings = null;
   if (depsDev) {
     if (!json) process.stderr.write("Checking packages against deps.dev…\n");
-    const packages = packagesForDepsDev(sections);
+    const packages = packagesForDepsDev(sections.values());
     depsDevFindings = await fetchDepsDevFindings(packages);
     const unchecked = countUnchecked(packages, depsDevFindings);
     if (unchecked > 0) {

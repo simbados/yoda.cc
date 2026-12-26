@@ -88,16 +88,7 @@ async function resolveFromLock(packages, opts) {
 
         if (!packageData) {
           onProgress?.(`  [warn] Package not found on npm registry: ${name}`);
-          results.set(key, {
-            name,
-            version,
-            releaseDate: "unknown",
-            firstReleaseDate: "unknown",
-            releaseCount: 0,
-            downloadsLastMonth: null,
-            link: `https://www.npmjs.com/package/${name}`,
-            error: "Package not found on npm registry",
-          });
+          results.set(key, buildErrorResult(name, version, "Package not found on npm registry"));
           return;
         }
 
@@ -106,16 +97,7 @@ async function resolveFromLock(packages, opts) {
       } catch (err) {
         // A network error on one package must not abort the entire batch —
         // store it as an error entry and continue resolving the rest.
-        results.set(key, {
-          name,
-          version,
-          releaseDate: "unknown",
-          firstReleaseDate: "unknown",
-          releaseCount: 0,
-          downloadsLastMonth: null,
-          link: `https://www.npmjs.com/package/${name}`,
-          error: err.message,
-        });
+        results.set(key, buildErrorResult(name, version, err.message));
       }
     }),
   );
@@ -387,4 +369,4 @@ async function resolveDependencies(deps, opts = {}) {
   return results;
 }
 
-export { resolveDependencies, normalizePackageName };
+export { resolveDependencies };

@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import {
   parseBunLock,
   parseBunDangerousDeps,
-  parseBunPackageKey,
   detectBunResolution,
   findVersionDelimiter,
   stripUrlHash,
@@ -214,80 +213,6 @@ describe("detectBunResolution", () => {
 
     it("returns null when the spec portion is empty (canonical ends in @)", () => {
       assert.equal(detectBunResolution("lodash@"), null);
-    });
-  });
-});
-
-describe("parseBunPackageKey", () => {
-  describe("plain package names", () => {
-    it("returns name and version for a plain package key", () => {
-      const result = parseBunPackageKey("lodash@4.17.21");
-      assert.deepEqual(result, { name: "lodash", version: "4.17.21" });
-    });
-
-    it("returns correct version for a multi-part version string", () => {
-      const result = parseBunPackageKey("vite@5.1.0");
-      assert.deepEqual(result, { name: "vite", version: "5.1.0" });
-    });
-  });
-
-  describe("scoped package names", () => {
-    it("returns scoped name and version for @scope/pkg@version", () => {
-      const result = parseBunPackageKey("@babel/core@7.24.0");
-      assert.deepEqual(result, { name: "@babel/core", version: "7.24.0" });
-    });
-
-    it("preserves the full scoped name including the leading @", () => {
-      const result = parseBunPackageKey("@scope/package@1.2.3");
-      assert.equal(result.name, "@scope/package");
-    });
-  });
-
-  describe("unparseable input", () => {
-    it("returns null when there is no @ at all", () => {
-      assert.equal(parseBunPackageKey("lodash"), null);
-    });
-
-    it("returns null when the only @ is at position 0 (bare scoped name without version)", () => {
-      assert.equal(parseBunPackageKey("@scope/pkg"), null);
-    });
-
-    it("returns null for an empty string", () => {
-      assert.equal(parseBunPackageKey(""), null);
-    });
-  });
-
-  describe("non-npm resolution kinds", () => {
-    it("returns null for a workspace canonical", () => {
-      assert.equal(parseBunPackageKey("my-app@workspace:packages/web"), null);
-    });
-
-    it("returns null for a root canonical", () => {
-      assert.equal(parseBunPackageKey("my-app@root:"), null);
-    });
-
-    it("returns null for an npm-alias canonical and does not split on lastIndexOf @", () => {
-      assert.equal(parseBunPackageKey("alias@npm:real-name@1.2.3"), null);
-    });
-
-    it("returns null for a file: canonical", () => {
-      assert.equal(parseBunPackageKey("local@file:./local"), null);
-    });
-
-    it("returns null for a link: canonical", () => {
-      assert.equal(parseBunPackageKey("sibling@link:../sibling"), null);
-    });
-
-    it("returns null for a git+ canonical with embedded user@host", () => {
-      assert.equal(parseBunPackageKey("pkg@git+ssh://git@github.com/foo.git#sha"), null);
-    });
-
-    it("returns null for a github: canonical", () => {
-      assert.equal(parseBunPackageKey("repo@github:owner/repo#sha"), null);
-    });
-
-    it("returns null for an https:// tarball canonical", () => {
-      assert.equal(parseBunPackageKey("pkg@https://example.com/p.tgz"), null);
     });
   });
 });
