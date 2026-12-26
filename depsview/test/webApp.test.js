@@ -6,18 +6,17 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { getExamplePreset, importLocal } from "../web/app.js";
 import {
   formatNumber,
   daysSince,
   formatDaysAgo,
   sortResultsBy,
   ecosystemForFilename,
-  getExamplePreset,
   safePackageLink,
   describePaths,
   shortenPath,
-  importLocal,
-} from "../web/app.js";
+} from "../web/analysis.js";
 
 // ── formatNumber ───────────────────────────────────────────────────────────────
 

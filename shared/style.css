@@ -455,7 +455,7 @@ code {
   -webkit-tap-highlight-color: transparent;
 }
 
-.pkg {
+.tree g:not([tabindex]) {
   --wire: color-mix(in srgb, var(--accent) 70%, var(--bg));
   --trunk: var(--wire);
   --dot: var(--accent);
@@ -465,7 +465,7 @@ code {
   --weight: 400;
 }
 
-.tree:has(.row:is(:hover, :focus)) .pkg {
+.tree:has([tabindex]:is(:hover, :focus)) g:not([tabindex]) {
   --wire: var(--line);
   --dot: var(--line-strong);
   --name: var(--muted);
@@ -473,8 +473,8 @@ code {
 
 /* Tapping focuses a row, for touch screens without a hover state. Hover wins, so
    only one chain is lit at a time. */
-.tree .pkg:has(.row:hover),
-.tree:not(:has(.row:hover)) .pkg:has(.row:focus) {
+.tree g:not([tabindex]):has([tabindex]:hover),
+.tree:not(:has([tabindex]:hover)) g:not([tabindex]):has([tabindex]:focus) {
   --wire: var(--accent);
   --dot: var(--accent);
   --name: var(--accent);
@@ -484,13 +484,13 @@ code {
 
 /* In the rows version siblings share one vertical line, drawn in pieces. Those of
    earlier siblings are part of the way too. */
-.tree .pkg:has(~ .pkg .row:hover),
-.tree:not(:has(.row:hover)) .pkg:has(~ .pkg .row:focus) {
+.tree g:not([tabindex]):has(~ g:not([tabindex]) [tabindex]:hover),
+.tree:not(:has([tabindex]:hover)) g:not([tabindex]):has(~ g:not([tabindex]) [tabindex]:focus) {
   --trunk: var(--accent);
   --trunk-width: 2.5;
 }
 
-.row {
+.tree [tabindex] {
   outline: none;
   cursor: pointer;
 }
@@ -502,7 +502,7 @@ code {
   stroke-dasharray: 1;
 }
 
-.tree .trunk {
+.tree-rows g > path:first-child {
   stroke: var(--trunk);
   stroke-width: var(--trunk-width);
 }
@@ -511,14 +511,27 @@ code {
   fill: var(--dot, var(--accent));
 }
 
+.tree-round circle:not(.root) {
+  r: 3px;
+}
+
+.tree-rows circle:not(.root) {
+  r: 3.5px;
+}
+
 /* The outline keeps names readable where lines pass behind them. */
 .tree text {
+  dominant-baseline: central;
   fill: var(--name, var(--text));
   font-weight: var(--weight);
   stroke: var(--bg);
   stroke-width: 4;
   stroke-linejoin: round;
   paint-order: stroke;
+}
+
+.tree-round text[x="-9"] {
+  text-anchor: end;
 }
 
 .tree .root-name {
@@ -533,6 +546,8 @@ code {
 
 /* Makes the whole row respond, not just the letters. */
 .tree rect {
+  width: 350px;
+  height: 24px;
   fill: none;
   pointer-events: all;
 }
@@ -577,32 +592,27 @@ code {
     animation: draw 0.5s ease-out backwards;
   }
 
-  .tree .row {
+  .tree [tabindex] {
     animation: appear 0.4s ease-out 0.3s backwards;
   }
 
-  .tree .d2 > path,
-  .tree .d2 > .row {
+  .tree > g > g > :is(path, [tabindex]) {
     animation-delay: 0.35s;
   }
 
-  .tree .d3 > path,
-  .tree .d3 > .row {
+  .tree > g > g > g > :is(path, [tabindex]) {
     animation-delay: 0.6s;
   }
 
-  .tree .d4 > path,
-  .tree .d4 > .row {
+  .tree > g > g > g > g > :is(path, [tabindex]) {
     animation-delay: 0.85s;
   }
 
-  .tree .d5 > path,
-  .tree .d5 > .row {
+  .tree > g > g > g > g > g > :is(path, [tabindex]) {
     animation-delay: 1.1s;
   }
 
-  .tree .d6 > path,
-  .tree .d6 > .row {
+  .tree > g > g > g > g > g > g > :is(path, [tabindex]) {
     animation-delay: 1.35s;
   }
 }
