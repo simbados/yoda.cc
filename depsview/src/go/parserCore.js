@@ -53,15 +53,9 @@ export function parseGoSum(content) {
 }
 
 /**
- * Parses a go.mod file into a list of required module dependencies.
- *
- * Handles both block-form (`require ( ... )`) and single-line (`require x v1`)
- * directives. Lines marked with `// indirect` are flagged on the returned entry
- * so the caller can distinguish direct deps from those managed by the Go toolchain.
- * Skips module, go, toolchain, replace, exclude, and retract directives.
- *
- * @param {string} content
- * @returns {Array<{ name: string, version: string, indirect: boolean }>}
+ * Removes the double quotes around a go.mod word.
+ * @param {string} s
+ * @returns {string}
  */
 function unquote(s) {
   return s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s;
@@ -131,6 +125,79 @@ export function parseGoModReplaces(content) {
   return { dangerousDeps, redirectDeps };
 }
 
+/** Longer import paths in a `tool` directive are ignored. */
+const MAX_TOOL_PATH_LENGTH = 1000;
+
+/**
+ * Finds the modules that provide the tools of a go.mod. Go marks them `// indirect`
+ * although the project asks for them itself.
+ * @param {string} content - raw go.mod file content
+ * @param {Set<string>} moduleNames - required modules
+ * @returns {Set<string>} module names
+ */
+function findToolModules(content, moduleNames) {
+  const ownName = unquote(content.match(/^[ \t]*module[ \t]+(\S+)/m)?.[1] ?? "");
+  const found = new Set();
+  let inToolBlock = false;
+  for (const rawLine of content.split("\n")) {
+    const [first, second] = rawLine.split("//", 1)[0].trim().split(/\s+/, 2);
+    let toolPath = null;
+    if (inToolBlock) {
+      if (first === ")") inToolBlock = false;
+      else toolPath = first;
+    } else if (first === "tool(" || (first === "tool" && second === "(")) inToolBlock = true;
+    else if (first === "tool") toolPath = second;
+    if (!toolPath || toolPath.length > MAX_TOOL_PATH_LENGTH) continue;
+
+    // Tools of the project itself belong to no required module.
+    let name = unquote(toolPath);
+    while (name && name !== ownName && !moduleNames.has(name))
+      name = name.slice(0, Math.max(0, name.lastIndexOf("/")));
+    if (name && name !== ownName) found.add(name);
+  }
+  return found;
+}
+
+/**
+ * Lists the modules a project uses according to its go.mod, after `replace` directives
+ * that point to another version or module. Replacements by a local folder are ignored.
+ * @param {string} content - raw go.mod file content
+ * @returns {Array<{ name: string, version: string, indirect: boolean }>}
+ */
+export function parseUsedModules(content) {
+  const replacements = new Map();
+  let inReplaceBlock = false;
+  for (const rawLine of content.split("\n")) {
+    const words = rawLine.split("//", 1)[0].trim().split(/\s+/);
+    if (/^replace(\($|$)/.test(words[0]) && (words[0] !== "replace" || words[1] === "(")) {
+      inReplaceBlock = true;
+      continue;
+    }
+    if (words[0] === ")") inReplaceBlock = false;
+    if (!inReplaceBlock && words[0] !== "replace") continue;
+    const parts = (inReplaceBlock ? words : words.slice(1)).map(unquote);
+    const arrow = parts.indexOf("=>");
+    const [name, version] = parts.slice(arrow + 1);
+    if (arrow > 0 && version) replacements.set(parts.slice(0, arrow).join(" "), { name, version });
+  }
+  return parseGoMod(content).map((dep) => ({
+    ...dep,
+    ...(replacements.get(`${dep.name} ${dep.version}`) ?? replacements.get(dep.name)),
+  }));
+}
+
+/**
+ * Parses a go.mod file into a list of required module dependencies.
+ *
+ * Handles both block-form (`require ( ... )`) and single-line (`require x v1`)
+ * directives. Lines marked with `// indirect` are flagged on the returned entry
+ * so the caller can distinguish direct deps from those managed by the Go toolchain;
+ * modules named by a `tool` directive count as direct.
+ * Skips module, go, toolchain, replace, exclude, and retract directives.
+ *
+ * @param {string} content
+ * @returns {Array<{ name: string, version: string, indirect: boolean }>}
+ */
 export function parseGoMod(content) {
   const deps = [];
   let inRequireBlock = false;
@@ -168,7 +235,8 @@ export function parseGoMod(content) {
     }
   }
 
-  return deps;
+  const tools = findToolModules(content, new Set(deps.map((dep) => dep.name)));
+  return deps.map((dep) => (tools.has(dep.name) ? { ...dep, indirect: false } : dep));
 }
 
 /**

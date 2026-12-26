@@ -22,7 +22,13 @@ import {
 } from "../python/parserCore.js";
 import { normalizePackageName } from "../python/pypiClient.js";
 import { isTestDirectory, isTestRequirementsFile } from "../python/testFilter.js";
-import { parseGoSum, parseGoMod, parseGoModReplaces, getGoModNote } from "../go/parserCore.js";
+import {
+  parseGoSum,
+  parseGoMod,
+  parseGoModReplaces,
+  parseUsedModules,
+  getGoModNote,
+} from "../go/parserCore.js";
 import { cargoLockGraph } from "../rust/lockGraph.js";
 import { parseCargoLock, parseCargoToml } from "../rust/parserCore.js";
 import { partitionNpmPackages } from "../npm/registryFilter.js";
@@ -389,6 +395,34 @@ async function parseGithubNpmDependencies({ owner, repo, ref, subpath }, options
 }
 
 /**
+ * Marks which modules of a go.sum are direct and which versions are in use, according to
+ * the go.mod next to it.
+ * @param {Array<{ name: string, version: string }>} modules - from parseGoSum
+ * @param {string|null} modContent - go.mod content, null when there is none
+ * @returns {Array<{ name: string, version: string, indirect?: boolean, selected?: boolean }>}
+ *   without the marks when there is no go.mod
+ */
+function markFromGoMod(modules, modContent) {
+  if (!modContent) return modules;
+  const listed = new Set(modules.map((m) => `${m.name}@${m.version}`));
+  const used = new Map();
+  for (const { name, version, indirect } of parseUsedModules(modContent)) {
+    // Two modules can be replaced by different versions of the same fork.
+    if (!used.has(name)) used.set(name, new Map());
+    const versions = used.get(name);
+    versions.set(version, !indirect || versions.get(version) === true);
+  }
+  return modules.map((m) => {
+    const versions = used.get(m.name) ?? new Map();
+    // A version that go.sum does not list says nothing about which listed one is used.
+    const unlisted = [...versions].filter(([version]) => !listed.has(`${m.name}@${version}`));
+    const selected = versions.has(m.version) || unlisted.length > 0;
+    const isDirect = versions.get(m.version) ?? unlisted.some(([, direct]) => direct);
+    return { ...m, indirect: !isDirect, selected };
+  });
+}
+
+/**
  * Parses Go dependencies from a GitHub repository.
  * Checks the starting directory for go.sum first (preferred, full transitive
  * closure), then falls back to go.mod. No directory traversal is performed;
@@ -421,14 +455,26 @@ async function parseGithubGoDependencies({ owner, repo, ref, subpath }) {
     throw new Error(`Failed to fetch ${filePath} from ${owner}/${repo}`);
   }
 
-  const rawDeps = preferred === "go.sum" ? parseGoSum(content) : parseGoMod(content);
+  // go.sum does not say which modules are direct; the go.mod next to it does.
+  const modPath = subpath ? `${subpath}/go.mod` : "go.mod";
+  const modContent =
+    preferred === "go.sum" && fileNames.has("go.mod")
+      ? await fetchFileContent(owner, repo, modPath, ref).catch(() => null)
+      : null;
+  const rawDeps =
+    preferred === "go.sum" ? markFromGoMod(parseGoSum(content), modContent) : parseGoMod(content);
+  const unreadNote =
+    fileNames.has("go.mod") && !modContent
+      ? "The go.mod next to this go.sum could not be read, so direct dependencies are unknown."
+      : null;
+  const note = preferred === "go.mod" ? getGoModNote(content) : unreadNote;
   const { publicMods, privateCount, privateMods } = partitionGoModules(rawDeps);
-  // Replace directive detection only when go.mod is the primary source — no extra fetch.
+  // Replace directives are only reported when go.mod is the primary source.
   const dangerousDeps = preferred === "go.mod" ? parseGoModReplaces(content).dangerousDeps : [];
   return {
     deps: publicMods,
     source: preferred,
-    note: preferred === "go.mod" ? getGoModNote(content) : null,
+    note,
     privateCount,
     privatePkgs: privateMods,
     dangerousDeps,

@@ -114,13 +114,15 @@ export async function fetchModuleVersionList(name) {
  *
  * @param {string} name    - module path, e.g. "github.com/gin-gonic/gin"
  * @param {string} version - exact version tag, e.g. "v1.9.1" (never "latest")
+ * @param {{ maxRetries?: number, maxRetryAfterMs?: number }} [retry] - see fetchWithRetry
  * @returns {Promise<string|null>}
  */
-export async function fetchModuleMod(name, version) {
+export async function fetchModuleMod(name, version, retry = {}) {
   const encoded = encodedModulePath(name);
   if (!encoded) return null;
   const url = `${PROXY_BASE}/${encoded}/@v/${encodeURIComponent(version)}.mod`;
   return fetchWithRetry(url, {
+    ...retry,
     serviceName: "proxy.golang.org",
     throwOnError: false,
     responseType: "text",

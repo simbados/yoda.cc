@@ -31,7 +31,6 @@ import { normalizePackageName as normalizePython } from "./python/pypiClient.js"
 
 import { parseDependencyFile as parseGoFile, readDirectNamesFromGoMod } from "./go/parser.js";
 import { resolveDependencies as resolveGo } from "./go/depResolver.js";
-import { parseGoMod } from "./go/parserCore.js";
 
 import {
   parseDependencyFile as parseRustFile,
@@ -57,27 +56,6 @@ import { fetchFileContent } from "./github/client.js";
  */
 function formatterNorm(name) {
   return name.toLowerCase().replace(/[-_.]+/g, "-");
-}
-
-/**
- * Pulls go.mod from a GitHub repo subpath and returns the set of non-`// indirect`
- * module names. Used to populate `directNames` when the primary source is go.sum.
- * @param {{ owner: string, repo: string, ref: string, subpath: string }} githubRef
- * @returns {Promise<Set<string>>}
- */
-async function readDirectGoNamesFromGithub({ owner, repo, ref, subpath }) {
-  const filePath = subpath ? `${subpath}/go.mod` : "go.mod";
-  const content = await fetchFileContent(owner, repo, filePath, ref);
-  if (!content) return new Set();
-  try {
-    return new Set(
-      parseGoMod(content)
-        .filter((d) => !d.indirect)
-        .map((d) => d.name.toLowerCase()),
-    );
-  } catch {
-    return new Set();
-  }
 }
 
 /**
@@ -191,13 +169,13 @@ async function directNamesForSection(ecosystem, deps, source, ctx, opts) {
   }
 
   if (ecosystem === "go") {
-    if (source === "go.sum") {
-      const raw = isGithub
-        ? await readDirectGoNamesFromGithub(githubRef)
-        : readDirectNamesFromGoMod(absolutePath);
-      return new Set([...raw].map(formatterNorm));
+    if (source === "go.sum" && !isGithub) {
+      return new Set([...readDirectNamesFromGoMod(absolutePath)].map(formatterNorm));
     }
-    return new Set(deps.filter((d) => !d.indirect).map((d) => formatterNorm(d.name)));
+    // A go.sum from GitHub is unmarked when there is no readable go.mod next to it.
+    const isUnknown = source === "go.sum" && deps.every((d) => d.indirect === undefined);
+    const direct = isUnknown ? [] : deps.filter((d) => !d.indirect);
+    return new Set(direct.map((d) => formatterNorm(d.name)));
   }
 
   if (ecosystem === "rust") {

@@ -18,10 +18,13 @@
  * This mirrors what `go install` does and lets users enter tool package paths
  * directly.
  *
+ * With `withRequirements`, the go.mod of every listed module is fetched as well, so the
+ * caller can tell which modules need each other. This never adds modules to the result.
+ *
  * For each module we issue up to three requests:
  *   1. `/{module}/@v/{version}.info` → release date of the pinned version
  *   2. `/{module}/@v/list`           → total number of tagged releases
- *   3. `/{module}/@v/{version}.mod`  → go.mod for transitive dep discovery (followTransitive only)
+ *   3. `/{module}/@v/{version}.mod`  → go.mod (followTransitive or withRequirements only)
  *
  * Concurrency is bounded by a semaphore so a project with many transitive deps
  * does not flood the proxy. A pending Map prevents duplicate lookups of the same
@@ -40,6 +43,12 @@ import { Semaphore } from "../util/semaphore.js";
 
 const CONCURRENCY = 10;
 
+/** Failed go.mod downloads in a row after which the links are given up. */
+const MAX_FAILURES_IN_A_ROW = 10;
+
+/** Links are a bonus, so a busy proxy must not hold back the results for long. */
+const QUICK_RETRY = { maxRetries: 2, maxRetryAfterMs: 2000 };
+
 /**
  * Resolves release metadata for a list of Go module dependencies, optionally
  * following the requires in each module's go.mod (see the file header).
@@ -48,16 +57,21 @@ const CONCURRENCY = 10;
  * shared formatter and report generator can render it uniformly. The Go proxy
  * does not expose download statistics, so `downloadsLastMonth` is null.
  *
- * @param {Array<{ name: string, version: string }>} directDeps - parsed module list
- * @param {{ onProgress?: (msg: string) => void, followTransitive?: boolean }} [opts]
- *   followTransitive defaults to true; pass false when directDeps came from a go.mod or go.sum
- * @returns {Promise<Map<string, { name: string, version: string, releaseDate: string, firstReleaseDate: string, releaseCount: number, downloadsLastMonth: number|null, link: string, error?: string }>>}
+ * @param {Array<{ name: string, version: string, indirect?: boolean }>} directDeps - parsed module list
+ * @param {{ onProgress?: (msg: string) => void, followTransitive?: boolean, withRequirements?: boolean }} [opts]
+ *   followTransitive defaults to true; pass false when directDeps came from a go.mod or go.sum.
+ *   withRequirements adds `direct` and `requirements` (the content of its go.mod, null when
+ *   it could not be loaded) to each result
+ * @returns {Promise<Map<string, { name: string, version: string, releaseDate: string, firstReleaseDate: string, releaseCount: number, downloadsLastMonth: number|null, link: string, direct?: boolean, requirements?: Array<{ name: string, version: string, indirect: boolean }>|null, error?: string }>>}
  */
 export async function resolveDependencies(directDeps, opts = {}) {
-  const { onProgress, followTransitive = true } = opts;
+  const { onProgress, followTransitive = true, withRequirements = false } = opts;
   const results = new Map();
   const pending = new Map();
   const expanded = new Set();
+  const modFiles = new Map();
+  let mayGiveUp = false;
+  let failuresInARow = 0;
   const semaphore = new Semaphore(CONCURRENCY);
 
   /**
@@ -156,6 +170,37 @@ export async function resolveDependencies(directDeps, opts = {}) {
   }
 
   /**
+   * Fetches a module's go.mod, at most once per module@version. Never throws.
+   * @param {string} name
+   * @param {string} version
+   * @returns {Promise<string|null>} null when it could not be loaded
+   */
+  function loadModFile(name, version) {
+    const key = `${name.toLowerCase()}@${version}`;
+    if (!modFiles.has(key)) {
+      const load = async () => {
+        await semaphore.acquire();
+        let modText = null;
+        try {
+          // Every failure is retried for seconds, too long for hundreds of modules.
+          if (mayGiveUp && failuresInARow >= MAX_FAILURES_IN_A_ROW) return null;
+          const text = await fetchModuleMod(name, version, mayGiveUp ? QUICK_RETRY : {});
+          // Every go.mod names its module; anything else is an error page.
+          if (/^[ \t]*module\b/m.test(text ?? "")) modText = text;
+        } catch {
+          // An interrupted download must not fail the other modules.
+        } finally {
+          semaphore.release();
+        }
+        failuresInARow = modText ? 0 : failuresInARow + 1;
+        return modText;
+      };
+      modFiles.set(key, load());
+    }
+    return modFiles.get(key);
+  }
+
+  /**
    * Resolves one module and, when `expand` is true, the modules its go.mod
    * requires. Expansion is tracked separately from the metadata lookup, so a
    * module first seen as a leaf can still be expanded when reached another way.
@@ -172,16 +217,7 @@ export async function resolveDependencies(directDeps, opts = {}) {
     if (expanded.has(key)) return;
     expanded.add(key);
 
-    let modText;
-    await semaphore.acquire();
-    try {
-      modText = await fetchModuleMod(resolved.moduleName, resolved.version);
-    } catch {
-      // An interrupted download must not fail the other modules.
-      modText = null;
-    } finally {
-      semaphore.release();
-    }
+    const modText = await loadModFile(resolved.moduleName, resolved.version);
     if (!modText) return;
 
     // A Go 1.17+ go.mod already lists its full closure at the selected versions.
@@ -194,5 +230,28 @@ export async function resolveDependencies(directDeps, opts = {}) {
   await Promise.all(
     directDeps.map(({ name, version }) => resolveOne(name, version, followTransitive)),
   );
-  return results;
+  if (!withRequirements) return results;
+
+  const direct = new Set(
+    await Promise.all(
+      directDeps
+        .filter((dep) => !dep.indirect)
+        .map(async ({ name, version }) => {
+          const resolved = await resolveMetadata(name, version);
+          return `${(resolved?.moduleName ?? name).toLowerCase()}@${resolved?.version ?? version}`;
+        }),
+    ),
+  );
+  mayGiveUp = true;
+  failuresInARow = 0;
+  onProgress?.(`  Reading the go.mod of ${results.size} modules to see which need each other`);
+  return new Map(
+    await Promise.all(
+      [...results].map(async ([key, result]) => {
+        const modText = result.error ? null : await loadModFile(result.name, result.version);
+        const requirements = modText ? parseGoMod(modText) : null;
+        return [key, { ...result, direct: direct.has(key), requirements }];
+      }),
+    ),
+  );
 }

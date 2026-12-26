@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   parseGoSum,
   parseGoMod,
+  parseUsedModules,
   parseGoModReplaces,
   normalizeGoModulePath,
   listsAllRequirements,
@@ -299,5 +300,53 @@ describe("getGoModNote", () => {
       getGoModNote("module example.com/x\n"),
       "No Go version found in this go.mod content, so this list may not include every indirect dependency.",
     );
+  });
+});
+
+// ── tools and used modules ────────────────────────────────────────────────────
+
+describe("parseGoMod — tool directives", () => {
+  it("counts the module that provides a tool as direct", () => {
+    const requires = [
+      "require example.com/x v1.0.0 // indirect",
+      "require example.com/x/tool v1.0.0 // indirect",
+      "require example.com/y v1.0.0 // indirect",
+      "require example.com/z v1.0.0 // indirect",
+    ];
+    const tools = ["tool example.com/x/tool/cmd/run // note", "tool (", "\texample.com/y", ")"];
+    const direct = (lines) =>
+      parseGoMod(lines.join("\n"))
+        .filter((d) => !d.indirect)
+        .map((d) => d.name);
+    assert.deepEqual(direct([...requires, ...tools]), ["example.com/x/tool", "example.com/y"]);
+    assert.deepEqual(direct([...requires, "tool example.com/unknown"]), []);
+    const own = ["module example.com/x/sub", ...requires, "tool example.com/x/sub/cmd/gen"];
+    assert.deepEqual(direct(own), [], "a tool of the project itself");
+  });
+});
+
+describe("parseUsedModules", () => {
+  it("applies replacements by version and module, but not by folder", () => {
+    const content = [
+      "require (",
+      "\ta v1.0.0",
+      "\tb v1.0.0",
+      "\tc v1.0.0 // indirect",
+      "\td v1.0.0",
+      ")",
+      "replace a => a v1.0.1",
+      "replace (",
+      "\tb v1.0.0 => example.com/fork v2.0.0 // why",
+      "\tb v0.9.0 => other v1.0.0",
+      "\tc => ../local",
+      ")",
+      "exclude d v0.1.0",
+    ].join("\r\n");
+    assert.deepEqual(parseUsedModules(content), [
+      { name: "a", version: "v1.0.1", indirect: false },
+      { name: "example.com/fork", version: "v2.0.0", indirect: false },
+      { name: "c", version: "v1.0.0", indirect: true },
+      { name: "d", version: "v1.0.0", indirect: false },
+    ]);
   });
 });

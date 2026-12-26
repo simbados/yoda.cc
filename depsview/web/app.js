@@ -13,6 +13,7 @@
  * without a DOM. DOM-manipulation code runs only when `document` is available.
  */
 
+import { linkGoModules } from "./src/go/moduleGraph.js";
 import { createPathFinder, graphFromResults, packageId } from "./src/util/dependencyPaths.js";
 import { parseGithubUrl } from "./src/github/url.js";
 import {
@@ -384,7 +385,7 @@ export function describePaths(id, found) {
     : "";
   if (found.kind === "top") {
     if (found.starts.includes(id))
-      return "No other package needs it, so it is probably a direct dependency.";
+      return "No other listed package needs it, so it is probably a direct dependency.";
     if (found.starts.length === 0)
       return `${needed} These packages only need each other, so there is no path to show.`;
     return `${needed} This file does not mark direct dependencies, so paths start at packages nothing else needs.`;
@@ -623,8 +624,6 @@ function renderSection(container, cfg) {
     const hintEl = document.createElement("p");
     hintEl.className = "source-files";
     if (cfg.pathFinder) hintEl.textContent = "Click a package to see why it is here.";
-    else if (cfg.ecosystem === "go")
-      hintEl.textContent = "Why a package is here can't be shown for Go yet.";
     else hintEl.textContent = "The links between packages could not be read from this file.";
     sectionEl.appendChild(hintEl);
   }
@@ -978,6 +977,7 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
       onProgress: (msg) => onProgress(`[go] ${msg}\n`),
       // go.mod / go.sum already list the modules to show; only package search expands them.
       followTransitive: source === "package search",
+      withRequirements: true,
     });
   } else if (ecosystem === "rust") {
     results = await resolveRust(deps, { onProgress: (msg) => onProgress(`[rust] ${msg}\n`) });
@@ -987,30 +987,32 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
     });
   }
 
-  // Direct-count computation (post-resolution so the names line up):
-  // - Lock files: from the graph, unless the format omits it; go.sum = unknown (need go.mod)
-  // - package.json / go.mod / requirements.txt etc.: every parsed dep is direct,
-  //   except go.mod where `// indirect` deps are explicitly flagged.
-  let directCount = 0;
+  // Lock files bring their own graph, or null when the links cannot be read. Otherwise the
+  // resolver reports the links and which packages are direct. The direct count is 0 when
+  // the source does not tell, as for a go.sum without its go.mod.
   if (ecosystem === "go") {
-    if (source === "go.mod") {
-      const directNames = new Set(deps.filter((d) => !d.indirect).map((d) => d.name.toLowerCase()));
-      directCount = [...results.values()].filter((r) =>
-        directNames.has(r.name.toLowerCase()),
-      ).length;
-    } else if (source === "package search") {
-      const directNames = new Set(deps.map((d) => d.name.toLowerCase()));
-      directCount = [...results.values()].filter((r) =>
-        directNames.has(r.name.toLowerCase()),
-      ).length;
+    const knowsDirect = source !== "go.sum" || deps.some((d) => d.indirect !== undefined);
+    const modules = [...results.values()];
+    const requirements = new Map(
+      modules.map((r) => [packageId(r.name, r.version), r.requirements]),
+    );
+    const selected = new Map(deps.filter((d) => d.selected).map((d) => [d.name, d.version]));
+    graph = linkGoModules(modules, requirements, { knowsDirect, selected });
+    const unread = modules.filter((r) => !r.requirements).length;
+    if (unread > 0) {
+      const unreadNote = `The go.mod of ${unread} ${unread === 1 ? "module" : "modules"} could not be loaded, so some paths may be missing.`;
+      note = [note, unreadNote].filter(Boolean).join(" ");
     }
-  } else {
-    // One package can be listed in several versions; the resolver marks the direct ones.
-    if (!isLockFile) graph = graphFromResults(results);
-    directCount = [...results.values()].filter((r) =>
-      isLockFile ? graph?.direct?.has(packageId(r.name, r.version)) : r.direct,
-    ).length;
+    if (privateCount > 0) {
+      const skippedNote = "Paths through skipped modules are not shown.";
+      note = [note, skippedNote].filter(Boolean).join(" ");
+    }
+  } else if (!isLockFile) {
+    graph = graphFromResults(results);
   }
+  const directCount = [...results.values()].filter((r) =>
+    graph?.direct?.has(packageId(r.name, r.version)),
+  ).length;
 
   return {
     ecosystem,
