@@ -25,6 +25,7 @@ import { partitionNpmPackages } from "./npm/registryFilter.js";
 import { stripTrailingCommas } from "./npm/bunLockParser.js";
 import { parseGoSum, parseGoMod, parseGoModReplaces, getGoModNote } from "./go/parserCore.js";
 import { partitionGoModules } from "./go/moduleFilter.js";
+import { cargoLockGraph } from "./rust/lockGraph.js";
 import { parseCargoLock, parseCargoToml } from "./rust/parserCore.js";
 import { partitionCargoPackages } from "./rust/crateFilter.js";
 import {
@@ -356,9 +357,8 @@ function parsePastedGo(content, format) {
  */
 function parsePastedRust(content, format, includeTests) {
   if (format === "Cargo.lock") {
-    const { publicPkgs, privateCount, privatePkgs } = partitionCargoPackages(
-      parseCargoLock(content),
-    );
+    const packages = parseCargoLock(content);
+    const { publicPkgs, privateCount, privatePkgs } = partitionCargoPackages(packages);
     return {
       deps: publicPkgs,
       source: "Cargo.lock",
@@ -367,6 +367,7 @@ function parsePastedRust(content, format, includeTests) {
       privateCount,
       privatePkgs,
       dangerousDeps: [],
+      graph: cargoLockGraph(packages),
     };
   }
   const { deps, dangerousDeps } = parseCargoToml(content, includeTests);

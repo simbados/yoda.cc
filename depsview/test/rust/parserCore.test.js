@@ -331,6 +331,7 @@ describe("parseCargoLock", () => {
       name: "serde",
       version: "1.0.197",
       source: "registry+https://github.com/rust-lang/crates.io-index",
+      dependencies: ["serde_derive"],
     });
   });
 

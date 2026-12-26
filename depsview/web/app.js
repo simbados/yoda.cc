@@ -623,9 +623,9 @@ function renderSection(container, cfg) {
     const hintEl = document.createElement("p");
     hintEl.className = "source-files";
     if (cfg.pathFinder) hintEl.textContent = "Click a package to see why it is here.";
-    else if (cfg.ecosystem === "npm")
-      hintEl.textContent = "The links between packages could not be read from this file.";
-    else hintEl.textContent = "Why a package is here can only be shown for npm so far.";
+    else if (cfg.ecosystem === "go")
+      hintEl.textContent = "Why a package is here can't be shown for Go yet.";
+    else hintEl.textContent = "The links between packages could not be read from this file.";
     sectionEl.appendChild(hintEl);
   }
 
@@ -954,7 +954,7 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
         `[go] Skipped ${privateCount} private module${privateCount === 1 ? "" : "s"} (not on public module proxy).\n`,
       );
   } else if (ecosystem === "rust") {
-    ({ deps, source, privateCount, privatePkgs, dangerousDeps } =
+    ({ deps, source, privateCount, privatePkgs, dangerousDeps, graph } =
       await parseGithubRustDependencies(githubRef));
     if (privateCount > 0)
       onProgress(
@@ -988,17 +988,11 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
   }
 
   // Direct-count computation (post-resolution so the names line up):
-  // - Lock files: npm = from the graph, unless the format omits it; go.sum = unknown (need go.mod)
+  // - Lock files: from the graph, unless the format omits it; go.sum = unknown (need go.mod)
   // - package.json / go.mod / requirements.txt etc.: every parsed dep is direct,
   //   except go.mod where `// indirect` deps are explicitly flagged.
   let directCount = 0;
-  if (ecosystem === "npm") {
-    // One package can be listed in several versions; the resolver marks the direct ones.
-    if (!isLockFile) graph = graphFromResults(results);
-    directCount = [...results.values()].filter((r) =>
-      isLockFile ? graph?.direct?.has(packageId(r.name, r.version)) : r.direct,
-    ).length;
-  } else if (ecosystem === "go") {
+  if (ecosystem === "go") {
     if (source === "go.mod") {
       const directNames = new Set(deps.filter((d) => !d.indirect).map((d) => d.name.toLowerCase()));
       directCount = [...results.values()].filter((r) =>
@@ -1010,13 +1004,12 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
         directNames.has(r.name.toLowerCase()),
       ).length;
     }
-  } else if (ecosystem === "rust") {
-    // Cargo.lock lists all crates without marking the direct ones; from other input the
-    // resolver marks them, because one crate can be listed in several versions.
-    if (!isLockFile) directCount = [...results.values()].filter((r) => r.direct).length;
   } else {
-    const directNames = new Set(deps.map((d) => d.name.toLowerCase()));
-    directCount = [...results.values()].filter((r) => directNames.has(r.name.toLowerCase())).length;
+    // One package can be listed in several versions; the resolver marks the direct ones.
+    if (!isLockFile) graph = graphFromResults(results);
+    directCount = [...results.values()].filter((r) =>
+      isLockFile ? graph?.direct?.has(packageId(r.name, r.version)) : r.direct,
+    ).length;
   }
 
   return {

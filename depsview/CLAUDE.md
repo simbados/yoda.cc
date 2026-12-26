@@ -57,6 +57,7 @@ src/
   rust/
     parserCore.js           Pure string parsers for Cargo.toml and Cargo.lock (minimal TOML) — browser-safe
     crateGraph.js           Follows requirements and features the way Cargo.lock does; pure — browser-safe
+    lockGraph.js            Links between the crates of a Cargo.lock — browser-safe
     versionResolver.js      Cargo SemVer resolver (caret-by-default, comma-AND) — browser-safe
     crateFilter.js          Splits packages into public (crates.io index) vs private by source — browser-safe
     parser.js               Node.js filesystem wrapper; prefers Cargo.lock, falls back to Cargo.toml
@@ -134,11 +135,11 @@ Array<{ name: string, version: string, resolved: string|null }>
 { deps, source, note, warning, privateCount, privatePkgs, dangerousDeps }
 ```
 
-where `deps` contains only public-registry packages (private ones are in `privatePkgs`). For npm lock files, the GitHub and paste variants also return `graph` (see `util/dependencyPaths.js`), or `null` when the links cannot be read. Fields that do not apply to an ecosystem may be omitted; callers default them. `note` is informational: npm sets it via `getNote`, Go via `getGoModNote` when a `go.mod` may not list every indirect dependency.
+where `deps` contains only public-registry packages (private ones are in `privatePkgs`). For npm lock files and Cargo.lock, the GitHub and paste variants also return `graph` (see `util/dependencyPaths.js`), or `null` when the links cannot be read. Fields that do not apply to an ecosystem may be omitted; callers default them. `note` is informational: npm sets it via `getNote`, Go via `getGoModNote` when a `go.mod` may not list every indirect dependency.
 
 ## Browser-compatibility rule
 
-Files ending in `parserCore.js`, all individual lock parser files (`lockParser.js`, `pnpmLockParser.js`, `pnpmNextLock.js`, `bunLockParser.js`, `yarnLockParser.js`, `lockGraph.js`, `lockRegistry.js`), every `depResolver.js`, the top-level input parsers (`packageInput.js`, `multiPackageParser.js`, `pastedDepsParser.js`), the npm helpers (`npm/npmClient.js`, `npm/npmStatsClient.js`, `npm/versionResolver.js`, `npm/registryFilter.js`), the Python helpers (`python/pypiClient.js`, `python/pypiStatsClient.js`, `python/versionResolver.js`, `python/testFilter.js`), the Go helpers (`go/goClient.js`, `go/moduleFilter.js`), the Rust helpers (`rust/cratesClient.js`, `rust/crateGraph.js`, `rust/versionResolver.js`, `rust/crateFilter.js`), everything under `github/`, `depsdev/`, and `util/`, and `output/nonStandardSources.js` **must not import Node.js built-ins** (`fs`, `path`, etc.). They are loaded directly in the browser via the `web/src` symlink. The `{eco}/parser.js` files (`npm/`, `python/`, `go/`, `rust/`) are the Node-only fs wrappers and are never loaded in the browser.
+Files ending in `parserCore.js`, all individual lock parser files (`lockParser.js`, `pnpmLockParser.js`, `pnpmNextLock.js`, `bunLockParser.js`, `yarnLockParser.js`, `lockGraph.js`, `lockRegistry.js`), every `depResolver.js`, the top-level input parsers (`packageInput.js`, `multiPackageParser.js`, `pastedDepsParser.js`), the npm helpers (`npm/npmClient.js`, `npm/npmStatsClient.js`, `npm/versionResolver.js`, `npm/registryFilter.js`), the Python helpers (`python/pypiClient.js`, `python/pypiStatsClient.js`, `python/versionResolver.js`, `python/testFilter.js`), the Go helpers (`go/goClient.js`, `go/moduleFilter.js`), the Rust helpers (`rust/cratesClient.js`, `rust/crateGraph.js`, `rust/lockGraph.js`, `rust/versionResolver.js`, `rust/crateFilter.js`), everything under `github/`, `depsdev/`, and `util/`, and `output/nonStandardSources.js` **must not import Node.js built-ins** (`fs`, `path`, etc.). They are loaded directly in the browser via the `web/src` symlink. The `{eco}/parser.js` files (`npm/`, `python/`, `go/`, `rust/`) are the Node-only fs wrappers and are never loaded in the browser.
 
 ## How to add a new npm lock file format
 
