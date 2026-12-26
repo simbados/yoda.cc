@@ -1468,7 +1468,11 @@ if (typeof document !== "undefined") {
       for (const entry of settled) {
         if (!entry.ok) {
           if (entry.error) renderSectionError(resultsDiv, entry.ecosystem, entry.error, showHeader);
-          // entry.error === null means user cancelled the warning dialog — render nothing.
+          else {
+            // entry.error === null means the user cancelled the warning dialog.
+            const message = "Not checked: looking up these packages was cancelled.";
+            renderSectionError(resultsDiv, entry.ecosystem, message, showHeader);
+          }
           continue;
         }
 

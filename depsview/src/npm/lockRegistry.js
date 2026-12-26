@@ -12,7 +12,12 @@
  */
 
 import { parsePackageLock } from "./lockParser.js";
-import { getPnpmNote, parsePnpmLock, parsePnpmDangerousDeps } from "./pnpmLockParser.js";
+import {
+  getPnpmNote,
+  getPnpmWarning,
+  parsePnpmLock,
+  parsePnpmDangerousDeps,
+} from "./pnpmLockParser.js";
 import { parseBunLock, parseBunDangerousDeps } from "./bunLockParser.js";
 import { parseYarnLock, getYarnMajorVersion } from "./yarnLockParser.js";
 import {
@@ -31,7 +36,7 @@ import {
  *   parse       {Function} - parse(content, includeTests) → Array<{name, version, resolved}>
  *   getNote     {Function} - getNote(content) → string|null
  *                            Informational message shown after results (ⓘ icon).
- *   getWarning  {Function} - getWarning(content) → string|null
+ *   getWarning  {Function} - getWarning(content, includeTests) → string|null
  *                            Privacy/security concern that requires user confirmation
  *                            before resolution proceeds. Displayed as ⚠ on CLI (stderr)
  *                            and as a modal dialog in the web UI.
@@ -59,7 +64,7 @@ export const NPM_LOCK_FILES = [
     getGraph: readPnpmLockGraph,
     parse: parsePnpmLock,
     getNote: getPnpmNote,
-    getWarning: () => null,
+    getWarning: getPnpmWarning,
     getDangerousDeps: parsePnpmDangerousDeps,
   },
   {

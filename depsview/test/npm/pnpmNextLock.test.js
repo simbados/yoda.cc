@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readPnpmLockGraph } from "../../src/npm/lockGraph.js";
 import {
   getPnpmNote,
+  getPnpmWarning,
   parsePnpmDangerousDeps,
   parsePnpmLock,
 } from "../../src/npm/pnpmLockParser.js";
@@ -484,6 +485,24 @@ describe("pnpm-lock.yaml — unknown versions", () => {
       assert.doesNotMatch(getPnpmNote(content), warning);
     }
     assert.match(getPnpmNote(ENV_DOCUMENT + LOCK), /^pnpm-lock\.yaml v13 does not flag/);
+  });
+});
+
+describe("pnpm-lock.yaml — question before looking packages up", () => {
+  it("is asked when a package has no recorded source", async () => {
+    assert.match(getPnpmWarning(LOCK), /private registry/);
+    const result = await parsePastedDependencies(LOCK, "npm");
+    assert.equal(result.warning, getPnpmWarning(LOCK));
+    const yaml = "lockfileVersion: 5.4\n\npackages:\n\n  /a/1.0.0:\n    dev: true\n";
+    assert.match(getPnpmWarning(yaml, true), /private registry/);
+    assert.equal(getPnpmWarning(yaml), null, "development packages are not looked up");
+  });
+
+  it("is not asked when every source is known or nothing is looked up", () => {
+    const tarball = "https://registry.npmjs.org/a/-/a-1.0.0.tgz";
+    const known = { "a@1.0.0": { resolution: { tarball } }, "b@corp:1.0.0": {} };
+    assert.equal(getPnpmWarning(lockOf({ packages: known })), null);
+    assert.equal(getPnpmWarning(lockOf({ packages: {} })), null);
   });
 });
 

@@ -134,6 +134,7 @@ With `--deps-dev`, one batched `POST` to deps.dev covers every ecosystem (up to 
 | `--download-stats` / `--ds`      | Fetch Python download counts from pypistats.org (Python only)                                                                                                                                                                                                                                             |
 | `--deps-dev`                     | Opt in to deps.dev security signals — adds the deps.dev column and a red banner for malicious / pulled packages. No key needed; sends package names and versions to `api.deps.dev`. See [deps.dev security signals](#depsdev-security-signals).                                                           |
 | `--report[=<file>]`              | Write a self-contained HTML report (default: `depsview-report.html`)                                                                                                                                                                                                                                      |
+| `--yes` / `-y`                   | Continue without asking when depsview warns that private package names may be sent to a public registry                                                                                                                                                                                                   |
 | `--debug`                        | Print API errors and warnings to stderr                                                                                                                                                                                                                                                                   |
 
 ## npm support
@@ -171,6 +172,8 @@ Supports lockfile versions 5, 6, 9, 12 and 13:
 **Version 13** — pnpm 12 writes it when `lockfile.format` is set to `v13`. The file is JSON with trailing commas instead of YAML, and often follows a YAML document that pins pnpm itself; depsview reads both. The format has no public specification yet, so depsview follows pnpm's own reader.
 
 **Unknown versions** — if a file contains a lockfile version depsview does not know, it lists what it can read and warns that packages may be missing. A version 13 file that is cut off in the middle or damaged gives an error.
+
+**Question before looking packages up** — pnpm usually does not record which registry a package comes from, so depsview asks before it sends package names to npm. See [Private registries](#private-registries).
 
 **depPath parsing (v6/v9)** follows pnpm's own [`@pnpm/deps.path`](https://github.com/pnpm/pnpm/blob/main/deps/path/src/index.ts) algorithm: `indexOf('@', 1)` for the name/version boundary (so npm aliases and `git+ssh://` URLs in the spec don't break splitting) and a backwards paren-counting walk for the outermost peer-deps and `(patch_hash=…)` suffix groups. Keys like `@tanstack/react-query@5.0.0(react@18.0.0)(react-dom@18.0.0)` are stripped correctly even with multiple peer groups, nested parens, or a patch-hash suffix.
 
@@ -229,7 +232,7 @@ Both Yarn Classic (v1) and Yarn Berry (v2+) use the same `yarn.lock` filename. T
 
 Because of this exposure risk, Yarn Berry lockfiles trigger a confirmation prompt before any registry lookups happen:
 
-- **CLI:** a ⚠ warning is written to stderr and depsview prompts `Continue anyway? [y/N]`. Press `y` to resolve, anything else to abort. In non-interactive sessions (CI, piped output) the run is aborted immediately — re-run in a terminal to confirm.
+- **CLI:** a ⚠ warning is written to stderr and depsview prompts `Continue anyway? [y/N]`. Press `y` to resolve, anything else to abort. When nobody can answer because input or error output is not a terminal (CI), these packages are not looked up. Other ecosystems still run. The exit code is 1 whenever the lookup was cancelled. Pass `--yes` to continue without the question.
 - **Web UI:** a modal dialog appears with the same warning text and **Cancel** / **Continue anyway** buttons. Cancelling skips only the npm section; other detected ecosystems still resolve.
 
 Neither format flags packages as dev-only in the lockfile, so `--include-tests` has no effect on `yarn.lock` parsing.
@@ -284,7 +287,7 @@ Dependencies declared with non-registry specs in `package.json` — `file:`, `li
 
 ### Private registries
 
-Packages from private or custom registries are **automatically skipped**. When a `package-lock.json`, `pnpm-lock.yaml`, `bun.lock`, or `yarn.lock` (Classic only) contains a package whose `resolved` URL does not start with `https://registry.npmjs.org/`, that package is excluded and not looked up. Yarn Berry lockfiles do not contain registry URLs — see the yarn.lock section above for the privacy implications. pnpm lockfiles often do not contain them either: when a scope is sent to a private registry through `.npmrc`, pnpm usually leaves the URL out, and the package looks like a public one. depsview then looks its name up on `registry.npmjs.org`. pnpm packages are only recognised as private when the lockfile holds a tarball URL or a registry name (`name@corp:1.2.3`). All skipped packages are listed with their resolved URL, grouped by domain, in the non-standard sources block.
+Packages from private or custom registries are **automatically skipped**. When a `package-lock.json`, `pnpm-lock.yaml`, `bun.lock`, or `yarn.lock` (Classic only) contains a package whose `resolved` URL does not start with `https://registry.npmjs.org/`, that package is excluded and not looked up. Yarn Berry lockfiles do not contain registry URLs — see the yarn.lock section above for the privacy implications. pnpm lockfiles often do not contain them either: when a scope is sent to a private registry through `.npmrc`, pnpm usually leaves the URL out, and the package looks like a public one. depsview therefore asks before it looks up such packages, in the same way as for [Yarn Berry](#yarnlock); scripts and CI need `--yes`. pnpm packages are only recognised as private when the lockfile holds a tarball URL or a registry name (`name@corp:1.2.3`). All skipped packages are listed with their resolved URL, grouped by domain, in the non-standard sources block.
 
 ## Python support
 
@@ -486,7 +489,7 @@ Limitations: the endpoint is `v3alpha` and may change; `vulnerable` covers criti
 node src/main.js <path-or-url> --json
 ```
 
-Output is a top-level object keyed by ecosystem (always in the fixed order `npm` → `python` → `go`). Ecosystems with no detected files are omitted.
+Output is a top-level object keyed by ecosystem (always in the fixed order `npm` → `python` → `go`). Ecosystems with no detected files are omitted. If a file could not be read or its lookup was cancelled, the ecosystem is missing too and named in `"notChecked"`, for example `"notChecked": ["npm"]`.
 
 ```json
 {

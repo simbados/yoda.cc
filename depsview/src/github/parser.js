@@ -357,7 +357,7 @@ async function parseGithubNpmDependencies({ owner, repo, ref, subpath }, options
   if (lockEntry) {
     const rawDeps = lockEntry.parse(content, includeTests);
     const note = lockEntry.getNote(content);
-    const warning = lockEntry.getWarning(content);
+    const warning = lockEntry.getWarning(content, includeTests);
     const dangerousDeps = lockEntry.getDangerousDeps
       ? lockEntry.getDangerousDeps(content, includeTests)
       : [];

@@ -336,7 +336,10 @@ node depsview/src/main.js /path/to/project --deps-dev --json</code></pre>
             JSON returns resolved versions, release dates, counts, errors and
             <code>deps.dev</code> labels on stdout (with lookup warnings on stderr). The CLI
             currently exits <code>0</code>, so scripts should evaluate the JSON fields rather than
-            the exit code.
+            the exit code. It exits with <code>1</code> when a lookup needs confirmation and
+            does not get it (pnpm and Yarn Berry lock files, listed under <code>notChecked</code>);
+            pass <code>--yes</code> if the project
+            uses public packages only.
           </p>
         </article>
 
@@ -355,8 +358,8 @@ node depsview/src/main.js /path/to/project --deps-dev --json</code></pre>
             <dt>Private-registry filtering for lock files</dt>
             <dd>
               Non-public npm lock-file URLs, non-public Go module hosts and non-crates.io Rust
-              sources are skipped locally; Yarn Berry lock files require explicit confirmation
-              before any request fires.
+              sources are skipped locally; pnpm and Yarn Berry lock files require explicit
+              confirmation before any npm request fires.
             </dd>
             <dt>Sanitized findings &amp; Trusted Types</dt>
             <dd>
