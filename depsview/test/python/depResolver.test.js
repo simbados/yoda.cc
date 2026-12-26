@@ -154,3 +154,33 @@ describe("resolveDependencies — downloadStats: true", () => {
     );
   });
 });
+
+// ── dependency links ──────────────────────────────────────────────────────────
+
+describe("resolveDependencies — dependency links", () => {
+  afterEach(() => {
+    delete globalThis.fetch;
+  });
+
+  it("marks direct packages and lists what each one needs, across cycles", async () => {
+    const requires = {
+      "link-app": ["Link_Lib>=1", "link-gone"],
+      "link-lib": ["link-app", "link-lib[extra]"],
+    };
+    globalThis.fetch = async (url) => {
+      const name = String(url).split("/pypi/")[1].split("/")[0].toLowerCase().replace(/_/g, "-");
+      if (!requires[name]) return mockResponse(404, {});
+      const body = makePypiPackage(name === "link-lib" ? "Link.Lib" : name, "1.0.0");
+      return mockResponse(200, { ...body, info: { ...body.info, requires_dist: requires[name] } });
+    };
+
+    const results = await resolveDependencies([{ name: "link-app", versionSpec: null }]);
+    const app = results.get("link-app");
+    const lib = results.get("link-lib");
+    assert.equal(app.direct, true);
+    assert.equal(lib.direct, false);
+    assert.deepEqual(app.dependencies, ["Link.Lib@1.0.0", "link-gone@not found"]);
+    assert.deepEqual(lib.dependencies, ["link-app@1.0.0", "Link.Lib@1.0.0"]);
+    assert.deepEqual(results.get("link-gone").dependencies, []);
+  });
+});

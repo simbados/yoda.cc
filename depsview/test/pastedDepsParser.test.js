@@ -538,6 +538,7 @@ describe("parsePastedDependencies", () => {
     it("parses Cargo.lock content and returns its deps with the canonical source name", async () => {
       const result = await parsePastedDependencies(CARGO_LOCK, "rust");
       assert.equal(result.source, "Cargo.lock");
+      assert.deepEqual([...result.graph.edges.keys()], result.deps.map((d) => `${d.name}@${d.version}`));
       assert.ok(result.deps.some((d) => d.name === "serde"));
     });
 

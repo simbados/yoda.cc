@@ -314,4 +314,35 @@ describe("rust resolveDependencies from requirements", () => {
       "constructor@1.0.0",
     ]);
   });
+
+  it("lists the packages each crate needs, including ones that were not found", async () => {
+    const dep = (name, req) => ({ name, req, features: [], default_features: true, kind: "normal" });
+    const index = {
+      app: { "1.0.0": { deps: [dep("rand", "^0.7"), dep("lib", "^1"), dep("gone", "^1")] } },
+      lib: { "1.0.0": { deps: [dep("rand", "^0.9")] } },
+      rand: { "0.7.3": {}, "0.9.0": {} },
+    };
+    globalThis.fetch = async (url) => {
+      const name = String(url).split("/").pop();
+      if (!index[name]) return mockResponse(404, {});
+      if (String(url).includes("index")) return indexResponse(name, index[name]);
+      const versions = Object.keys(index[name]).map((num) => ({ num, yanked: false }));
+      return mockResponse(200, { crate: { id: name, name }, versions });
+    };
+
+    const results = [
+      ...(await resolveDependencies([{ name: "app", versionSpec: null }])).values(),
+    ];
+    const needs = Object.fromEntries(
+      results.map((r) => [`${r.name}@${r.version}`, r.dependencies]),
+    );
+    assert.deepEqual(needs["app@1.0.0"], ["rand@0.7.3", "lib@1.0.0", "gone@^1"]);
+    assert.deepEqual(needs["lib@1.0.0"], ["rand@0.9.0"]);
+    assert.deepEqual(needs["gone@^1"], []);
+    assert.deepEqual(
+      results.filter((r) => r.direct).map((r) => r.name),
+      ["app"],
+    );
+    assert.ok(results.every((r) => !("needs" in r)));
+  });
 });

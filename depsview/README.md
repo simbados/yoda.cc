@@ -255,15 +255,6 @@ Versions are chosen the way npm does it:
 
 Peer and optional dependencies are not followed.
 
-### Why is this package here?
-
-In the web UI, click an npm package to see the shortest path to it from each direct dependency, for example `express@5.3.0 → body-parser@2.4.0 → qs@6.17.2`. This works for package search, `package.json` and every supported lock file. The links are read from the file or the lookups already made, so opening a row sends no requests.
-
-- `package-lock.json` v1 and Yarn Classic do not mark direct dependencies. Paths there start at packages that nothing else needs, and no direct count is shown.
-- If the same version is installed in several places, its copies are treated as one. A path can then combine links from different copies.
-- Yarn Berry does not tell development dependencies apart, so they count as direct.
-- Python, Go and Rust are not supported yet, and the CLI does not show paths.
-
 ### Download counts
 
 A **"Downloads/mo"** column is shown for npm packages (npm, pnpm, bun, and yarn projects all use the same resolver). The figure is the last-month download count from the [npm downloads API](https://github.com/npm/registry/blob/main/docs/download-counts.md) (`api.npmjs.org`). It is displayed **always** — no flag is required. Unlike Python's `--download-stats` opt-in, the fetch is cheap: unscoped packages are batched through the bulk endpoint (up to 128 names per request), so an entire tree resolves in a handful of extra calls.
@@ -363,7 +354,7 @@ Lock files are preferred over the manifest. The priority order is:
 
 When `Cargo.lock` is present, depsview reads every `[[package]]` entry and resolves crate metadata directly for each pinned version — no recursive crawl. Workspace members and the project's own crate (entries with no `source` field) are dropped because they are not resolvable on crates.io. Both the legacy git index source (`registry+https://github.com/rust-lang/crates.io-index`) and the sparse index source (`sparse+https://index.crates.io/`, Cargo 1.70+) are recognised as public crates.io packages.
 
-When both `Cargo.lock` and `Cargo.toml` are present, the manifest is read alongside to determine which crates are direct dependencies for the footer count.
+When both `Cargo.lock` and `Cargo.toml` are present, the CLI reads the manifest alongside to determine which crates are direct dependencies for the footer count. The web UI takes this from `Cargo.lock` itself, where development dependencies and those of all workspace members count too, but only the versions the project needs itself. The two numbers can differ.
 
 ### Cargo.toml fallback
 
@@ -397,6 +388,17 @@ The "First Release" column is reported for Rust crates. A **"Downloads (90d)"** 
 ### Non-registry and private crates
 
 Dependencies declared in `Cargo.toml` with a `git = …`, `path = …`, or alternative `registry = …` key are flagged as non-registry specs (⚠) in the non-standard sources block. In `Cargo.lock`, crates whose `source` points at a git URL or a non-crates.io registry are **automatically skipped** and listed with their source, grouped by domain, in the non-standard sources block.
+
+## Why is this package here?
+
+In the web UI, click an npm, Python or Rust package to see the shortest path to it from each direct dependency, for example `express@5.3.0 → body-parser@2.4.0 → qs@6.17.2`. This works for package search and every supported file. The links are read from the file or the lookups already made, so opening a row sends no requests.
+
+- `package-lock.json` v1 and Yarn Classic do not mark direct dependencies. Paths there start at packages that nothing else needs, and no direct count is shown.
+- If the same version is installed in several places, its copies are treated as one. A path can then combine links from different copies.
+- Yarn Berry and `Cargo.lock` do not tell development dependencies apart, so they count as direct.
+- In `Cargo.lock`, crates without a source (workspace members and local folders) count as part of the project: what they need is direct.
+- `Cargo.lock` lists a link for every feature and platform, also for ones your build does not use.
+- Go is not supported yet, and the CLI does not show paths.
 
 ## Non-standard sources
 

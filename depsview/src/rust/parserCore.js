@@ -449,18 +449,22 @@ export function isCratesIoSource(source) {
 }
 
 /**
- * Parses a Cargo.lock file into a deduplicated list of `[[package]]` entries.
+ * Parses a Cargo.lock file into a deduplicated list of `[[package]]` entries, including
+ * the `[root]` table of old files.
  *
  * Each returned entry carries the package `name`, `version`, and the raw
  * `source` string (or null when omitted, which Cargo does for workspace
  * members and path-only crates — i.e. the project under analysis itself).
+ *
+ * `dependencies` holds the entries as written: "name", "name version" when the name is
+ * listed in several versions, or "name version (source)" in older files.
  *
  * Packages with `source === null` are kept in the result so the caller can
  * decide whether to filter them out (the partitioner does — workspace
  * members are not registry-resolvable).
  *
  * @param {string} content
- * @returns {Array<{ name: string, version: string, source: string|null }>}
+ * @returns {Array<{ name: string, version: string, source: string|null, dependencies: string[] }>}
  */
 export function parseCargoLock(content) {
   const lines = content.split("\n");
@@ -493,8 +497,9 @@ export function parseCargoLock(content) {
     const header = parseHeader(line);
     if (header) {
       flush();
-      inPackage = header.isArray && header.path === "package";
-      if (inPackage) current = { name: "", version: "", source: null };
+      // Before 2018, Cargo described the project itself in a [root] table.
+      inPackage = header.path === (header.isArray ? "package" : "root");
+      if (inPackage) current = { name: "", version: "", source: null, dependencies: [] };
       continue;
     }
 
@@ -503,16 +508,14 @@ export function parseCargoLock(content) {
     const eqIdx = line.indexOf("=");
     if (eqIdx === -1) continue;
     const key = line.slice(0, eqIdx).trim();
-    let value = line.slice(eqIdx + 1).trim();
+    const value = line.slice(eqIdx + 1).trim();
 
-    // We only care about scalar fields. `dependencies = [ ... ]` may span
-    // multiple lines; jump past it without consuming the closing `]` twice.
-    if (key === "dependencies" && value.startsWith("[") && !value.endsWith("]")) {
-      const { endIdx } = joinMultilineArray(value, lines, i);
+    if (key === "dependencies") {
+      const { body, endIdx } = joinMultilineArray(value, lines, i);
+      current.dependencies = splitTopLevel(body).map(unquote).filter(Boolean);
       i = endIdx;
       continue;
     }
-    if (key === "dependencies") continue;
 
     if (key === "name") current.name = unquote(value);
     else if (key === "version") current.version = unquote(value);

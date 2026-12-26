@@ -19,6 +19,7 @@ import {
 import { fetchDownloadStats } from "./pypiStatsClient.js";
 import { resolveVersion } from "./versionResolver.js";
 import { parseRequiresDist } from "./parserCore.js";
+import { packageId } from "../util/dependencyPaths.js";
 import { Semaphore } from "../util/semaphore.js";
 
 const CONCURRENCY = 5;
@@ -40,7 +41,8 @@ const CONCURRENCY = 5;
  * @param {boolean} [opts.downloadStats=false] - when true, fetches monthly download counts
  *   from pypistats.org after the main resolution pass. Defaults to false to avoid
  *   rate-limit errors when many packages are resolved.
- * @returns {Promise<Map<string, { name: string, version: string, releaseDate: string, releaseCount: number, downloadsLastMonth: number|null, error?: string }>>}
+ * @returns {Promise<Map<string, { name: string, version: string, releaseDate: string, releaseCount: number, downloadsLastMonth: number|null, direct: boolean, dependencies: string[], error?: string }>>}
+ *   `dependencies` holds package ids, see util/dependencyPaths.js
  */
 async function resolveDependencies(directDeps, opts = {}) {
   const { onProgress, downloadStats = false } = opts;
@@ -50,6 +52,9 @@ async function resolveDependencies(directDeps, opts = {}) {
 
   /** @type {Map<string, Promise<void>>} normalized name → in-flight promise (cycle guard) */
   const pending = new Map();
+
+  /** @type {Map<string, string[]>} normalized name → normalized names it needs */
+  const needs = new Map();
 
   const semaphore = new Semaphore(CONCURRENCY);
 
@@ -136,10 +141,14 @@ async function resolveDependencies(directDeps, opts = {}) {
       });
 
       // Parse and enqueue transitive dependencies (skip already-pending ones)
-      const transitiveDeps = requiresDist
-        .map((d) => parseRequiresDist(d))
-        .filter(Boolean)
-        .filter((d) => !pending.has(normalizePackageName(d.name)));
+      const requirements = requiresDist.map((d) => parseRequiresDist(d)).filter(Boolean);
+      needs.set(
+        key,
+        requirements.map((d) => normalizePackageName(d.name)),
+      );
+      const transitiveDeps = requirements.filter(
+        (d) => !pending.has(normalizePackageName(d.name)),
+      );
 
       await Promise.all(transitiveDeps.map((d) => fetchOne(d)));
     })().catch((err) => {
@@ -187,7 +196,18 @@ async function resolveDependencies(directDeps, opts = {}) {
     }
   }
 
-  return results;
+  const directKeys = new Set(directDeps.map((d) => normalizePackageName(d.name)));
+  const idOf = ({ name, version }) => packageId(name, version);
+  return new Map(
+    [...results].map(([key, result]) => [
+      key,
+      {
+        ...result,
+        direct: directKeys.has(key),
+        dependencies: [...new Set(needs.get(key))].map((needed) => idOf(results.get(needed))),
+      },
+    ]),
+  );
 }
 
 export { resolveDependencies };

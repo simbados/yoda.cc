@@ -23,6 +23,7 @@ import {
 import { normalizePackageName } from "../python/pypiClient.js";
 import { isTestDirectory, isTestRequirementsFile } from "../python/testFilter.js";
 import { parseGoSum, parseGoMod, parseGoModReplaces, getGoModNote } from "../go/parserCore.js";
+import { cargoLockGraph } from "../rust/lockGraph.js";
 import { parseCargoLock, parseCargoToml } from "../rust/parserCore.js";
 import { partitionNpmPackages } from "../npm/registryFilter.js";
 import { partitionGoModules } from "../go/moduleFilter.js";
@@ -451,8 +452,9 @@ async function parseGithubGoDependencies({ owner, repo, ref, subpath }) {
  *   source: string,
  *   privateCount: number,
  *   privatePkgs: Array<{ name: string, url: string }>,
- *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>
- * }>}
+ *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>,
+ *   graph?: object
+ * }>} `graph` (Cargo.lock only) is described in util/dependencyPaths.js
  */
 async function parseGithubRustDependencies({ owner, repo, ref, subpath }) {
   const listing = await listDirectory(owner, repo, subpath, ref);
@@ -483,10 +485,16 @@ async function parseGithubRustDependencies({ owner, repo, ref, subpath }) {
   }
 
   if (preferred === "Cargo.lock") {
-    const { publicPkgs, privateCount, privatePkgs } = partitionCargoPackages(
-      parseCargoLock(content),
-    );
-    return { deps: publicPkgs, source: "Cargo.lock", privateCount, privatePkgs, dangerousDeps: [] };
+    const packages = parseCargoLock(content);
+    const { publicPkgs, privateCount, privatePkgs } = partitionCargoPackages(packages);
+    return {
+      deps: publicPkgs,
+      source: "Cargo.lock",
+      privateCount,
+      privatePkgs,
+      dangerousDeps: [],
+      graph: cargoLockGraph(packages),
+    };
   }
 
   const { deps, dangerousDeps } = parseCargoToml(content);

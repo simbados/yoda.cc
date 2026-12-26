@@ -204,7 +204,7 @@ function enableFeature(node, feature) {
  * @param {Map<string, CrateRecord|null>} crates - loaded crates by normalised name; null when not found
  * @param {Map<string, Set<string>>} previousRequirements - `requirements` of the previous walk
  * @returns {{
- *   nodes: Map<string, { key: string, version: string, direct: boolean, unknownFeatures: Set<string> }>,
+ *   nodes: Map<string, { key: string, version: string, direct: boolean, unknownFeatures: Set<string>, needs: Set<string> }>,
  *   problems: Map<string, { key: string, name: string, requirement: string, kind: 'missing'|'no-match', direct: boolean }>,
  *   missingCrates: Map<string, string>,
  *   requirements: Map<string, Set<string>>
@@ -236,25 +236,29 @@ export function walkCrates(roots, crates, previousRequirements) {
     return sharedVersions.get(rangeKey);
   };
 
-  /** Follows one requirement to a crate version and switches on what it asks for. */
+  /**
+   * Follows one requirement to a crate version and switches on what it asks for.
+   * Returns the id of the node or problem it leads to, null while the crate is missing.
+   */
   const follow = (name, versionSpec, features, defaultFeatures, direct) => {
     const key = normalizeCrateName(name);
     const crate = crates.get(key);
     if (crate === undefined) {
       missingCrates.set(key, name);
-      return;
+      return null;
     }
     const requirement = (versionSpec ?? "").trim() || "*";
     if (crate === null) {
       addProblem(key, { key, name, requirement, kind: "missing", direct });
-      return;
+      return key;
     }
 
     let best = newestAccepted(crate, [requirement]);
     if (best === undefined) {
       const problem = { key, name: crate.name, requirement, kind: "no-match", direct };
-      addProblem(`${key}@${requirement}`, problem);
-      return;
+      const problemId = `${key}@${requirement}`;
+      addProblem(problemId, problem);
+      return problemId;
     }
 
     // Like Cargo, step back to an older version when the newest dropped a feature.
@@ -289,6 +293,7 @@ export function walkCrates(roots, crates, previousRequirements) {
         unknownFeatures: new Set(),
         activeDependencies: new Set(),
         dependencyFeatures: new Map(),
+        needs: new Set(),
       };
       nodes.set(id, node);
       changed = true;
@@ -300,6 +305,7 @@ export function walkCrates(roots, crates, previousRequirements) {
       node.queued = true;
       queue.push(node);
     }
+    return id;
   };
 
   for (const root of roots) {
@@ -314,7 +320,8 @@ export function walkCrates(roots, crates, previousRequirements) {
       if (dependency.kind === "dev") continue;
       if (optional && !node.activeDependencies.has(localName)) continue;
       const extra = node.dependencyFeatures.get(localName) ?? [];
-      follow(name, requirement, [...features, ...extra], defaultFeatures, false);
+      const id = follow(name, requirement, [...features, ...extra], defaultFeatures, false);
+      if (id !== null) node.needs.add(id);
     }
   }
 

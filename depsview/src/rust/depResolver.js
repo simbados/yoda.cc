@@ -21,6 +21,7 @@
  */
 
 import { Semaphore } from "../util/semaphore.js";
+import { packageId } from "../util/dependencyPaths.js";
 import { normalizeCrateName } from "./parserCore.js";
 import { createCrateRecord, findConflicts, sameRequirements, walkCrates } from "./crateGraph.js";
 import {
@@ -165,6 +166,7 @@ async function resolveFromLock(packages, onProgress) {
  * @param {(msg: string) => void} [onProgress]
  * @returns {Promise<Map<string, object>>} the first version of a crate is keyed by its
  *   normalised name, further ones by `name@version`; `direct` marks direct dependencies
+ *   and `dependencies` lists the package ids a crate needs
  */
 async function resolveFromRequirements(roots, onProgress) {
   const onRetry = createWaitNotice(onProgress);
@@ -226,14 +228,18 @@ async function resolveFromRequirements(roots, onProgress) {
   }
 
   const results = new Map();
+  const packageIds = new Map(); // id in the walk → package id of its result
   /** Stores a result under the crate name, or under `id` when the name is taken. */
-  const addResult = (key, id, result) => results.set(results.has(key) ? id : key, result);
+  const addResult = (key, id, result) => {
+    results.set(results.has(key) ? id : key, result);
+    packageIds.set(id, packageId(result.name, result.version));
+  };
 
-  for (const [id, { key, version, direct }] of walk.nodes) {
+  for (const [id, { key, version, direct, needs }] of walk.nodes) {
     const { name } = crates.get(key);
     const { data, error = "Crate not found on crates.io" } = await loadInfo(name);
     const result = data ? buildResult(data, version) : buildErrorResult(name, version, error);
-    addResult(key, id, { ...result, direct });
+    addResult(key, id, { ...result, direct, needs });
   }
   for (const [id, { key, name, requirement, kind, direct }] of walk.problems) {
     const isMissing = kind === "missing";
@@ -250,9 +256,15 @@ async function resolveFromRequirements(roots, onProgress) {
         downloadsLastMonth: getRecentDownloads(data.crate),
       }),
       direct,
+      needs: [],
     });
   }
-  return results;
+  return new Map(
+    [...results].map(([key, { needs, ...result }]) => [
+      key,
+      { ...result, dependencies: [...needs].map((id) => packageIds.get(id)) },
+    ]),
+  );
 }
 
 /**
@@ -275,7 +287,7 @@ async function resolveFromRequirements(roots, onProgress) {
  *   name: string, version: string,
  *   releaseDate: string, firstReleaseDate: string,
  *   releaseCount: number, downloadsLastMonth: number|null,
- *   link: string, direct?: boolean, error?: string
+ *   link: string, direct?: boolean, dependencies?: string[], error?: string
  * }>>}
  */
 export async function resolveDependencies(directDeps, opts = {}) {
