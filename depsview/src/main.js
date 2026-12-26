@@ -33,6 +33,7 @@ import { isGithubUrl, parseGithubUrl } from "./github/url.js";
 import { NPM_LOCK_FILENAMES } from "./npm/lockRegistry.js";
 import { listDirectory } from "./github/client.js";
 import { parsePackageInput } from "./packageInput.js";
+import { PYTHON_FILENAMES } from "./python/filenames.js";
 
 /** npm-specific filenames checked during ecosystem detection. */
 const NPM_FILES = new Set([...NPM_LOCK_FILENAMES, "package.json"]);
@@ -41,19 +42,12 @@ const GO_FILES = new Set(["go.sum", "go.mod"]);
 /** Rust-specific filenames checked during ecosystem detection. */
 const RUST_FILES = new Set(["Cargo.lock", "Cargo.toml"]);
 /** Python-specific filenames checked during ecosystem detection. */
-const PYTHON_FILES = new Set([
-  "pyproject.toml",
-  "requirements.txt",
-  "requirements_all.txt",
-  "setup.cfg",
-  "Pipfile",
-  "manifest.json",
-]);
+const PYTHON_FILES = new Set(PYTHON_FILENAMES);
 
 /**
  * Parses CLI arguments from process.argv.
  *
- * Ecosystem flags (`--npm`, `--python`, `--go`) act as filters: any combination
+ * Ecosystem flags (`--npm`, `--python`, `--go`, `--rust`) act as filters: any combination
  * restricts the run to those ecosystems. With no flags, every ecosystem detected
  * at the project root is included.
  *
@@ -303,7 +297,7 @@ async function main() {
   if (packageName) {
     if (requestedEcosystems.size !== 1) {
       console.error(
-        "Error: --package / -p requires exactly one ecosystem flag (--npm, --python, or --go).",
+        "Error: --package / -p requires exactly one ecosystem flag (--npm, --python, --go, or --rust).",
       );
       process.exit(1);
     }

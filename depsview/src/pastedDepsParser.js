@@ -12,7 +12,7 @@
  * shape so the web UI's rendering/resolution pipeline needs no new branching.
  *
  * Pasted mode only ever analyses a single file's contents — there is no
- * multi-file merge step (unlike the GitHub Python path's mergeDeps). To
+ * multi-file merge step (unlike the GitHub Python path's settleSources). To
  * combine multiple files (e.g. pyproject.toml + a separate requirements.txt),
  * use GitHub-URL mode instead.
  *
@@ -28,13 +28,18 @@ import { partitionGoModules } from "./go/moduleFilter.js";
 import { cargoLockGraph } from "./rust/lockGraph.js";
 import { parseCargoLock, parseCargoToml } from "./rust/parserCore.js";
 import { partitionCargoPackages } from "./rust/crateFilter.js";
+import { PYTHON_LOCK_FILENAMES } from "./python/filenames.js";
+import { readPythonLock } from "./python/lockParser.js";
 import {
-  parsePyprojectToml,
-  parseSetupCfg,
-  parsePipfile,
-  parseManifestJson,
+  settleSources,
+  parseNonRegistryRequirement,
   parseRequirementsTxtLines,
   parseDependencyString,
+  readManifestJson,
+  readPipfile,
+  readPyprojectToml,
+  readRequirementsLines,
+  readSetupCfg,
 } from "./python/parserCore.js";
 
 /**
@@ -66,13 +71,12 @@ function detectNpmFormat(content) {
   try {
     data = JSON.parse(stripTrailingCommas(content));
   } catch {
-    const firstLine = firstNonBlankLine(content);
     // pnpm 10+/11 emits multi-document lockfiles that begin with a YAML "---" separator.
     const pnpmHeader = firstNonBlankLine(content.replace(/^(\s*---[ \t]*\r?\n)+/, ""));
     if (pnpmHeader && /^lockfileVersion:\s*['"]?\d/.test(pnpmHeader)) return "pnpm-lock.yaml";
     if (/^(?:\s*---)?\s*\{\s*"lockfileVersion":\s*"\d/.test(content)) return "pnpm-lock.yaml";
     if (/^# yarn lockfile v1\s*$/m.test(content)) return "yarn.lock";
-    if (firstLine === "__metadata:") return "yarn.lock";
+    if (/^__metadata:\s*$/m.test(content)) return "yarn.lock";
     return null;
   }
 
@@ -221,14 +225,17 @@ function looksLikeRequirementsTxt(content) {
   let candidateCount = 0;
   let strictMatchCount = 0;
 
-  for (let line of content.split("\n")) {
-    line = line.split("#")[0].trim();
-    while (line.endsWith("\\")) line = line.slice(0, -1).trim();
-    if (!line || line.startsWith("-")) continue;
+  for (const { kind, value } of readRequirementsLines(content)) {
+    if (kind !== "requirement") continue;
     candidateCount++;
 
-    const dep = parseDependencyString(line);
-    if (!dep) continue;
+    const dep = parseDependencyString(value);
+    if (!dep) {
+      // A path without a leading dot could be anything, e.g. a Go module.
+      const isClear = /^(?:[a-z+]+:|[./])|\s@\s/i.test(value);
+      if (isClear && parseNonRegistryRequirement(value)) strictMatchCount++;
+      continue;
+    }
     if (dep.versionSpec === null || PEP440_OPERATORS.some((op) => dep.versionSpec.startsWith(op))) {
       strictMatchCount++;
     }
@@ -240,16 +247,22 @@ function looksLikeRequirementsTxt(content) {
 /**
  * Detects which Python dependency-file format pasted text matches.
  * @param {string} content
- * @returns {'manifest.json'|'pyproject.toml'|'Pipfile'|'setup.cfg'|'requirements.txt'|null}
+ * @returns {string|null} file name, e.g. "uv.lock"
  */
 function detectPythonFormat(content) {
   try {
     const data = JSON.parse(content);
+    if (data?._meta && data.default) return "Pipfile.lock";
     if (data && Array.isArray(data.requirements)) return "manifest.json";
   } catch {
     // Not JSON — fall through to the TOML/INI/plain-text checks below.
   }
 
+  if (/^\[\[package\]\]\s*$/m.test(content)) {
+    // A Cargo.lock looks similar.
+    if (/^(?:source|checksum) = "/m.test(content)) return null;
+    return /^(?:lock-version|content-hash)\s*=/m.test(content) ? "poetry.lock" : "uv.lock";
+  }
   if (PYPROJECT_HEADERS.some((re) => re.test(content))) return "pyproject.toml";
   if (PIPFILE_HEADERS.some((re) => re.test(content))) return "Pipfile";
   if (SETUP_CFG_HEADERS.some((re) => re.test(content))) return "setup.cfg";
@@ -394,67 +407,30 @@ function parsePastedRust(content, format, includeTests) {
  * @returns {{ deps: Array, source: string, note: string|null, warning: null, privateCount: number, privatePkgs: Array, dangerousDeps: Array }}
  */
 function parsePastedPython(content, format, includeTests) {
-  if (format === "requirements.txt") {
-    const { deps, dangerousDeps, skippedIncludes } = parseRequirementsTxtLines(
-      content,
-      includeTests,
-    );
-    const note =
-      skippedIncludes.length > 0
-        ? `Skipped ${skippedIncludes.length} '-r'/'--requirement' include line${skippedIncludes.length === 1 ? "" : "s"} — file includes cannot be resolved from pasted text (no repository to fetch from). Paste each included file's contents together, or use GitHub URL mode instead.`
-        : null;
-    return {
-      deps,
-      source: "requirements.txt",
-      note,
-      warning: null,
-      privateCount: 0,
-      privatePkgs: [],
-      dangerousDeps,
-    };
-  }
-  if (format === "pyproject.toml") {
-    return {
-      deps: parsePyprojectToml(content, includeTests),
-      source: "pyproject.toml",
-      note: null,
-      warning: null,
-      privateCount: 0,
-      privatePkgs: [],
-      dangerousDeps: [],
-    };
-  }
-  if (format === "setup.cfg") {
-    return {
-      deps: parseSetupCfg(content),
-      source: "setup.cfg",
-      note: null,
-      warning: null,
-      privateCount: 0,
-      privatePkgs: [],
-      dangerousDeps: [],
-    };
-  }
-  if (format === "Pipfile") {
-    return {
-      deps: parsePipfile(content, includeTests),
-      source: "Pipfile",
-      note: null,
-      warning: null,
-      privateCount: 0,
-      privatePkgs: [],
-      dangerousDeps: [],
-    };
-  }
-  // manifest.json
+  const readers = {
+    "requirements.txt": parseRequirementsTxtLines,
+    "pyproject.toml": readPyprojectToml,
+    "setup.cfg": readSetupCfg,
+    "manifest.json": readManifestJson,
+    Pipfile: readPipfile,
+  };
+  const result = PYTHON_LOCK_FILENAMES.includes(format)
+    ? readPythonLock(format, content, { includeTests })
+    : readers[format](content, includeTests);
+  const { skippedIncludes = [], note = null } = result;
+  const { deps, dangerousDeps, privatePkgs } = settleSources([result]);
+  const includeNote =
+    skippedIncludes.length > 0
+      ? `Skipped ${skippedIncludes.length} '-r'/'--requirement' include line${skippedIncludes.length === 1 ? "" : "s"} — file includes cannot be resolved from pasted text (no repository to fetch from). Paste each included file's contents together, or use GitHub URL mode instead.`
+      : null;
   return {
-    deps: parseManifestJson(content),
-    source: "manifest.json",
-    note: null,
+    deps,
+    source: format,
+    note: includeNote ?? note,
     warning: null,
-    privateCount: 0,
-    privatePkgs: [],
-    dangerousDeps: [],
+    privateCount: privatePkgs.length,
+    privatePkgs,
+    dangerousDeps,
   };
 }
 

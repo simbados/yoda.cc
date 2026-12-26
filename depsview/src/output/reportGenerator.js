@@ -6,7 +6,7 @@
  * mirrors web/index.html (same dark theme, same color classes).
  *
  * Multi-ecosystem support: the report renders one `<section>` per ecosystem
- * (npm → python → go), each with its own header, summary, and sortable table.
+ * (npm → python → go → rust), each with its own header, summary, and sortable table.
  * A single embedded sort script handles all sections by reading
  * `data-section="<id>"` attributes from the `<thead>` rows.
  */
@@ -211,7 +211,7 @@ details.nonstd > summary:hover { color: var(--text); }
  * Builds one section block: heading + summary + table (or error banner when
  * the orchestrator captured an error for the ecosystem).
  *
- * @param {string} ecosystem        - 'npm' | 'python' | 'go'
+ * @param {string} ecosystem        - 'npm' | 'python' | 'go' | 'rust'
  * @param {object} section          - section from orchestrator
  * @param {boolean} showHeader      - emit a `<h2>` section title above the table
  * @param {boolean} downloadStats
@@ -478,11 +478,11 @@ D.sections.forEach(function(s){
 /**
  * Generates a complete, self-contained HTML dependency report as a string.
  *
- * Renders one `<section>` per ecosystem in fixed order (npm → python → go).
+ * Renders one `<section>` per ecosystem in fixed order (npm → python → go → rust).
  * Empty/missing ecosystems are skipped. Section headers are emitted only when
  * two or more sections are present.
  *
- * @param {Map<'npm'|'python'|'go', object>} sections  - sections from orchestrator
+ * @param {Map<'npm'|'python'|'go'|'rust', object>} sections  - sections from orchestrator
  * @param {object} [opts]
  * @param {boolean}                 [opts.downloadStats=false]
  * @param {Map<string,object>|null} [opts.depsDevFindings=null] - adds the deps.dev column + banner

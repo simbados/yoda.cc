@@ -12,7 +12,7 @@
  * pulled packages additionally get a red banner above the table.
  *
  * Multi-ecosystem output is rendered as one section per ecosystem in the fixed
- * order npm → python → go. Single-ecosystem projects are still rendered as a
+ * order npm → python → go → rust. Single-ecosystem projects are still rendered as a
  * single section; an explicit section header is only emitted when at least two
  * ecosystems are present.
  */
@@ -342,7 +342,7 @@ function formatTable(results, directNames, opts = {}) {
 
 /**
  * Renders a multi-ecosystem text report. Sections are emitted in the fixed
- * order npm → python → go, with a per-section heading when at least two
+ * order npm → python → go → rust, with a per-section heading when at least two
  * ecosystems are present. Empty/missing ecosystems are skipped.
  *
  * @param {Map<'npm'|'python'|'go'|'rust', { source, results, directNames, note? }>} sections

@@ -13,12 +13,12 @@ import { fileURLToPath } from "node:url";
 import {
   parseDependencyFile,
   parseRequirementsFiles,
-  mergeRequirementsDeps,
   parseRequiresDist,
   parseDependencyString,
   parsePyprojectToml,
   parsePipfile,
 } from "../../src/python/parser.js";
+import { mergePythonDeps } from "../../src/python/parserCore.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(__dirname, "../fixtures");
@@ -70,17 +70,17 @@ describe("parseDependencyString", () => {
    * Verifies that extras notation like requests[security] has the bracket part stripped
    * from the name while the version spec is preserved.
    */
-  test("strips extras from package name", () => {
+  test("reads extras", () => {
     const result = parseDependencyString("requests[security]>=2.28.0");
-    assert.deepEqual(result, { name: "requests", versionSpec: ">=2.28.0" });
+    assert.deepEqual(result, { name: "requests", versionSpec: ">=2.28.0", extras: ["security"] });
   });
 
   /**
    * Verifies that a package name with extras but no version returns null versionSpec.
    */
-  test("strips extras when no version is given", () => {
+  test("reads extras when no version is given", () => {
     const result = parseDependencyString("click[testing]");
-    assert.deepEqual(result, { name: "click", versionSpec: null });
+    assert.deepEqual(result, { name: "click", versionSpec: null, extras: ["testing"] });
   });
 
   /**
@@ -128,15 +128,15 @@ describe("parseDependencyString", () => {
    */
   test("strips environment marker after ';' from the version spec", () => {
     const result = parseDependencyString("requests>=2.0; python_version < '3.8'");
-    assert.deepEqual(result, { name: "requests", versionSpec: ">=2.0" });
+    assert.deepEqual(result, { name: "requests", versionSpec: ">=2.0", inactive: true });
   });
 
   /**
    * Verifies that extras and a double-quoted environment marker are both stripped.
    */
-  test("strips extras and a double-quoted environment marker", () => {
+  test("reads extras and a double-quoted environment marker", () => {
     const result = parseDependencyString('requests[socks]>=2; os_name == "nt"');
-    assert.deepEqual(result, { name: "requests", versionSpec: ">=2" });
+    assert.deepEqual(result, { name: "requests", versionSpec: ">=2", extras: ["socks"], inactive: true });
   });
 
   /**
@@ -145,7 +145,7 @@ describe("parseDependencyString", () => {
    */
   test("returns null versionSpec when only a marker follows the name", () => {
     const result = parseDependencyString("colorama; sys_platform == 'win32'");
-    assert.deepEqual(result, { name: "colorama", versionSpec: null });
+    assert.deepEqual(result, { name: "colorama", versionSpec: null, inactive: true });
   });
 
   /**
@@ -406,7 +406,7 @@ describe("parsePyprojectToml — PEP 508 environment markers in [project] depend
    * marker values inside double-quoted strings, interleaved comments) yields exactly
    * the three real requirements and no marker values such as 3.15, PyPy or 3.11.
    */
-  test("parses the pyca/cryptography multiline array into exactly three deps", () => {
+  test("parses the pyca/cryptography multiline array, merging cffi", () => {
     const content = [
       "[project]",
       'name = "cryptography"',
@@ -420,9 +420,8 @@ describe("parsePyprojectToml — PEP 508 environment markers in [project] depend
       "",
     ].join("\n");
     assert.deepEqual(parsePyprojectToml(content), [
-      { name: "cffi", versionSpec: ">=2.0.0" },
-      { name: "cffi", versionSpec: ">=2.1.1" },
-      { name: "typing-extensions", versionSpec: ">=4.13.2" },
+      { name: "cffi", versionSpec: ">=2.0.0,>=2.1.1" },
+      { name: "typing-extensions", versionSpec: ">=4.13.2", inactive: true },
     ]);
   });
 
@@ -459,7 +458,7 @@ describe("parsePyprojectToml — PEP 508 environment markers in [project] depend
       "",
     ].join("\n");
     assert.deepEqual(parsePyprojectToml(content), [
-      { name: "click", versionSpec: ">=7" },
+      { name: "click", versionSpec: ">=7", inactive: true },
       { name: "rich", versionSpec: null },
     ]);
   });
@@ -475,7 +474,7 @@ describe("parsePyprojectToml — PEP 508 environment markers in [project] depend
     ].join("\n");
     assert.deepEqual(parsePyprojectToml(content), [
       { name: "cffi", versionSpec: ">=2.0.0" },
-      { name: "click", versionSpec: ">=7" },
+      { name: "click", versionSpec: ">=7", inactive: true },
       { name: "idna", versionSpec: null },
     ]);
   });
@@ -490,7 +489,7 @@ describe("parsePyprojectToml — PEP 508 environment markers in [project] depend
       "",
     ].join("\n");
     assert.deepEqual(parsePyprojectToml(content), [
-      { name: "click", versionSpec: ">=7" },
+      { name: "click", versionSpec: ">=7", inactive: true },
       { name: "idna", versionSpec: null },
     ]);
   });
@@ -513,7 +512,7 @@ describe("parsePyprojectToml — brackets inside [project] dependency arrays", (
       "",
     ].join("\n");
     assert.deepEqual(parsePyprojectToml(content), [
-      { name: "requests", versionSpec: ">=2" },
+      { name: "requests", versionSpec: ">=2", extras: ["socks"] },
       { name: "click", versionSpec: null },
     ]);
   });
@@ -547,7 +546,7 @@ describe("parsePyprojectToml — brackets inside [project] dependency arrays", (
   test("parses a single-line array containing an extras entry", () => {
     const content = ["[project]", 'dependencies = ["requests[socks]>=2", "click"]', ""].join("\n");
     assert.deepEqual(parsePyprojectToml(content), [
-      { name: "requests", versionSpec: ">=2" },
+      { name: "requests", versionSpec: ">=2", extras: ["socks"] },
       { name: "click", versionSpec: null },
     ]);
   });
@@ -566,16 +565,15 @@ describe("parsePyprojectToml — brackets inside [project] dependency arrays", (
       "",
     ].join("\n");
     assert.deepEqual(parsePyprojectToml(content), [
-      { name: "uvicorn", versionSpec: ">=0.30" },
+      { name: "uvicorn", versionSpec: ">=0.30", extras: ["standard"] },
       { name: "httpx", versionSpec: null },
     ]);
   });
 
   /**
-   * Asserts that an unterminated array is flushed at the next section header, keeping
-   * the deps collected so far and not reading strings from the following section.
+   * Asserts that a damaged file gives an error instead of a list that may be incomplete.
    */
-  test("keeps collected deps when an unterminated array is followed by a section header", () => {
+  test("throws for an array without an end", () => {
     const content = [
       "[project]",
       "dependencies = [",
@@ -586,10 +584,7 @@ describe("parsePyprojectToml — brackets inside [project] dependency arrays", (
       'docs = "sphinx>=7"',
       "",
     ].join("\n");
-    assert.deepEqual(parsePyprojectToml(content), [
-      { name: "requests", versionSpec: ">=2" },
-      { name: "click", versionSpec: null },
-    ]);
+    assert.throws(() => parsePyprojectToml(content), /Invalid TOML in line 5/);
   });
 });
 
@@ -616,8 +611,8 @@ describe("requirements.txt — PEP 508 environment markers", () => {
     const { deps } = parseDependencyFile(tmpDir);
     assert.deepEqual(deps, [
       { name: "cffi", versionSpec: ">=2.0.0" },
-      { name: "requests", versionSpec: ">=2" },
-      { name: "typing-extensions", versionSpec: ">=4.13.2" },
+      { name: "requests", versionSpec: ">=2", extras: ["socks"], inactive: true },
+      { name: "typing-extensions", versionSpec: ">=4.13.2", inactive: true },
     ]);
   });
 });
@@ -639,11 +634,11 @@ describe("pyproject.toml — Poetry [tool.poetry.dependencies]", () => {
     assert.equal(deps.length, 2);
   });
 
-  test("normalises Poetry ^ to >= for requests", () => {
+  test("converts Poetry ^ to a range for requests", () => {
     const { deps } = parseDependencyFile(path.join(fixtures, "pyproject-poetry"));
     const req = deps.find((d) => d.name === "requests");
     assert.ok(req);
-    assert.equal(req.versionSpec, ">=2.28.0");
+    assert.equal(req.versionSpec, ">=2.28.0,<3");
   });
 
   test("preserves standard PEP 440 spec for click", () => {
@@ -1078,11 +1073,11 @@ describe("parseDependencyFile — error handling", () => {
   });
 });
 
-// ── mergeRequirementsDeps ────────────────────────────────────────────────────
+// ── mergePythonDeps ────────────────────────────────────────────────────
 
-describe("mergeRequirementsDeps", () => {
+describe("mergePythonDeps", () => {
   test("deduplicates a package listed in two files by normalised name", () => {
-    const merged = mergeRequirementsDeps([
+    const merged = mergePythonDeps([
       { name: "requests", versionSpec: "==2.31.0" },
       { name: "Requests", versionSpec: null },
     ]);
@@ -1091,7 +1086,7 @@ describe("mergeRequirementsDeps", () => {
   });
 
   test("combines version constraints from both files with a comma", () => {
-    const merged = mergeRequirementsDeps([
+    const merged = mergePythonDeps([
       { name: "flask", versionSpec: ">=2.0" },
       { name: "flask", versionSpec: "<3.0" },
     ]);
@@ -1100,7 +1095,7 @@ describe("mergeRequirementsDeps", () => {
   });
 
   test("keeps a non-null spec when the other occurrence has none", () => {
-    const merged = mergeRequirementsDeps([
+    const merged = mergePythonDeps([
       { name: "click", versionSpec: null },
       { name: "click", versionSpec: "==8.1.3" },
     ]);
@@ -1108,7 +1103,7 @@ describe("mergeRequirementsDeps", () => {
   });
 
   test("returns an empty array for empty input", () => {
-    assert.deepEqual(mergeRequirementsDeps([]), []);
+    assert.deepEqual(mergePythonDeps([]), []);
   });
 });
 

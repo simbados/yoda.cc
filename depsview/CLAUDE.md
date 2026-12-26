@@ -38,9 +38,15 @@ src/
     registryFilter.js       Splits packages into public (registry.npmjs.org) vs private by resolved URL
 
   python/
-    parserCore.js           Pure string parsers for requirements.txt, pyproject.toml, setup.cfg, Pipfile, manifest.json
+    filenames.js            Leaf lists of supported Python files (zero imports) — browser-safe
+    parserCore.js           Pure string parsers for requirements.txt, pyproject.toml, setup.cfg, Pipfile, manifest.json.
+                              read* functions also return dangerousDeps, privatePkgs and sources; settleSources
+                              applies the sources of all files, so that private names are never looked up
+    lockParser.js           uv.lock, poetry.lock and Pipfile.lock parser — pure string, browser-safe
+    markers.js              PEP 508 environment markers — browser-safe
     parser.js               Node.js filesystem wrapper
-    depResolver.js          Fetches metadata from pypi.org; optionally download stats from pypistats.org
+    depResolver.js          Works versions out from pypi.org metadata (locked packages are only looked up);
+                              optionally download stats from pypistats.org
     pypiClient.js           pypi.org JSON API client; exports normalizePackageName — browser-safe
     pypiStatsClient.js      pypistats.org download-stats client (fail-soft → null) — browser-safe
     versionResolver.js      PEP 440 version resolver — browser-safe
@@ -83,6 +89,7 @@ src/
 
   util/
     scoreKey.js             Shared Map key for per-package enrichment data (deps.dev) — browser-safe
+    toml.js                 TOML reader for Python files — browser-safe
     http.js                 Shared sleep and fetchWithRetry for all API clients — browser-safe
     semaphore.js            Async semaphore bounding concurrent requests — browser-safe
     debugging.js            Debug logging to stderr (--debug) — browser-safe
@@ -137,11 +144,11 @@ Array<{ name: string, version: string, resolved: string|null }>
 { deps, source, note, warning, privateCount, privatePkgs, dangerousDeps }
 ```
 
-where `deps` contains only public-registry packages (private ones are in `privatePkgs`). For npm lock files and Cargo.lock, the GitHub and paste variants also return `graph` (see `util/dependencyPaths.js`), or `null` when the links cannot be read. Modules of a go.sum from GitHub carry `indirect` and `selected` (version in use) when the go.mod next to it could be read; the Go resolver reports links only with `withRequirements`. Fields that do not apply to an ecosystem may be omitted; callers default them. `note` is informational: npm sets it via `getNote`, Go via `getGoModNote` when a `go.mod` may not list every indirect dependency.
+where `deps` contains only public-registry packages (private ones are in `privatePkgs`). For npm lock files and Cargo.lock, the GitHub and paste variants also return `graph` (see `util/dependencyPaths.js`), or `null` when the links cannot be read. Modules of a go.sum from GitHub carry `indirect` and `selected` (version in use) when the go.mod next to it could be read; the Go resolver reports links only with `withRequirements`. Python deps are `{ name, versionSpec, extras?, inactive? }` from a manifest (`inactive`: only for other Pythons or systems) and `{ name, version, direct?, dependencies? }` from a lock file; the paths come from the resolver results. Fields that do not apply to an ecosystem may be omitted; callers default them. `note` is informational: npm sets it via `getNote`, Go via `getGoModNote` when a `go.mod` may not list every indirect dependency.
 
 ## Browser-compatibility rule
 
-Files ending in `parserCore.js`, all individual lock parser files (`lockParser.js`, `pnpmLockParser.js`, `pnpmNextLock.js`, `bunLockParser.js`, `yarnLockParser.js`, `lockGraph.js`, `lockFilenames.js`, `lockRegistry.js`), every `depResolver.js`, the top-level input parsers (`packageInput.js`, `multiPackageParser.js`, `pastedDepsParser.js`), the npm helpers (`npm/npmClient.js`, `npm/npmStatsClient.js`, `npm/versionResolver.js`, `npm/registryFilter.js`), the Python helpers (`python/pypiClient.js`, `python/pypiStatsClient.js`, `python/versionResolver.js`, `python/testFilter.js`), the Go helpers (`go/goClient.js`, `go/moduleFilter.js`, `go/moduleGraph.js`), the Rust helpers (`rust/cratesClient.js`, `rust/crateGraph.js`, `rust/lockGraph.js`, `rust/versionResolver.js`, `rust/crateFilter.js`), everything under `github/`, `depsdev/`, and `util/`, and `output/nonStandardSources.js` **must not import Node.js built-ins** (`fs`, `path`, etc.). They are loaded directly in the browser via the `web/src` symlink. The `{eco}/parser.js` files (`npm/`, `python/`, `go/`, `rust/`) are the Node-only fs wrappers and are never loaded in the browser.
+Files ending in `parserCore.js`, all individual lock parser files (`lockParser.js`, `pnpmLockParser.js`, `pnpmNextLock.js`, `bunLockParser.js`, `yarnLockParser.js`, `lockGraph.js`, `lockFilenames.js`, `lockRegistry.js`), every `depResolver.js`, the top-level input parsers (`packageInput.js`, `multiPackageParser.js`, `pastedDepsParser.js`), the npm helpers (`npm/npmClient.js`, `npm/npmStatsClient.js`, `npm/versionResolver.js`, `npm/registryFilter.js`), the Python helpers (`python/filenames.js`, `python/lockParser.js`, `python/markers.js`, `python/pypiClient.js`, `python/pypiStatsClient.js`, `python/versionResolver.js`, `python/testFilter.js`), the Go helpers (`go/goClient.js`, `go/moduleFilter.js`, `go/moduleGraph.js`), the Rust helpers (`rust/cratesClient.js`, `rust/crateGraph.js`, `rust/lockGraph.js`, `rust/versionResolver.js`, `rust/crateFilter.js`), everything under `github/`, `depsdev/`, and `util/`, and `output/nonStandardSources.js` **must not import Node.js built-ins** (`fs`, `path`, etc.). They are loaded directly in the browser via the `web/src` symlink. The `{eco}/parser.js` files (`npm/`, `python/`, `go/`, `rust/`) are the Node-only fs wrappers and are never loaded in the browser.
 
 ## How to add a new npm lock file format
 

@@ -7,7 +7,7 @@
  *
  * Ecosystem auto-detection: after the GitHub root directory is listed, every
  * ecosystem whose dependency files are present produces its own section. The
- * fixed render order is npm → python → go.
+ * fixed render order is npm → python → go → rust.
  *
  * Pure utility functions are exported for testing with the Node.js test runner
  * without a DOM. DOM-manipulation code runs only when `document` is available.
@@ -16,6 +16,7 @@
 import { createPathFinder, graphFromResults, packageId } from "./src/util/dependencyPaths.js";
 import { groupByDomain } from "./src/output/nonStandardSources.js";
 import { NPM_LOCK_FILENAMES } from "./src/npm/lockFilenames.js";
+import { PYTHON_FILENAMES } from "./src/python/filenames.js";
 
 /**
  * Loads a lazy local ES module and converts browser chunk-fetch failures
@@ -308,14 +309,7 @@ export function detectEcosystems(listing) {
     found.add("npm");
   if (names.has("go.sum") || names.has("go.mod")) found.add("go");
   if (names.has("Cargo.lock") || names.has("Cargo.toml")) found.add("rust");
-  if (
-    names.has("pyproject.toml") ||
-    names.has("requirements.txt") ||
-    names.has("requirements_all.txt") ||
-    names.has("setup.cfg") ||
-    names.has("Pipfile") ||
-    names.has("manifest.json")
-  )
+  if (PYTHON_FILENAMES.some((f) => names.has(f)))
     found.add("python");
   return found;
 }
@@ -930,7 +924,7 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
     deps = packageInputs.map((p) =>
       ecosystem === "go"
         ? { name: p.name, version: p.version }
-        : { name: p.name, versionSpec: p.version },
+        : { name: p.name, versionSpec: p.version, ...(p.extras && { extras: p.extras }) },
     );
   } else if (ecosystem === "npm") {
     const { parseGithubNpmDependencies } = await importLocal(() => import("./src/github/parser.js"));
@@ -962,13 +956,20 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
       );
   } else {
     const { parseGithubDependencies } = await importLocal(() => import("./src/github/parser.js"));
-    ({ deps, source, dangerousDeps } = await parseGithubDependencies(githubRef, { includeTests }));
+    ({ deps, source, note, privateCount, privatePkgs, dangerousDeps } =
+      await parseGithubDependencies(githubRef, { includeTests }));
+    if (privateCount > 0)
+      onProgress(
+        `[python] Skipped ${privateCount} private package${privateCount === 1 ? "" : "s"} (not on PyPI).\n`,
+      );
   }
 
   const isLockFile =
     NPM_LOCK_FILENAMES.has(source) || source === "go.sum" || source === "Cargo.lock";
+  // A Python scan can combine several files, so its packages tell whether they are locked.
+  const isInstalledList = isLockFile || (ecosystem === "python" && deps.some((d) => d.version));
   onProgress(
-    `[${ecosystem}] Found ${deps.length} ${isLockFile ? "installed" : "direct"} dep${deps.length === 1 ? "" : "s"} in ${source}. Resolving…\n`,
+    `[${ecosystem}] Found ${deps.length} ${isInstalledList ? "installed" : "direct"} dep${deps.length === 1 ? "" : "s"} in ${source}. Resolving…\n`,
   );
 
   let results;
@@ -995,6 +996,7 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
     const { resolveDependencies } = await importLocal(() => import("./src/python/depResolver.js"));
     results = await resolveDependencies(deps, {
       onProgress: (msg) => onProgress(`[python] ${msg}\n`),
+      heldBack: [...dangerousDeps, ...privatePkgs].map((d) => d.name),
     });
   }
 
@@ -1020,6 +1022,10 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
     }
   } else if (!isLockFile) {
     graph = graphFromResults(results);
+    // Some Python lock files do not record links or direct packages.
+    const rows = [...results.values()];
+    if (rows.some((r) => !r.dependencies && !r.error)) graph = null;
+    else if (rows.some((r) => r.direct === undefined)) graph = { ...graph, direct: null };
   }
   const directCount = [...results.values()].filter((r) =>
     graph?.direct?.has(packageId(r.name, r.version)),

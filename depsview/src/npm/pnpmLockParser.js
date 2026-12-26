@@ -8,6 +8,7 @@
  * Format summary:
  *   v5  (pnpm ≤6)  lockfileVersion: 5.x
  *     packages section key:  /name/version:      (scoped: /@scope/name/version:)
+ *     peer-dep suffix:       /name/version_peer@x or /name/version_<hash>
  *     dev flag:              dev: true  inside each entry block
  *
  *   v6  (pnpm 7/8) lockfileVersion: '6.0'
@@ -214,7 +215,10 @@ function parsePackageKey(key, majorVersion) {
   if (majorVersion <= 5) {
     const lastSlash = s.lastIndexOf("/");
     if (lastSlash === -1) return null;
-    return { name: s.slice(0, lastSlash), version: s.slice(lastSlash + 1) };
+    // Peers and patches follow the version after "_", which no npm version contains:
+    // "/name/1.0.0_react@17.0.2" or "/name/1.0.0_<hash>".
+    const version = s.slice(lastSlash + 1).split("_")[0];
+    return { name: s.slice(0, lastSlash), version };
   }
 
   s = stripPnpmSuffix(s);

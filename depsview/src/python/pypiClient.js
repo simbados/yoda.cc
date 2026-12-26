@@ -25,6 +25,16 @@ function normalizePackageName(name) {
 }
 
 /**
+ * Tells whether a normalised name can be a package at all. Anything else is not sent to PyPI,
+ * because it could be a path or an address with a password in it.
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isPackageName(name) {
+  return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name);
+}
+
+/**
  * Fetches the full metadata for a package's latest release from PyPI.
  * The response contains all published version strings, `info.requires_dist` for the
  * latest version, and a `releases` object mapping each version to its upload metadata.
@@ -34,7 +44,7 @@ function normalizePackageName(name) {
  */
 async function fetchPackageInfo(packageName) {
   const key = normalizePackageName(packageName);
-  if (!key || key === "." || key === "..") return null;
+  if (!isPackageName(key)) return null;
   if (cache.has(key)) return cache.get(key);
 
   const data = await fetchWithRetry(`${PYPI_BASE}/${encodeURIComponent(key)}/json`, {
@@ -54,7 +64,7 @@ async function fetchPackageInfo(packageName) {
  */
 async function fetchVersionInfo(packageName, version) {
   const normName = normalizePackageName(packageName);
-  if (!normName || normName === "." || normName === ".." || !version || version === "." || version === "..") {
+  if (!isPackageName(normName) || !version || version === "." || version === "..") {
     return null;
   }
   const key = `${normName}@${version}`;
@@ -70,7 +80,7 @@ async function fetchVersionInfo(packageName, version) {
 
 /**
  * Extracts all published version strings for a package from its PyPI JSON data.
- * Versions whose release file list is empty are excluded (yanked/placeholder entries).
+ * Versions whose release file list is empty are excluded (deleted or placeholder entries).
  * @param {object} packageData - PyPI JSON object returned by fetchPackageInfo
  * @returns {string[]} array of version strings
  */
@@ -79,6 +89,18 @@ function getVersionList(packageData) {
   return Object.entries(packageData.releases)
     .filter(([, files]) => Array.isArray(files) && files.length > 0)
     .map(([v]) => v);
+}
+
+/**
+ * Lists the versions their authors withdrew ("yanked"). PyPI keeps them for projects that
+ * already use them, but installers do not choose them.
+ * @param {object} packageData - PyPI JSON object returned by fetchPackageInfo
+ * @returns {Set<string>}
+ */
+function getYankedVersions(packageData) {
+  return new Set(
+    getVersionList(packageData).filter((v) => packageData.releases[v].every((file) => file.yanked)),
+  );
 }
 
 /**
@@ -102,7 +124,7 @@ function getReleaseDate(packageData, version) {
 /**
  * Counts the total number of published releases for a package.
  * Only versions that have at least one distribution file are counted;
- * yanked or placeholder entries with an empty file list are excluded.
+ * deleted or placeholder entries with an empty file list are excluded.
  * Used as a popularity proxy since PyPI does not expose download counts in its JSON API.
  * @param {object} packageData - PyPI JSON object returned by fetchPackageInfo
  * @returns {number} total number of published versions with at least one file
@@ -137,6 +159,7 @@ export {
   fetchPackageInfo,
   fetchVersionInfo,
   getVersionList,
+  getYankedVersions,
   getReleaseDate,
   getReleaseCount,
   getFirstReleaseDate,

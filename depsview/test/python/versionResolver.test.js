@@ -11,6 +11,7 @@ import {
   parseVersionSpec,
   parseVersion,
   isPreRelease,
+  combineSpecs,
 } from "../../src/python/versionResolver.js";
 
 /**
@@ -369,5 +370,49 @@ describe("resolveVersion — edge cases", () => {
   test('returns "unknown" for null version list', () => {
     const { version } = resolveVersion(">=1.0", null);
     assert.equal(version, "unknown");
+  });
+});
+
+// ── PEP 440 details ───────────────────────────────────────────────────────────
+
+describe("resolveVersion — PEP 440 details", () => {
+  const LIST = ["1", "1.1", "1.2", "1.2.post1", "1.2.5", "1.9", "2.0rc1", "2.0", "3.0"];
+  for (const [spec, expected] of [
+    ["===1.2", "1.2"],
+    ["==1.0.*", "1"],
+    ["!=1.*,!=3.*", "2.0"],
+    [">1.2,<1.2.5", null],
+    ["<2.0", "1.9"],
+    ["~=1.2", "1.9"],
+    ["~=1.2.0", "1.2.5"],
+    ["<=1.2 || >=1.9,<2.0", "1.9"],
+    ["1.2", null],
+    ["=1.2", null],
+    [">=x", null],
+    [Array.from({ length: 60 }, (_, i) => `==0.${i}`).join("||") + "||==3.0", "3.0"],
+  ])
+    test(`${spec} → ${expected}`, () => assert.equal(resolveVersion(spec, LIST).version, expected));
+});
+
+describe("resolveVersion — withdrawn versions", () => {
+  const yanked = new Set(["1.2"]);
+  test("skips them unless they are named exactly", () => {
+    assert.equal(resolveVersion("<=1.2", ["1.1", "1.2"], { yanked }).version, "1.1");
+    assert.equal(resolveVersion("==1.2.*", ["1.1", "1.2"], { yanked }).version, null);
+    assert.equal(resolveVersion("==1.2", ["1.1", "1.2"], { yanked }).version, "1.2");
+  });
+});
+
+describe("combineSpecs", () => {
+  test("stays small for crafted rules", () => {
+    const many = Array.from({ length: 200 }, (_, i) => `>=${i},<${i + 1}`).join("||");
+    const specs = Array.from({ length: 10 }, (_, i) => `${many}||==${i}.*`);
+    assert.ok(combineSpecs(specs).split("||").length <= 200);
+  });
+
+  test("joins rules that must all hold, also with alternatives", () => {
+    assert.equal(combineSpecs([">=2", null, "*", "<3"]), ">=2,<3");
+    assert.equal(combineSpecs(["<1 || >2", "!=3"]), "<1,!=3||>2,!=3");
+    assert.equal(combineSpecs([null, ""]), null);
   });
 });

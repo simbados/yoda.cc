@@ -260,14 +260,14 @@ export function getFirstReleaseDate(versions) {
 }
 
 /**
- * Returns the total number of non-yanked published versions for a crate.
- * Mirrors the popularity-proxy semantics used by the PyPI and Go resolvers.
- * @param {Array<{ yanked?: boolean }>} versions
+ * Returns the total number of published versions of a crate. Yanked versions count,
+ * as they do for npm and Python.
+ * @param {Array<object>} versions
  * @returns {number}
  */
 export function getReleaseCount(versions) {
   if (!Array.isArray(versions)) return 0;
-  return versions.filter((v) => !v.yanked).length;
+  return versions.length;
 }
 
 /**

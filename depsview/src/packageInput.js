@@ -4,6 +4,9 @@
  * suitable for passing to the per-ecosystem dep resolvers.
  */
 
+import { normalizeExtra } from "./python/markers.js";
+import { hideCredentials } from "./python/parserCore.js";
+
 /**
  * Parses a raw npm package identifier into { name, version }.
  * Handles scoped packages (e.g. "@babel/core") by skipping the leading "@" when
@@ -24,13 +27,28 @@ function parseNpm(input) {
  * Parses a raw Python package identifier into { name, version }.
  * Recognises PEP 440 specifier operators (==, >=, <=, !=, ~=, >, <).
  * Returns version null when no specifier is present, which callers treat as "latest stable".
- * @param {string} input - trimmed user input, e.g. "requests", "requests==2.31.0", "requests>=2.0"
- * @returns {{ name: string, version: string|null }}
+ * @param {string} input - trimmed user input, e.g. "requests", "requests>=2.0", "uvicorn[standard]"
+ * @returns {{ name: string, version: string|null, extras?: string[] }} `extras` only when there are any
  */
 function parsePython(input) {
-  const match = input.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(==|>=|<=|!=|~=|>|<)\s*(.+)$/);
-  if (!match) return { name: input, version: null };
-  return { name: match[1], version: `${match[2]}${match[3]}` };
+  // As in a requirements.txt: "tomli (>=2) ; python_version < '3.11' --hash=…"
+  const requirement = input
+    .replace(/\s+/g, " ")
+    .split(";")[0]
+    .split(" --")[0]
+    .trim()
+    .replace(/^([\w.-]+ ?(?:\[[^\]]*\])?) ?\(([^()]*)\)$/, "$1$2");
+  const match = requirement.match(
+    /^([A-Za-z0-9][A-Za-z0-9._-]*)[ ]?(?:\[([^\]]*)\])?[ ]?(?:(===|==|>=|<=|!=|~=|>|<)\s*(.+))?$/,
+  );
+  // Not a package name, for example an address. It is shown, but never looked up.
+  if (!match) return { name: hideCredentials(input), version: null };
+  const extras = (match[2] ?? "").split(/[\s,]+/).filter(Boolean).map(normalizeExtra);
+  return {
+    name: match[1],
+    version: match[3] ? `${match[3]}${match[4]}` : null,
+    ...(extras.length > 0 && { extras }),
+  };
 }
 
 /**

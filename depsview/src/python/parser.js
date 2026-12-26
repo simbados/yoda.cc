@@ -9,15 +9,25 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isTestRequirementsFile } from "./testFilter.js";
-import { normalizePackageName } from "./pypiClient.js";
+import { MANIFEST_OF_LOCK, PYTHON_FILENAMES, PYTHON_LOCK_FILENAMES } from "./filenames.js";
+import { readPythonFile, readPythonLock } from "./lockParser.js";
 import {
+  mergePythonDeps,
+  guessSources,
+  settleSources,
+  sourcesOf,
   parseDependencyString,
   parseRequiresDist,
   parsePyprojectToml,
   parseSetupCfg,
   parsePipfile,
   parseManifestJson,
-  parsePep508UrlRequirement,
+  readManifestJson,
+  readPipfile,
+  readPyprojectToml,
+  readRequirements,
+  readRequirementsLines,
+  readSetupCfg,
 } from "./parserCore.js";
 
 /**
@@ -79,17 +89,12 @@ function parseRequirementsTxt(
   const dangerousDeps = [];
   const dir = path.dirname(filePath);
 
-  for (let line of content.split("\n")) {
-    // Strip inline comments
-    line = line.split("#")[0].trim();
-    // Handle line continuation
-    while (line.endsWith("\\")) line = line.slice(0, -1).trim();
-    if (!line) continue;
+  for (const { kind, value } of readRequirementsLines(content)) {
+    if (kind !== "requirement") {
+      const includePath = value;
 
-    // Recurse into included files: -r other.txt or --requirement other.txt
-    if (/^(-r|--requirement)\s+/.test(line)) {
-      const includePath = line.replace(/^(-r|--requirement)\s+/, "").trim();
-
+      // Constraints only matter for the sources they name (see readSourcesOnly).
+      if (kind === "constraint" && !includeTests) continue;
       // Skip test requirement includes unless the caller opted in
       if (!includeTests && isTestRequirementsFile(path.basename(includePath))) continue;
 
@@ -124,7 +129,7 @@ function parseRequirementsTxt(
           visited,
           includeTests,
         );
-        deps.push(...sub.deps);
+        if (kind === "include") deps.push(...sub.deps);
         dangerousDeps.push(...sub.dangerousDeps);
       } catch {
         /* unreadable include — skip silently */
@@ -132,50 +137,12 @@ function parseRequirementsTxt(
       continue;
     }
 
-    // Skip all other option flags and editable installs
-    if (/^-/.test(line)) continue;
-
-    const dep = parseDependencyString(line);
-    if (dep) {
-      deps.push(dep);
-    } else {
-      const danger = parsePep508UrlRequirement(line);
-      if (danger) dangerousDeps.push(danger);
-    }
+    const entry = readRequirements([value]);
+    deps.push(...entry.deps);
+    dangerousDeps.push(...entry.dangerousDeps);
   }
 
   return { deps, dangerousDeps };
-}
-
-/**
- * Merges dependency lists drawn from multiple requirements files into a single
- * deduplicated array. Packages are keyed by their PEP 503-normalised name.
- * When the same package appears in more than one file, its version constraints
- * are combined with a comma so resolveVersion treats them as a joint constraint.
- * The first occurrence's original name casing is preserved.
- * Does not mutate the input array.
- * @param {Array<{ name: string, versionSpec: string|null }>} allDeps
- * @returns {Array<{ name: string, versionSpec: string|null }>}
- */
-function mergeRequirementsDeps(allDeps) {
-  /** @type {Map<string, { name: string, versionSpec: string|null }>} */
-  const map = new Map();
-
-  for (const dep of allDeps) {
-    const key = normalizePackageName(dep.name);
-    if (!map.has(key)) {
-      map.set(key, { name: dep.name, versionSpec: dep.versionSpec });
-    } else {
-      const existing = map.get(key);
-      if (dep.versionSpec && existing.versionSpec) {
-        existing.versionSpec = `${existing.versionSpec},${dep.versionSpec}`;
-      } else if (dep.versionSpec) {
-        existing.versionSpec = dep.versionSpec;
-      }
-    }
-  }
-
-  return [...map.values()];
 }
 
 /**
@@ -186,7 +153,7 @@ function mergeRequirementsDeps(allDeps) {
  * `requirements.txt` via a `-r` include, the standalone parse of
  * `requirements.txt` is skipped so its packages are not counted twice. Any
  * remaining overlap (the same package listed independently in both files) is
- * collapsed by mergeRequirementsDeps.
+ * collapsed by mergePythonDeps.
  *
  * @param {string} projectPath - absolute path to the Python project root
  * @param {boolean} includeTests - forwarded to parseRequirementsTxt
@@ -230,15 +197,37 @@ function parseRequirementsFiles(projectPath, includeTests) {
 
   if (sources.length === 0) return null;
   return {
-    deps: mergeRequirementsDeps(allDeps),
+    deps: mergePythonDeps(allDeps),
     dangerousDeps: allDangerousDeps,
     source: sources.join(", "),
   };
 }
 
 /**
+ * Reads only which packages a file takes from elsewhere. Test files count, too.
+ * @param {string} projectPath
+ * @param {string} file - one of PYTHON_FILENAMES
+ * @returns {Array<{ dangerous: object }|{ privatePkg: object }>} what a damaged file still shows
+ */
+function readSourcesOnly(projectPath, file) {
+  const fullPath = path.join(projectPath, file);
+  if (!fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) return [];
+  let content = "";
+  try {
+    content = fs.readFileSync(fullPath, "utf8");
+    if (REQUIREMENTS_FILES.includes(file)) {
+      return sourcesOf(parseRequirementsTxt(content, fullPath, projectPath, new Set(), true));
+    }
+    return sourcesOf(readPythonFile(file, content, { includeTests: true }));
+  } catch {
+    return guessSources(content);
+  }
+}
+
+/**
  * Detects and parses the Python dependency file(s) in a given project directory.
- * Priority order: pyproject.toml → manifest.json → requirements*.txt → setup.cfg → Pipfile.
+ * Priority order: uv.lock → poetry.lock → Pipfile.lock → pyproject.toml → manifest.json →
+ * requirements*.txt → setup.cfg → Pipfile.
  * When both `requirements.txt` and `requirements_all.txt` are present, both are
  * parsed and merged into a single dependency list.
  * Returns the parsed dependencies and a label indicating which file(s) were used.
@@ -246,52 +235,70 @@ function parseRequirementsFiles(projectPath, includeTests) {
  * @param {{ includeTests?: boolean }} [options] - parsing options
  * @param {boolean} [options.includeTests=false] - when true, test/dev dependencies are
  *   included alongside regular production dependencies
- * @returns {{ deps: Array<{ name: string, versionSpec: string|null }>, source: string }}
+ * @returns {{ deps: object[], source: string, note: string|null, privateCount: number, privatePkgs: object[], dangerousDeps: object[] }}
  */
 function parseDependencyFile(projectPath, options = {}) {
   const { includeTests = false } = options;
 
   /**
-   * Reads and parses a single dependency file if it exists.
-   * Parsers that do not detect non-standard deps return dangerousDeps: [].
+   * Reads a file of the project.
    * @param {string} file - filename relative to projectPath
-   * @param {(content: string, fullPath: string) => Array} parse
-   * @returns {{ deps: Array, dangerousDeps: Array, source: string }|null} null when the file is absent
+   * @returns {string|null} null when it does not exist
    */
-  const tryFile = (file, parse) => {
+  const readFile = (file) => {
     const fullPath = path.join(projectPath, file);
     // Guard against a directory entry matching the filename (e.g. case-insensitive fs)
     if (!fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) return null;
+    return fs.readFileSync(fullPath, "utf8");
+  };
+
+  /**
+   * Reads and parses a single dependency file if it exists.
+   * @param {string} file - filename relative to projectPath
+   * @param {(content: string) => object} parse
+   * @returns {object|null} null when the file is absent
+   */
+  const tryFile = (file, parse) => {
     try {
-      return {
-        deps: parse(fs.readFileSync(fullPath, "utf8"), fullPath),
-        dangerousDeps: [],
-        source: file,
-      };
+      const content = readFile(file);
+      return content === null ? null : { ...parse(content), source: file };
     } catch (err) {
       throw new Error(`Failed to parse ${file}: ${err.message}`);
     }
   };
 
-  const result =
-    tryFile("pyproject.toml", (c) => parsePyprojectToml(c, includeTests)) ??
-    tryFile("manifest.json", (c) => parseManifestJson(c)) ??
-    parseRequirementsFiles(projectPath, includeTests) ??
-    tryFile("setup.cfg", (c) => parseSetupCfg(c)) ??
-    tryFile("Pipfile", (c) => parsePipfile(c, includeTests));
+  const tryLock = (file) =>
+    tryFile(file, (content) => {
+      const manifest = MANIFEST_OF_LOCK[file] ? readFile(MANIFEST_OF_LOCK[file]) : null;
+      return readPythonLock(file, content, { includeTests, manifest });
+    });
+  const lock = PYTHON_LOCK_FILENAMES.reduce((found, file) => found ?? tryLock(file), null);
 
-  if (result) return result;
+  const result =
+    lock ??
+    tryFile("pyproject.toml", (c) => readPyprojectToml(c, includeTests)) ??
+    tryFile("manifest.json", readManifestJson) ??
+    parseRequirementsFiles(projectPath, includeTests) ??
+    tryFile("setup.cfg", readSetupCfg) ??
+    tryFile("Pipfile", (c) => readPipfile(c, includeTests));
+
+  if (result) {
+    const { source, note = null } = result;
+    // The other files can say that a package does not come from PyPI.
+    const sources = PYTHON_FILENAMES.flatMap((file) => readSourcesOnly(projectPath, file));
+    const { deps, privatePkgs, dangerousDeps } = settleSources([result, { deps: [], sources }]);
+    return { deps, source, note, privateCount: privatePkgs.length, privatePkgs, dangerousDeps };
+  }
 
   throw new Error(
     `No dependency file found in ${projectPath}. ` +
-      `Looked for: pyproject.toml, manifest.json, requirements.txt, requirements_all.txt, setup.cfg, Pipfile`,
+      `Looked for: ${PYTHON_FILENAMES.join(", ")}`,
   );
 }
 
 export {
   parseDependencyFile,
   parseRequirementsFiles,
-  mergeRequirementsDeps,
   parseRequiresDist,
   parseDependencyString,
   parsePyprojectToml,

@@ -324,3 +324,20 @@ describe("parseGoPackageSearch — pasted go.mod text", () => {
     ]);
   });
 });
+
+describe("parseMultiPackageInput — Python", () => {
+  const show = (text) =>
+    parseMultiPackageInput(text, "python").map((p) => [p.name, p.extras?.join() ?? "", p.version ?? ""].join("|"));
+  for (const [text, expected] of [
+    ["requests>=2, <3, flask", ["requests||>=2, <3", "flask||"]],
+    ["celery[redis, SQS_x]>=5\nuvicorn[Standard]", ["celery|redis,sqs-x|>=5", "uvicorn|standard|"]],
+    ['    "requests>=2",\n    \'flask\',', ["requests||>=2", "flask||"]],
+    ["requests : flask | click", ["requests||", "flask||", "click||"]],
+    ['tomli>=2; python_version < "3.11"', ["tomli||>=2"]],
+    ['colorama ; sys_platform == "win32"\n"tomli; python_version<\'3.11\'", "flask"', ["colorama||", "tomli||", "flask||"]],
+    ["requests==2.0 --hash=sha256:abc", ["requests||==2.0"]],
+    ["requests (>=2.0)", ["requests||>=2.0"]],
+    ["requests  # http, lib\n# only a comment", ["requests||"]],
+  ])
+    it(JSON.stringify(text), () => assert.deepEqual(show(text), expected.map((e) => e.replace(", <", ",<"))));
+});
