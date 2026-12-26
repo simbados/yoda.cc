@@ -5,11 +5,29 @@
  * formulae.brew.sh API from the browser — no server-side component.
  */
 
-import { resolve } from "./src/homebrew/resolver.js";
-import { setGithubToken } from "./src/homebrew/client.js";
-
 /** Most lines kept in the progress log. */
 const MAX_PROGRESS_LINES = 200;
+
+/**
+ * Loads a lazy local ES module and converts browser chunk-fetch failures
+ * (such as an open tab left across a JS deployment) into an actionable message.
+ * @template T
+ * @param {() => Promise<T>} loader - zero-arg wrapper around a static-string `import()`
+ * @returns {Promise<T>}
+ */
+export async function importLocal(loader) {
+  try {
+    return await loader();
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(
+        "Could not load app module — a newer version may have been deployed. Reload the page and try again.",
+        { cause: err },
+      );
+    }
+    throw err;
+  }
+}
 
 /**
  * Validates that a Homebrew formula or cask URL uses HTTPS on `formulae.brew.sh`.
@@ -396,10 +414,14 @@ if (typeof document !== "undefined") {
       return;
     }
 
-    setGithubToken(token || null);
     submitBtn.disabled = true;
 
     try {
+      const [{ resolve }, { setGithubToken }] = await Promise.all([
+        importLocal(() => import("./src/homebrew/resolver.js")),
+        importLocal(() => import("./src/homebrew/client.js")),
+      ]);
+      setGithubToken(token || null);
       const { results, rateLimited } = await resolve(names, {
         includeBuildDeps,
         onProgress: (msg) => appendProgress(msg + "\n"),
