@@ -151,6 +151,7 @@ code {
   padding: 4rem 1.25rem;
 }
 
+/* @site-split:landing-start */
 /* ── Landing page ─────────────────────────────────────────────────────────── */
 .landing {
   display: grid;
@@ -179,6 +180,8 @@ code {
   margin: 0 auto;
   padding: 2.5rem 1.25rem 2rem;
   border-top: 1px solid var(--line);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 420px;
 }
 
 .detail-grid {
@@ -616,6 +619,7 @@ code {
   }
 }
 
+/* @site-split:tool-start */
 /* ── Page column ──────────────────────────────────────────────────────────── */
 .workbench {
   max-width: 1160px;
@@ -1270,6 +1274,8 @@ code {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2rem 4rem;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 420px;
 }
 
 .about > * {

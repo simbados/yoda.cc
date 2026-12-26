@@ -21,6 +21,7 @@ import {
   safePackageLink,
   describePaths,
   shortenPath,
+  importLocal,
 } from "../web/app.js";
 
 // ── formatNumber ───────────────────────────────────────────────────────────────
@@ -824,5 +825,30 @@ describe("shortenPath", () => {
   it("replaces only the middle of a long path", () => {
     assert.deepEqual(shortenPath([..."abcde"], 2), ["a", "b", "… 1 more …", "d", "e"]);
     assert.deepEqual(shortenPath([..."abcd"], 2), [..."abcd"]);
+  });
+});
+
+describe("importLocal", () => {
+  it("returns the loaded module on success", async () => {
+    const mod = await importLocal(async () => ({ ok: true }));
+    assert.deepEqual(mod, { ok: true });
+  });
+
+  it("turns browser TypeError module-fetch failures into a reload message", async () => {
+    await assert.rejects(
+      importLocal(async () => {
+        throw new TypeError("Failed to fetch dynamically imported module");
+      }),
+      /Reload the page and try again/,
+    );
+  });
+
+  it("rethrows non-TypeError errors unchanged", async () => {
+    await assert.rejects(
+      importLocal(async () => {
+        throw new SyntaxError("bad module");
+      }),
+      SyntaxError,
+    );
   });
 });

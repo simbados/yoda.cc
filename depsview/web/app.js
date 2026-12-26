@@ -13,34 +13,30 @@
  * without a DOM. DOM-manipulation code runs only when `document` is available.
  */
 
-import { linkGoModules } from "./src/go/moduleGraph.js";
 import { createPathFinder, graphFromResults, packageId } from "./src/util/dependencyPaths.js";
-import { parseGithubUrl } from "./src/github/url.js";
-import {
-  parseGithubDependencies,
-  parseGithubNpmDependencies,
-  parseGithubGoDependencies,
-  parseGithubRustDependencies,
-} from "./src/github/parser.js";
-import { resolveDependencies } from "./src/python/depResolver.js";
-import { resolveDependencies as resolveNpm } from "./src/npm/depResolver.js";
-import { resolveDependencies as resolveGo } from "./src/go/depResolver.js";
-import { resolveDependencies as resolveRust } from "./src/rust/depResolver.js";
-import { setGithubToken } from "./src/github/client.js";
-import { listDirectory } from "./src/github/client.js";
-import { parseMultiPackageInput, parseGoPackageSearch } from "./src/multiPackageParser.js";
-import { parsePastedDependencies } from "./src/pastedDepsParser.js";
-import { scoreKey } from "./src/util/scoreKey.js";
-import { countUnchecked, fetchDepsDevFindings } from "./src/depsdev/client.js";
-import {
-  classifyFindings,
-  depsDevCellText,
-  depsDevTooltip,
-  depsDevBannerLines,
-  depsDevPackageUrl,
-} from "./src/depsdev/signals.js";
 import { groupByDomain } from "./src/output/nonStandardSources.js";
-import { NPM_LOCK_FILENAMES } from "./src/npm/lockRegistry.js";
+import { NPM_LOCK_FILENAMES } from "./src/npm/lockFilenames.js";
+
+/**
+ * Loads a lazy local ES module and converts browser chunk-fetch failures
+ * (such as an open tab left across a JS deployment) into an actionable message.
+ * @template T
+ * @param {() => Promise<T>} loader - zero-arg wrapper around a static-string `import()`
+ * @returns {Promise<T>}
+ */
+export async function importLocal(loader) {
+  try {
+    return await loader();
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(
+        "Could not load app module — a newer version may have been deployed. Reload the page and try again.",
+        { cause: err },
+      );
+    }
+    throw err;
+  }
+}
 
 /** Registry hostnames allowed in rendered package links. */
 const ALLOWED_REGISTRY_HOSTS = new Set(["www.npmjs.com", "pypi.org", "pkg.go.dev", "crates.io"]);
@@ -610,8 +606,8 @@ function renderSection(container, cfg) {
     sectionEl.appendChild(noteEl);
   }
 
-  if (cfg.showDepsDev) {
-    for (const line of depsDevBannerLines(cfg.sorted)) {
+  if (cfg.showDepsDev && cfg.depsDevSignals) {
+    for (const line of cfg.depsDevSignals.depsDevBannerLines(cfg.sorted)) {
       const bannerEl = document.createElement("p");
       bannerEl.className = "note note-danger";
       bannerEl.setAttribute("role", "alert");
@@ -712,13 +708,15 @@ function renderSection(container, cfg) {
 
     addCell(tr, formatNumber(pkg.releaseCount ?? 0));
     if (cfg.showDownloads) addCell(tr, formatNumber(pkg.downloadsLastMonth));
-    if (cfg.showDepsDev) {
+    if (cfg.showDepsDev && cfg.depsDevSignals) {
       // Label text, tooltip and link are set via DOM properties only — the tooltip
       // carries registry-controlled text (deprecation reasons, alternative names).
       const ddCell = document.createElement("td");
       const dd = pkg.depsDev ?? null;
-      const text = depsDevCellText(dd, "–");
-      const url = dd ? depsDevPackageUrl(cfg.ecosystem, pkg.name, pkg.version) : null;
+      const text = cfg.depsDevSignals.depsDevCellText(dd, "–");
+      const url = dd
+        ? cfg.depsDevSignals.depsDevPackageUrl(cfg.ecosystem, pkg.name, pkg.version)
+        : null;
       if (url) {
         const ddLink = document.createElement("a");
         ddLink.href = url;
@@ -730,7 +728,7 @@ function renderSection(container, cfg) {
       } else {
         ddCell.textContent = text;
       }
-      const tooltip = depsDevTooltip(dd);
+      const tooltip = cfg.depsDevSignals.depsDevTooltip(dd);
       if (tooltip) ddCell.title = tooltip;
       tr.appendChild(ddCell);
     }
@@ -935,6 +933,7 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
         : { name: p.name, versionSpec: p.version },
     );
   } else if (ecosystem === "npm") {
+    const { parseGithubNpmDependencies } = await importLocal(() => import("./src/github/parser.js"));
     ({ deps, source, note, warning, privateCount, privatePkgs, dangerousDeps, graph } =
       await parseGithubNpmDependencies(githubRef, { includeTests }));
     if (warning) {
@@ -946,6 +945,7 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
         `[npm] Skipped ${privateCount} private package${privateCount === 1 ? "" : "s"} (not on public registry).\n`,
       );
   } else if (ecosystem === "go") {
+    const { parseGithubGoDependencies } = await importLocal(() => import("./src/github/parser.js"));
     ({ deps, source, note, privateCount, privatePkgs, dangerousDeps } =
       await parseGithubGoDependencies(githubRef));
     if (privateCount > 0)
@@ -953,6 +953,7 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
         `[go] Skipped ${privateCount} private module${privateCount === 1 ? "" : "s"} (not on public module proxy).\n`,
       );
   } else if (ecosystem === "rust") {
+    const { parseGithubRustDependencies } = await importLocal(() => import("./src/github/parser.js"));
     ({ deps, source, privateCount, privatePkgs, dangerousDeps, graph } =
       await parseGithubRustDependencies(githubRef));
     if (privateCount > 0)
@@ -960,6 +961,7 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
         `[rust] Skipped ${privateCount} private crate${privateCount === 1 ? "" : "s"} (not on crates.io).\n`,
       );
   } else {
+    const { parseGithubDependencies } = await importLocal(() => import("./src/github/parser.js"));
     ({ deps, source, dangerousDeps } = await parseGithubDependencies(githubRef, { includeTests }));
   }
 
@@ -970,9 +972,16 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
   );
 
   let results;
+  let linkGoModules = null;
   if (ecosystem === "npm") {
+    const { resolveDependencies: resolveNpm } = await importLocal(() => import("./src/npm/depResolver.js"));
     results = await resolveNpm(deps, { onProgress: (msg) => onProgress(`[npm] ${msg}\n`) });
   } else if (ecosystem === "go") {
+    const [{ resolveDependencies: resolveGo }, goGraphMod] = await Promise.all([
+      importLocal(() => import("./src/go/depResolver.js")),
+      importLocal(() => import("./src/go/moduleGraph.js")),
+    ]);
+    linkGoModules = goGraphMod.linkGoModules;
     results = await resolveGo(deps, {
       onProgress: (msg) => onProgress(`[go] ${msg}\n`),
       // go.mod / go.sum already list the modules to show; only package search expands them.
@@ -980,8 +989,10 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
       withRequirements: true,
     });
   } else if (ecosystem === "rust") {
+    const { resolveDependencies: resolveRust } = await importLocal(() => import("./src/rust/depResolver.js"));
     results = await resolveRust(deps, { onProgress: (msg) => onProgress(`[rust] ${msg}\n`) });
   } else {
+    const { resolveDependencies } = await importLocal(() => import("./src/python/depResolver.js"));
     results = await resolveDependencies(deps, {
       onProgress: (msg) => onProgress(`[python] ${msg}\n`),
     });
@@ -1296,7 +1307,6 @@ if (typeof document !== "undefined") {
     const depsDevActive = depsDevEnableCb.checked || oneShotDepsDev;
     oneShotDepsDev = false;
 
-    setGithubToken(token || null);
     setSubmitting(true);
     showOutput();
 
@@ -1319,6 +1329,9 @@ if (typeof document !== "undefined") {
 
         let parsed;
         try {
+          const { parsePastedDependencies } = await importLocal(() =>
+            import("./src/pastedDepsParser.js"),
+          );
           parsed = await parsePastedDependencies(rawText, ecosystemFilter, { includeTests });
         } catch (err) {
           showError(err.message);
@@ -1336,6 +1349,12 @@ if (typeof document !== "undefined") {
           setSubmitting(false);
           return;
         }
+
+        const [{ parseGithubUrl }, { listDirectory, setGithubToken }] = await Promise.all([
+          importLocal(() => import("./src/github/url.js")),
+          importLocal(() => import("./src/github/client.js")),
+        ]);
+        setGithubToken(token || null);
 
         try {
           githubRef = parseGithubUrl(url);
@@ -1368,6 +1387,11 @@ if (typeof document !== "undefined") {
 
         if (/^https?:\/\//i.test(rawText)) {
           // GitHub repo mode with a specific ecosystem filter.
+          const [{ parseGithubUrl }, { setGithubToken }] = await Promise.all([
+            importLocal(() => import("./src/github/url.js")),
+            importLocal(() => import("./src/github/client.js")),
+          ]);
+          setGithubToken(token || null);
           try {
             githubRef = parseGithubUrl(rawText);
           } catch (err) {
@@ -1379,6 +1403,9 @@ if (typeof document !== "undefined") {
           appendProgress(`Using: ${ecosystemFilter}. Resolving…\n`);
         } else {
           // Package search mode: one or more package names.
+          const { parseMultiPackageInput, parseGoPackageSearch } = await importLocal(() =>
+            import("./src/multiPackageParser.js"),
+          );
           if (ecosystemFilter === "go") {
             // Private modules in pasted go.mod lines are listed, never looked up.
             ({ packages: packageInputs, privatePkgs: skippedPkgs } = parseGoPackageSearch(rawText));
@@ -1422,11 +1449,19 @@ if (typeof document !== "undefined") {
 
       // deps.dev findings (opt-in, keyless): one batched call for every ecosystem.
       let showDepsDev = false;
+      let depsDevSignals = null;
       if (depsDevActive) {
         const allPkgs = collectEnrichmentPackages(settled);
         if (allPkgs.length > 0) {
           appendProgress("Checking packages against deps.dev…\n");
           progressDiv.hidden = false;
+          const [{ countUnchecked, fetchDepsDevFindings }, signalsMod, { scoreKey }] =
+            await Promise.all([
+              importLocal(() => import("./src/depsdev/client.js")),
+              importLocal(() => import("./src/depsdev/signals.js")),
+              importLocal(() => import("./src/util/scoreKey.js")),
+            ]);
+          depsDevSignals = signalsMod;
           const findings = await fetchDepsDevFindings(allPkgs);
           progressDiv.hidden = true;
 
@@ -1438,7 +1473,7 @@ if (typeof document !== "undefined") {
               if (!purlType) continue;
               for (const pkg of entry.section.results.values()) {
                 if (pkg.error) continue;
-                const dd = classifyFindings(
+                const dd = signalsMod.classifyFindings(
                   findings.get(scoreKey(purlType, pkg.name, pkg.version)),
                   pkg.version,
                 );
@@ -1505,6 +1540,7 @@ if (typeof document !== "undefined") {
             sortDir,
             showDownloads: section.ecosystem === "rust" || section.ecosystem === "npm",
             showDepsDev,
+            depsDevSignals,
             pathFinder: section.pathFinder,
           });
           if (priorNextSibling) resultsDiv.insertBefore(sectionEl, priorNextSibling);

@@ -1,6 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parseBrewInput, formatDaysAgo, getBrewExample, safeFormulaLink } from "../web/app.js";
+import {
+  parseBrewInput,
+  formatDaysAgo,
+  getBrewExample,
+  safeFormulaLink,
+  importLocal,
+} from "../web/app.js";
 
 describe("parseBrewInput", () => {
   describe("comma-separated input", () => {
@@ -189,5 +195,16 @@ describe("safeFormulaLink", () => {
     assert.equal(safeFormulaLink("http://formulae.brew.sh/formula/jq"), "#");
     assert.equal(safeFormulaLink("https://evil.invalid/formula/jq"), "#");
     assert.equal(safeFormulaLink(null), "#");
+  });
+});
+
+describe("importLocal", () => {
+  it("turns TypeError chunk-load failures into a reload message", async () => {
+    await assert.rejects(
+      importLocal(async () => {
+        throw new TypeError("Importing a module script failed.");
+      }),
+      /Reload the page and try again/,
+    );
   });
 });

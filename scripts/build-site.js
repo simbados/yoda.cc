@@ -1,13 +1,26 @@
 #!/usr/bin/env node
 /**
- * Builds a clean `dist/` directory for one site (`landing`, `depsview` or `brewview`),
- * copying only public web files and browser-imported JS modules so repository metadata,
- * build configs and Node-only CLI source files are never published.
+ * Builds a clean, production-optimised `dist/` directory for one site
+ * (`landing`, `depsview` or `brewview`), copying only public web files and
+ * browser-imported JS modules so repository metadata, build configs and
+ * Node-only CLI source files are never published.
+ *
+ * Production optimisations applied into `dist/` (source files stay untouched):
+ *   - Splits `shared/style.css` into landing-only vs tool-only CSS and minifies it.
+ *   - Inlines the site's minified CSS into `index.html` (and `security.html` on
+ *     landing) to eliminate render-blocking external CSS requests, and adds its
+ *     exact `'sha256-…'` hash to `dist/_headers` `style-src` (no `'unsafe-inline'`).
+ *   - Minifies HTML and inline SVGs while preserving `<script>`, `<style>`, `<pre>`,
+ *     `<code>` and `<textarea>` contents byte-for-byte.
+ *   - Places JS modules and `404.html`'s stylesheet under a content-hashed
+ *     `/v/<hash>/` directory with 1-year `immutable` caching and `<link rel="modulepreload">`
+ *     hints for eagerly-loaded modules.
  *
  * Usage:
  *   node scripts/build-site.js <landing|depsview|brewview> [--out <dir>]
  */
 
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -15,7 +28,6 @@ const ROOT = path.join(__dirname, "..");
 
 /** Public top-level files copied verbatim when present in a site's web directory. */
 const STATIC_FILES = [
-  "_headers",
   "robots.txt",
   "sitemap.xml",
   "pages.xml",
@@ -31,23 +43,202 @@ const SITE_CONFIGS = {
     webDir: "landing",
     sharedSrcDir: null,
     entryJs: null,
+    cssSlice: "landing",
+    inlineCssPages: new Set(["index.html", "security.html"]),
     htmlPages: ["index.html", "404.html", "security.html"],
+    cachedHtmlRoutes: ["/", "/security"],
+    htmlCacheControl: "public, max-age=300, stale-while-revalidate=86400",
+    cachedStaticRoutes: ["/favicon.svg", "/og-image.png"],
   },
   depsview: {
     siteDir: "depsview",
     webDir: "depsview/web",
     sharedSrcDir: "depsview/src",
     entryJs: "app.js",
+    cssSlice: "tool",
+    inlineCssPages: new Set(["index.html"]),
     htmlPages: ["index.html", "404.html"],
+    cachedHtmlRoutes: ["/"],
+    htmlCacheControl: "public, max-age=60, must-revalidate",
+    cachedStaticRoutes: ["/favicon.svg"],
   },
   brewview: {
     siteDir: "brewview",
     webDir: "brewview/web",
     sharedSrcDir: null,
     entryJs: "app.js",
+    cssSlice: "tool",
+    inlineCssPages: new Set(["index.html"]),
     htmlPages: ["index.html", "404.html"],
+    cachedHtmlRoutes: ["/"],
+    htmlCacheControl: "public, max-age=60, must-revalidate",
+    cachedStaticRoutes: ["/favicon.svg"],
   },
 };
+
+const LANDING_SPLIT_MARKER = "/* @site-split:landing-start */";
+const TOOL_SPLIT_MARKER = "/* @site-split:tool-start */";
+
+/**
+ * Computes base64-encoded SHA-256 for CSP hash sources.
+ * @param {string} text
+ * @returns {string}
+ */
+function sha256Base64(text) {
+  return crypto.createHash("sha256").update(text, "utf8").digest("base64");
+}
+
+/**
+ * Splits `shared/style.css` into the subset needed by one site (`landing` vs `tool`),
+ * always keeping the shared base rules before `LANDING_SPLIT_MARKER`.
+ * @param {string} css - full contents of `shared/style.css`
+ * @param {'landing'|'tool'} slice - target slice
+ * @returns {string}
+ */
+function splitCssForSite(css, slice) {
+  const landingIdx = css.indexOf(LANDING_SPLIT_MARKER);
+  const toolIdx = css.indexOf(TOOL_SPLIT_MARKER);
+  if (landingIdx === -1 || toolIdx === -1 || toolIdx < landingIdx) return css;
+
+  const base = css.slice(0, landingIdx);
+  if (slice === "landing") return base + css.slice(landingIdx, toolIdx);
+  if (slice === "tool") return base + css.slice(toolIdx);
+  return css;
+}
+
+/**
+ * Minifies CSS without third-party dependencies while preserving quoted strings,
+ * `calc()` operator spacing, media-query keywords and selector combinators.
+ * @param {string} css
+ * @returns {string}
+ */
+function minifyCss(css) {
+  // Pass 1: strip /* ... */ comments while leaving quoted strings intact.
+  let out = "";
+  let i = 0;
+  let quote = null;
+  while (i < css.length) {
+    const ch = css[i];
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && i + 1 < css.length) {
+        out += css[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "/" && css[i + 1] === "*") {
+      const end = css.indexOf("*/", i + 2);
+      if (end === -1) break;
+      i = end + 2;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+
+  // Pass 2: minify whitespace outside quoted strings.
+  const parts = [];
+  let tokenStart = 0;
+  let inQuote = null;
+  for (let j = 0; j < out.length; j++) {
+    const ch = out[j];
+    if (inQuote) {
+      if (ch === "\\" && j + 1 < out.length) {
+        j++;
+        continue;
+      }
+      if (ch === inQuote) {
+        parts.push({ str: true, text: out.slice(tokenStart, j + 1) });
+        tokenStart = j + 1;
+        inQuote = null;
+      }
+    } else if (ch === '"' || ch === "'") {
+      if (j > tokenStart) parts.push({ str: false, text: out.slice(tokenStart, j) });
+      tokenStart = j;
+      inQuote = ch;
+    }
+  }
+  if (tokenStart < out.length) {
+    parts.push({ str: Boolean(inQuote), text: out.slice(tokenStart) });
+  }
+
+  const compact = parts
+    .map(({ str, text }) => {
+      if (str) return text;
+      return text
+        .replace(/\s+/g, " ")
+        .replace(/\s*([{};,])\s*/g, "$1")
+        .replace(/:\s+/g, ":")
+        .replace(/;}/g, "}");
+    })
+    .join("")
+    .trim();
+
+  return compact;
+}
+
+/**
+ * Safely minifies HTML while preserving `<script>`, `<style>`, `<pre>` and
+ * `<textarea>` blocks byte-for-byte. Collapses inter-tag indentation inside
+ * `<svg>` completely and trims line indentation elsewhere without removing
+ * meaningful spaces around inline tags like `<code>` or `<a>`.
+ * @param {string} html
+ * @returns {string}
+ */
+function minifyHtml(html) {
+  const preserveRe =
+    /(<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<pre\b[^>]*>[\s\S]*?<\/pre>|<textarea\b[^>]*>[\s\S]*?<\/textarea>)/gi;
+  const segments = html.split(preserveRe);
+
+  return segments
+    .map((seg, idx) => {
+      if (idx % 2 === 1) return seg; // preserved verbatim
+      const noComments = seg.replace(/<!--[\s\S]*?-->/g, "");
+      // Compact <svg>...</svg> chunks aggressively (XML inter-tag whitespace has no effect).
+      const svgParts = noComments.split(/(<svg\b[\s\S]*?<\/svg>)/gi);
+      return svgParts
+        .map((part) => {
+          if (/^<svg\b/i.test(part)) {
+            return part
+              .replace(/>\s+</g, "><")
+              .replace(/[ \t]{2,}/g, " ")
+              .trim();
+          }
+          return part
+            .replace(/[ \t]*\n[ \t]*/g, "\n")
+            .replace(/\n{2,}/g, "\n")
+            .replace(/[ \t]{2,}/g, " ");
+        })
+        .join("");
+    })
+    .join("")
+    .trim() + "\n";
+}
+
+/**
+ * Extracts static (`import`/`export … from`) ES module specifiers from JS source text.
+ * @param {string} source - JavaScript module source text
+ * @returns {string[]} deduplicated static module specifiers
+ */
+function extractStaticSpecifiers(source) {
+  const found = new Set();
+  const staticRe =
+    /\b(?:import|export)(?:\s+[^;"'`]*?\bfrom|\s*\{[^;"'`]*?\}\s*from|\s*\*[^;"'`]*?\bfrom)?\s*["']([^"']+)["']/g;
+  for (const match of source.matchAll(staticRe)) {
+    found.add(match[1]);
+  }
+  return [...found];
+}
 
 /**
  * Extracts all ES module specifiers from JS source text (static `import`,
@@ -57,18 +248,9 @@ const SITE_CONFIGS = {
  * @returns {string[]} deduplicated module specifiers
  */
 function extractModuleSpecifiers(source) {
-  const found = new Set();
-  const patterns = [
-    /\b(?:import|export)\s*(?:[\s\S]*?\bfrom\s*)?["']([^"']+)["']/g,
-    /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
-  ];
-  // Match statement-level static imports/exports line-by-line or per statement without
-  // crossing semicolons so strings later in the file are not swept up.
-  const staticRe = /\b(?:import|export)(?:\s+[^;"'`]*?\bfrom|\s*\{[^;"'`]*?\}\s*from|\s*\*[^;"'`]*?\bfrom)?\s*["']([^"']+)["']/g;
-  for (const match of source.matchAll(staticRe)) {
-    found.add(match[1]);
-  }
-  for (const match of source.matchAll(patterns[1])) {
+  const found = new Set(extractStaticSpecifiers(source));
+  const dynamicRe = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
+  for (const match of source.matchAll(dynamicRe)) {
     found.add(match[1]);
   }
   return [...found];
@@ -105,9 +287,11 @@ function resolveWebModulePath(webRelPath, { webDirAbs, sharedSrcAbs }) {
  * specifier that cannot load in the browser.
  * @param {string} entryRel - entry JS path relative to the site's web root (e.g. "app.js")
  * @param {{ webDirAbs: string, sharedSrcAbs: string|null }} paths
+ * @param {{ staticOnly?: boolean }} [opts] - when true, follows only static imports (for modulepreload)
  * @returns {Map<string, string>} map of web-relative POSIX path → absolute source path
  */
-function collectImportedModules(entryRel, paths) {
+function collectImportedModules(entryRel, paths, opts = {}) {
+  const { staticOnly = false } = opts;
   const modules = new Map();
   const queue = [entryRel];
 
@@ -121,7 +305,7 @@ function collectImportedModules(entryRel, paths) {
     }
 
     const source = fs.readFileSync(abs, "utf8");
-    const specifiers = extractModuleSpecifiers(source);
+    const specifiers = staticOnly ? extractStaticSpecifiers(source) : extractModuleSpecifiers(source);
     for (const spec of specifiers) {
       if (!spec.startsWith("./") && !spec.startsWith("../")) {
         throw new Error(`Browser-loaded module must not import bare/Node specifier "${spec}": ${rel}`);
@@ -212,10 +396,68 @@ function copyFile(srcAbs, destAbs) {
 }
 
 /**
- * Builds a clean static output directory for one site.
+ * Writes UTF-8 text to `destAbs`, creating parent directories as needed.
+ * @param {string} destAbs
+ * @param {string} content
+ * @returns {void}
+ */
+function writeText(destAbs, content) {
+  fs.mkdirSync(path.dirname(destAbs), { recursive: true });
+  fs.writeFileSync(destAbs, content, "utf8");
+}
+
+/**
+ * Builds the production `_headers` file by injecting the inline `<style>` SHA-256
+ * hash into `style-src` and appending per-route `Cache-Control` rules for HTML
+ * and immutable versioned assets (`/v/*`).
+ * @param {string} sourceHeaders - source `_headers` text
+ * @param {{ styleHash: string, cachedHtmlRoutes: string[], htmlCacheControl: string, cachedStaticRoutes: string[] }} opts
+ * @returns {string}
+ */
+function buildProductionHeaders(
+  sourceHeaders,
+  { styleHash, cachedHtmlRoutes, htmlCacheControl, cachedStaticRoutes },
+) {
+  const withStyleHash = sourceHeaders.replace(
+    /\bstyle-src\s+'self'/,
+    `style-src 'self' 'sha256-${styleHash}'`,
+  );
+  if (withStyleHash === sourceHeaders) {
+    throw new Error("Could not find `style-src 'self'` in _headers to inject inline style hash");
+  }
+
+  const blocks = [withStyleHash.trimEnd()];
+  for (const route of cachedHtmlRoutes) {
+    blocks.push(`${route}\n  Cache-Control: ${htmlCacheControl}`);
+  }
+  blocks.push("/v/*\n  Cache-Control: public, max-age=31536000, immutable");
+  for (const route of cachedStaticRoutes) {
+    blocks.push(`${route}\n  Cache-Control: public, max-age=86400, stale-while-revalidate=604800`);
+  }
+  return `${blocks.join("\n\n")}\n`;
+}
+
+/**
+ * Computes a deterministic short content hash for a map of JS modules so CSS or
+ * HTML edits never invalidate JS module URLs.
+ * @param {Map<string, string>} modules - map of web-relative path → absolute source path
+ * @returns {string|null} 8-char hex hash, or null when `modules` is empty
+ */
+function hashModules(modules) {
+  if (modules.size === 0) return null;
+  const hasher = crypto.createHash("sha256");
+  for (const rel of [...modules.keys()].sort()) {
+    hasher.update(`\0${rel}\0`);
+    hasher.update(fs.readFileSync(modules.get(rel)));
+  }
+  return hasher.digest("hex").slice(0, 8);
+}
+
+/**
+ * Builds a clean, production-optimised static output directory for one site.
  * @param {'landing'|'depsview'|'brewview'} siteName
  * @param {{ outDir?: string }} [opts]
- * @returns {{ outDir: string, files: string[] }}
+ * @returns {{ outDir: string, cssHash: string, jsHash: string|null, files: string[] }}
  */
 function buildSite(siteName, opts = {}) {
   const cfg = SITE_CONFIGS[siteName];
@@ -236,16 +478,83 @@ function buildSite(siteName, opts = {}) {
 
   const written = [];
 
-  // Copy explicitly allowlisted public HTML pages (never local scratch files like test.html).
-  for (const htmlFile of cfg.htmlPages) {
-    const srcAbs = path.join(webDirAbs, htmlFile);
-    if (fs.existsSync(srcAbs) && fs.statSync(srcAbs).isFile()) {
-      copyFile(srcAbs, path.join(outDir, htmlFile));
-      written.push(htmlFile);
-    }
+  // Split & minify CSS for this site.
+  const sharedCssRaw = fs.readFileSync(path.join(ROOT, "shared/style.css"), "utf8");
+  const siteCss = minifyCss(splitCssForSite(sharedCssRaw, cfg.cssSlice));
+  const styleHash = sha256Base64(siteCss);
+  const cssHash = crypto.createHash("sha256").update(siteCss, "utf8").digest("hex").slice(0, 8);
+
+  // Collect all browser-reachable JS modules (plus static-only list for modulepreload).
+  const modules = cfg.entryJs
+    ? collectImportedModules(cfg.entryJs, { webDirAbs, sharedSrcAbs })
+    : new Map();
+  const eagerModules = cfg.entryJs
+    ? [...collectImportedModules(cfg.entryJs, { webDirAbs, sharedSrcAbs }, { staticOnly: true }).keys()]
+    : [];
+  const jsHash = hashModules(modules);
+  const jsPrefix = jsHash ? `v/js-${jsHash}` : null;
+
+  // Emit minified CSS under /v/css-<hash>/style.css (used by 404.html with immutable cache).
+  const versionedCssRel = `v/css-${cssHash}/style.css`;
+  writeText(path.join(outDir, versionedCssRel), siteCss);
+  written.push(versionedCssRel);
+
+  // Emit browser-reachable JS modules under /v/js-<hash>/ (independent of CSS hash).
+  for (const [rel, srcAbs] of modules) {
+    const destRel = `${jsPrefix}/${rel}`;
+    copyFile(srcAbs, path.join(outDir, destRel));
+    written.push(destRel);
   }
 
-  // Copy explicitly allowlisted static site files when present.
+  // Copy explicitly allowlisted public HTML pages with CSS inlining, modulepreload & HTML minification.
+  for (const htmlFile of cfg.htmlPages) {
+    const srcAbs = path.join(webDirAbs, htmlFile);
+    if (!fs.existsSync(srcAbs) || !fs.statSync(srcAbs).isFile()) continue;
+
+    let html = fs.readFileSync(srcAbs, "utf8");
+
+    const cssLinkRe = /<link\s+rel="stylesheet"\s+href="\/?style\.css"\s*\/?>/;
+    if (!cssLinkRe.test(html)) {
+      throw new Error(`Expected stylesheet link in ${siteName}/${htmlFile}`);
+    }
+    if (cfg.inlineCssPages.has(htmlFile)) {
+      html = html.replace(cssLinkRe, `<style>${siteCss}</style>`);
+    } else {
+      html = html.replace(cssLinkRe, `<link rel="stylesheet" href="/${versionedCssRel}" />`);
+    }
+
+    if (htmlFile === "index.html" && cfg.entryJs) {
+      const preloadTags = eagerModules
+        .map((rel) => `<link rel="modulepreload" href="${jsPrefix}/${rel}" />`)
+        .join("\n");
+      const entryScriptTag = `<script type="module" src="${cfg.entryJs}"></script>`;
+      if (!html.includes(entryScriptTag)) {
+        throw new Error(`Expected entry script tag ${entryScriptTag} in ${siteName}/${htmlFile}`);
+      }
+      html = html.replace("</head>", `${preloadTags}\n</head>`);
+      html = html.replace(
+        entryScriptTag,
+        `<script type="module" src="${jsPrefix}/${cfg.entryJs}"></script>`,
+      );
+    }
+
+    html = minifyHtml(html);
+    writeText(path.join(outDir, htmlFile), html);
+    written.push(htmlFile);
+  }
+
+  // Build production _headers with inline style CSP hash and per-route caching rules.
+  const headersSrc = fs.readFileSync(path.join(webDirAbs, "_headers"), "utf8");
+  const prodHeaders = buildProductionHeaders(headersSrc, {
+    styleHash,
+    cachedHtmlRoutes: cfg.cachedHtmlRoutes,
+    htmlCacheControl: cfg.htmlCacheControl,
+    cachedStaticRoutes: cfg.cachedStaticRoutes,
+  });
+  writeText(path.join(outDir, "_headers"), prodHeaders);
+  written.push("_headers");
+
+  // Copy remaining explicitly allowlisted static site files when present.
   for (const rel of STATIC_FILES) {
     const srcAbs = path.join(webDirAbs, rel);
     if (fs.existsSync(srcAbs) && fs.statSync(srcAbs).isFile()) {
@@ -254,22 +563,8 @@ function buildSite(siteName, opts = {}) {
     }
   }
 
-  // Copy shared stylesheet directly rather than relying on symlinks.
-  const sharedCss = path.join(ROOT, "shared/style.css");
-  copyFile(sharedCss, path.join(outDir, "style.css"));
-  written.push("style.css");
-
-  // Copy only browser-reachable JS modules.
-  if (cfg.entryJs) {
-    const modules = collectImportedModules(cfg.entryJs, { webDirAbs, sharedSrcAbs });
-    for (const [rel, srcAbs] of modules) {
-      copyFile(srcAbs, path.join(outDir, rel));
-      written.push(rel);
-    }
-  }
-
   written.sort();
-  return { outDir, files: written };
+  return { outDir, cssHash, jsHash, files: written };
 }
 
 /**
@@ -312,8 +607,9 @@ function parseCliArgs(argv) {
 if (require.main === module) {
   try {
     const { siteName, outDir } = parseCliArgs(process.argv.slice(2));
-    const { outDir: builtDir, files } = buildSite(siteName, { outDir });
-    console.log(`[build-site] ${siteName}: wrote ${files.length} files to ${builtDir}`);
+    const { outDir: builtDir, cssHash, jsHash, files } = buildSite(siteName, { outDir });
+    const tag = jsHash ? `css-${cssHash}, js-${jsHash}` : `css-${cssHash}`;
+    console.log(`[build-site] ${siteName}: wrote ${files.length} files (${tag}) to ${builtDir}`);
   } catch (err) {
     console.error(`[build-site] ${err.message}`);
     process.exit(1);
@@ -322,6 +618,12 @@ if (require.main === module) {
 
 module.exports = {
   SITE_CONFIGS,
+  splitCssForSite,
+  minifyCss,
+  minifyHtml,
+  buildProductionHeaders,
+  hashModules,
+  extractStaticSpecifiers,
   extractModuleSpecifiers,
   extractRelativeImports,
   collectImportedModules,

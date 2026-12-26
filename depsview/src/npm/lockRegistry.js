@@ -11,6 +11,7 @@
  * browser (web UI).
  */
 
+import { NPM_LOCK_FILENAMES } from "./lockFilenames.js";
 import { parsePackageLock } from "./lockParser.js";
 import {
   getPnpmNote,
@@ -90,11 +91,9 @@ export const NPM_LOCK_FILES = [
 ];
 
 /**
- * Set of all recognised npm lock file names, derived from NPM_LOCK_FILES.
- * Use this for ecosystem detection and isLockFile checks instead of
- * hardcoding individual filenames.
+ * Re-exported set of all recognised npm lock file names (see lockFilenames.js).
  */
-export const NPM_LOCK_FILENAMES = new Set(NPM_LOCK_FILES.map((e) => e.filename));
+export { NPM_LOCK_FILENAMES };
 
 /**
  * Reads the dependency graph of a lock file. A file whose links cannot be read still

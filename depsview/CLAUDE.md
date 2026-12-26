@@ -20,8 +20,9 @@ src/
   pastedDepsParser.js       Detects and parses pasted dependency files, incl. go.mod fragments (web paste mode) — browser-safe
 
   npm/
+    lockFilenames.js        Leaf Set of supported npm lock filenames (zero imports, eagerly loaded in web UI)
     lockRegistry.js         ★ SINGLE SOURCE OF TRUTH for lock file support. Add new lock formats here only.
-                              Exports NPM_LOCK_FILES (ordered descriptors) and NPM_LOCK_FILENAMES (Set).
+                              Exports NPM_LOCK_FILES (ordered descriptors) and re-exports NPM_LOCK_FILENAMES.
     lockGraph.js            Reads links between packages from the lock files — browser-safe
     lockParser.js           package-lock.json parser (v1/v2/v3) — pure string, browser-safe
     pnpmLockParser.js       pnpm-lock.yaml parser (YAML: v5/v6/v9/v12; v13 through pnpmNextLock.js) — browser-safe
@@ -140,7 +141,7 @@ where `deps` contains only public-registry packages (private ones are in `privat
 
 ## Browser-compatibility rule
 
-Files ending in `parserCore.js`, all individual lock parser files (`lockParser.js`, `pnpmLockParser.js`, `pnpmNextLock.js`, `bunLockParser.js`, `yarnLockParser.js`, `lockGraph.js`, `lockRegistry.js`), every `depResolver.js`, the top-level input parsers (`packageInput.js`, `multiPackageParser.js`, `pastedDepsParser.js`), the npm helpers (`npm/npmClient.js`, `npm/npmStatsClient.js`, `npm/versionResolver.js`, `npm/registryFilter.js`), the Python helpers (`python/pypiClient.js`, `python/pypiStatsClient.js`, `python/versionResolver.js`, `python/testFilter.js`), the Go helpers (`go/goClient.js`, `go/moduleFilter.js`, `go/moduleGraph.js`), the Rust helpers (`rust/cratesClient.js`, `rust/crateGraph.js`, `rust/lockGraph.js`, `rust/versionResolver.js`, `rust/crateFilter.js`), everything under `github/`, `depsdev/`, and `util/`, and `output/nonStandardSources.js` **must not import Node.js built-ins** (`fs`, `path`, etc.). They are loaded directly in the browser via the `web/src` symlink. The `{eco}/parser.js` files (`npm/`, `python/`, `go/`, `rust/`) are the Node-only fs wrappers and are never loaded in the browser.
+Files ending in `parserCore.js`, all individual lock parser files (`lockParser.js`, `pnpmLockParser.js`, `pnpmNextLock.js`, `bunLockParser.js`, `yarnLockParser.js`, `lockGraph.js`, `lockFilenames.js`, `lockRegistry.js`), every `depResolver.js`, the top-level input parsers (`packageInput.js`, `multiPackageParser.js`, `pastedDepsParser.js`), the npm helpers (`npm/npmClient.js`, `npm/npmStatsClient.js`, `npm/versionResolver.js`, `npm/registryFilter.js`), the Python helpers (`python/pypiClient.js`, `python/pypiStatsClient.js`, `python/versionResolver.js`, `python/testFilter.js`), the Go helpers (`go/goClient.js`, `go/moduleFilter.js`, `go/moduleGraph.js`), the Rust helpers (`rust/cratesClient.js`, `rust/crateGraph.js`, `rust/lockGraph.js`, `rust/versionResolver.js`, `rust/crateFilter.js`), everything under `github/`, `depsdev/`, and `util/`, and `output/nonStandardSources.js` **must not import Node.js built-ins** (`fs`, `path`, etc.). They are loaded directly in the browser via the `web/src` symlink. The `{eco}/parser.js` files (`npm/`, `python/`, `go/`, `rust/`) are the Node-only fs wrappers and are never loaded in the browser.
 
 ## How to add a new npm lock file format
 

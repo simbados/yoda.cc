@@ -29,8 +29,12 @@ describe("NPM_LOCK_FILENAMES", () => {
 });
 
 describe("NPM_LOCK_FILES", () => {
-  it("has the same number of entries as NPM_LOCK_FILENAMES (no duplicates, no orphans)", () => {
+  it("has the exact same filenames as NPM_LOCK_FILENAMES (no duplicates, no orphans)", () => {
     assert.equal(NPM_LOCK_FILES.length, NPM_LOCK_FILENAMES.size);
+    assert.deepEqual(
+      new Set(NPM_LOCK_FILES.map((e) => e.filename)),
+      NPM_LOCK_FILENAMES,
+    );
   });
 
   it("lists package-lock.json first (highest priority)", () => {
