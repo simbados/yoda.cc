@@ -1,14 +1,9 @@
-/**
- * Minimal browser boot shell for depsview.
- * Handles form tabs, saved preferences, one-click examples and file drop/pick
- * with zero static imports; loads `./analysis.js` lazily on first submission.
- */
+/** Minimal browser boot shell for depsview (zero static imports; lazy-loads `./analysis.js`). */
 
 /**
- * Loads a lazy local ES module and converts browser chunk-fetch failures
- * (such as an open tab left across a JS deployment) into an actionable message.
+ * Loads a lazy local ES module, converting stale-deploy chunk 404s into a reload message.
  * @template T
- * @param {() => Promise<T>} loader - zero-arg wrapper around a static-string `import()`
+ * @param {() => Promise<T>} loader
  * @returns {Promise<T>}
  */
 export async function importLocal(loader) {
@@ -25,48 +20,21 @@ export async function importLocal(loader) {
   }
 }
 
-/**
- * One-click example presets shown below the input so first-time visitors can
- * inspect a live dependency tree without hunting for a repo or lock file.
- */
 const EXAMPLE_PRESETS = Object.freeze({
-  "express-npm": Object.freeze({
-    mode: "packages",
-    ecosystem: "npm",
-    value: "express",
-    depsDev: false,
-  }),
-  "minimist-vuln": Object.freeze({
-    mode: "packages",
-    ecosystem: "npm",
-    value: "minimist@0.0.8",
-    depsDev: true,
-  }),
-  "requests-pypi": Object.freeze({
-    mode: "packages",
-    ecosystem: "python",
-    value: "requests",
-    depsDev: false,
-  }),
-  "express-repo": Object.freeze({
-    mode: "github",
-    ecosystem: "all",
-    value: "https://github.com/expressjs/express",
-    depsDev: false,
-  }),
+  "express-npm": Object.freeze({ mode: "packages", ecosystem: "npm", value: "express", depsDev: false }),
+  "minimist-vuln": Object.freeze({ mode: "packages", ecosystem: "npm", value: "minimist@0.0.8", depsDev: true }),
+  "requests-pypi": Object.freeze({ mode: "packages", ecosystem: "python", value: "requests", depsDev: false }),
+  "express-repo": Object.freeze({ mode: "github", ecosystem: "all", value: "https://github.com/expressjs/express", depsDev: false }),
 });
 
 /**
  * Returns a fresh copy of a named one-click example preset, or null if unknown.
- * @param {string} id - value from a button's `data-example` attribute
+ * @param {string} id
  * @returns {{ mode: 'github'|'packages', ecosystem: 'all'|'npm'|'python'|'go'|'rust', value: string, depsDev: boolean }|null}
  */
 export function getExamplePreset(id) {
-  const preset = Object.hasOwn(EXAMPLE_PRESETS, id) ? EXAMPLE_PRESETS[id] : null;
-  return preset ? { ...preset } : null;
+  return Object.hasOwn(EXAMPLE_PRESETS, id) ? { ...EXAMPLE_PRESETS[id] } : null;
 }
-
-const MAX_PROGRESS_LINES = 200;
 
 if (typeof document !== "undefined") {
   const $ = (id) => document.getElementById(id);
@@ -75,10 +43,8 @@ if (typeof document !== "undefined") {
   const urlRow = $("url-row");
   const pkgInput = $("pkg-input");
   const pkgRow = $("pkg-row");
-  const pkgSubmitBtn = $("pkg-submit-btn");
   const pasteInput = $("paste-input");
   const pasteRow = $("paste-row");
-  const pasteSubmitBtn = $("paste-submit-btn");
   const pasteFileInput = $("paste-file");
   const pasteFileName = $("paste-file-name");
   const ecoAllOption = $("eco-all-option");
@@ -87,15 +53,14 @@ if (typeof document !== "undefined") {
   const storageNote = $("storage-note");
   const depsDevEnableCb = $("depsdev-enable");
   const includeTestsCb = $("include-tests");
-  const submitBtn = $("submit-btn");
+  const submitBtns = [$("submit-btn"), $("pkg-submit-btn"), $("paste-submit-btn")];
   const errorDiv = $("error");
   const progressDiv = $("progress");
   const resultsDiv = $("results");
   const outputPane = $("output");
 
-  const TOKEN_STORAGE_KEY = "depsview.github_token";
-  const DEPSDEV_ENABLED_STORAGE_KEY = "depsview.depsdev_enabled";
-
+  const TOKEN_KEY = "depsview.github_token";
+  const DEPSDEV_KEY = "depsview.depsdev_enabled";
   const PKG_PLACEHOLDERS = {
     npm: "eslint, eslint@9, @babel/core  or  https://github.com/owner/repo",
     python: "requests, flask>=2.0, django==4.2  or  https://github.com/owner/repo",
@@ -103,144 +68,104 @@ if (typeof document !== "undefined") {
     rust: "serde, tokio@1, clap@^4.5  or  https://github.com/owner/repo",
   };
 
-  function applyRowVisibility() {
+  const applyRowVisibility = () => {
     const mode = form.elements["input-source"].value;
     const eco = form.elements["ecosystem"].value;
     urlRow.hidden = !(mode === "github" && eco === "all");
     pkgRow.hidden = !(mode !== "paste" && eco !== "all");
     pasteRow.hidden = mode !== "paste";
     if (eco !== "all") pkgInput.placeholder = PKG_PLACEHOLDERS[eco] ?? "";
-  }
+  };
 
-  function applyInputSource(mode) {
+  const applyInputSource = (mode) => {
     ecoAllOption.hidden = mode !== "github";
-    const ecoRadios = form.elements["ecosystem"];
-    if (mode !== "github" && ecoRadios.value === "all") ecoRadios.value = "npm";
+    const eco = form.elements["ecosystem"];
+    if (mode !== "github" && eco.value === "all") eco.value = "npm";
     applyRowVisibility();
-  }
+  };
 
-  document.querySelectorAll('[name="ecosystem"]').forEach((radio) => {
-    radio.addEventListener("change", applyRowVisibility);
-  });
-  document.querySelectorAll('[name="input-source"]').forEach((radio) => {
-    radio.addEventListener("change", () => applyInputSource(radio.value));
-  });
-
+  document.querySelectorAll('[name="ecosystem"]').forEach((r) => r.addEventListener("change", applyRowVisibility));
+  document.querySelectorAll('[name="input-source"]').forEach((r) => r.addEventListener("change", () => applyInputSource(r.value)));
   applyInputSource(form.elements["input-source"].value);
 
   let oneShotDepsDev = false;
-
   document.querySelectorAll("[data-example]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      if (submitBtn.disabled) return;
+      if (submitBtns[0].disabled) return;
       const preset = getExamplePreset(btn.dataset.example);
       if (!preset) return;
       form.elements["input-source"].value = preset.mode;
       applyInputSource(preset.mode);
       form.elements["ecosystem"].value = preset.ecosystem;
       applyRowVisibility();
-      if (preset.mode === "github" && preset.ecosystem === "all") urlInput.value = preset.value;
-      else pkgInput.value = preset.value;
+      (preset.mode === "github" && preset.ecosystem === "all" ? urlInput : pkgInput).value = preset.value;
       oneShotDepsDev = preset.depsDev;
       form.requestSubmit();
     });
   });
 
-  function setSubmitting(disabled) {
-    submitBtn.disabled = disabled;
-    pkgSubmitBtn.disabled = disabled;
-    pasteSubmitBtn.disabled = disabled;
-  }
-
-  function syncStorageNote() {
-    storageNote.hidden = !rememberTokenCb.checked;
-  }
-
-  const savedToken = localStorage.getItem(TOKEN_STORAGE_KEY);
+  const savedToken = localStorage.getItem(TOKEN_KEY);
   if (savedToken) {
     tokenInput.value = savedToken;
     rememberTokenCb.checked = true;
-    syncStorageNote();
+    storageNote.hidden = false;
   }
-
   rememberTokenCb.addEventListener("change", () => {
-    syncStorageNote();
-    if (rememberTokenCb.checked) {
-      const token = tokenInput.value.trim();
-      if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } else {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
-    }
+    storageNote.hidden = !rememberTokenCb.checked;
+    const token = tokenInput.value.trim();
+    if (rememberTokenCb.checked && token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
   });
 
-  // Socket.dev support was removed: delete any API key an earlier version saved.
   for (const key of ["depsview.socket_key", "depsview.socket_org", "depsview.socket_enabled"]) {
     localStorage.removeItem(key);
   }
 
-  depsDevEnableCb.checked = localStorage.getItem(DEPSDEV_ENABLED_STORAGE_KEY) === "1";
+  depsDevEnableCb.checked = localStorage.getItem(DEPSDEV_KEY) === "1";
   depsDevEnableCb.addEventListener("change", () => {
-    if (depsDevEnableCb.checked) localStorage.setItem(DEPSDEV_ENABLED_STORAGE_KEY, "1");
-    else localStorage.removeItem(DEPSDEV_ENABLED_STORAGE_KEY);
+    if (depsDevEnableCb.checked) localStorage.setItem(DEPSDEV_KEY, "1");
+    else localStorage.removeItem(DEPSDEV_KEY);
   });
 
   let progressLines = [];
   let progressFrame = null;
-
-  function appendProgress(text) {
+  const appendProgress = (text) => {
     progressDiv.hidden = false;
-    progressLines = [...progressLines, ...text.split("\n").filter(Boolean)].slice(
-      -MAX_PROGRESS_LINES,
-    );
+    progressLines = [...progressLines, ...text.split("\n").filter(Boolean)].slice(-200);
     progressFrame ??= requestAnimationFrame(() => {
       progressFrame = null;
       progressDiv.textContent = progressLines.join("\n");
       progressDiv.scrollTop = progressDiv.scrollHeight;
     });
-  }
-
-  function clearProgress() {
-    progressLines = [];
-    progressDiv.hidden = true;
-    progressDiv.textContent = "";
-  }
-
-  function showOutput() {
-    outputPane.scrollIntoView({ block: "start" });
-  }
-
-  function showError(message) {
-    errorDiv.textContent = message;
+  };
+  const showOutput = () => outputPane.scrollIntoView({ block: "start" });
+  const showError = (msg) => {
+    errorDiv.textContent = msg;
     errorDiv.hidden = false;
-  }
+  };
 
-  async function loadPasteFile(file) {
+  const loadPasteFile = async (file) => {
     errorDiv.hidden = true;
+    let text;
+    let ecoMod;
     try {
-      pasteInput.value = await file.text();
+      [text, ecoMod] = await Promise.all([
+        file.text(),
+        importLocal(() => import("./src/ecosystems.js")).catch(() => null),
+      ]);
     } catch (err) {
       showError(`Could not read ${file.name}: ${err.message}`);
-      showOutput();
-      return;
+      return showOutput();
     }
+    pasteInput.value = text;
     pasteInput.scrollTop = 0;
     pasteFileName.textContent = file.name;
-    const prevEco = form.elements["ecosystem"].value;
-    try {
-      const { detectEcosystems } = await importLocal(() => import("./src/ecosystems.js"));
-      const [ecosystem = null] = detectEcosystems((name) => name === file.name);
-      if (
-        ecosystem &&
-        pasteFileName.textContent === file.name &&
-        form.elements["ecosystem"].value === prevEco
-      ) {
-        form.elements["ecosystem"].value = ecosystem;
-        applyRowVisibility();
-      }
-    } catch {
-      // Non-fatal: the file is already loaded in the textarea.
+    const [eco = null] = ecoMod?.detectEcosystems((name) => name === file.name) ?? [];
+    if (eco) {
+      form.elements["ecosystem"].value = eco;
+      applyRowVisibility();
     }
-  }
+  };
 
   pasteFileInput.addEventListener("change", async () => {
     const [file] = pasteFileInput.files;
@@ -268,21 +193,20 @@ if (typeof document !== "undefined") {
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-
     errorDiv.hidden = true;
     errorDiv.textContent = "";
-    clearProgress();
+    progressLines = [];
+    progressDiv.hidden = true;
+    progressDiv.textContent = "";
     resultsDiv.hidden = true;
     resultsDiv.replaceChildren();
 
     const token = tokenInput.value.trim();
-    if (rememberTokenCb.checked && token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+    if (rememberTokenCb.checked && token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
 
     const depsDevActive = depsDevEnableCb.checked || oneShotDepsDev;
     oneShotDepsDev = false;
-
-    // Snapshot all editable form inputs before awaiting the lazy analysis module.
     const submission = {
       inputSource: form.elements["input-source"].value,
       ecosystemFilter: form.elements["ecosystem"].value,
@@ -299,16 +223,15 @@ if (typeof document !== "undefined") {
       showOutput,
     };
 
-    setSubmitting(true);
+    submitBtns.forEach((b) => (b.disabled = true));
     showOutput();
-
     try {
       const { runAnalysis } = await importLocal(() => import("./analysis.js"));
       await runAnalysis(submission);
     } catch (err) {
       showError(err.message);
     } finally {
-      setSubmitting(false);
+      submitBtns.forEach((b) => (b.disabled = false));
     }
   });
 }
