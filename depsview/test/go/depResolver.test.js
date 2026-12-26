@@ -463,3 +463,84 @@ describe("go resolveDependencies — interrupted go.mod download", () => {
     assert.equal(results.get("github.com/a/b@v1.0.0").error, undefined);
   });
 });
+
+describe("go resolveDependencies — withRequirements", () => {
+  afterEach(() => {
+    delete globalThis.fetch;
+  });
+
+  it("reports what each module requires without listing more modules", async () => {
+    const proxy = mockProxy({
+      "example.com/a@v1.0.0": goMod("example.com/a", "1.21", [
+        "example.com/b v1.0.0",
+        "example.com/unlisted v1.0.0 // indirect",
+      ]),
+      "example.com/b@v1.0.0": goMod("example.com/b", "1.21"),
+    });
+    globalThis.fetch = proxy.fetch;
+    const results = await resolveDependencies(
+      [
+        { name: "example.com/a", version: "v1.0.0", indirect: false },
+        { name: "example.com/b", version: "v1.0.0", indirect: true },
+        { name: "example.com/gone", version: "v1.0.0", indirect: true },
+      ],
+      { followTransitive: false, withRequirements: true },
+    );
+    assert.equal(results.size, 3);
+    const a = results.get("example.com/a@v1.0.0");
+    assert.equal(a.direct, true);
+    assert.deepEqual(a.requirements, [
+      { name: "example.com/b", version: "v1.0.0", indirect: false },
+      { name: "example.com/unlisted", version: "v1.0.0", indirect: true },
+    ]);
+    assert.equal(results.get("example.com/b@v1.0.0").direct, false);
+    assert.equal(results.get("example.com/gone@v1.0.0").requirements, null);
+    assert.ok(!proxy.urls.some((url) => url.includes("unlisted")));
+  });
+
+  it("marks the module a package path belongs to, and reads each go.mod once", async () => {
+    const proxy = mockProxy(
+      { "example.com/x/tool@v1.0.0": goMod("example.com/x/tool", "1.21") },
+      { "example.com/x/tool": "v1.0.0" },
+    );
+    globalThis.fetch = proxy.fetch;
+    const results = await resolveDependencies(
+      [{ name: "example.com/x/tool/cmd", version: "latest" }],
+      { withRequirements: true },
+    );
+    assert.equal(results.get("example.com/x/tool@v1.0.0").direct, true);
+    assert.equal(proxy.urls.filter((url) => url.endsWith(".mod")).length, 1);
+  });
+
+  it("does not fetch go.mod files unless asked to", async () => {
+    const proxy = mockProxy({ "example.com/a@v1.0.0": goMod("example.com/a", "1.21") });
+    globalThis.fetch = proxy.fetch;
+    await resolveDependencies([{ name: "example.com/a", version: "v1.0.0" }], {
+      followTransitive: false,
+    });
+    assert.ok(!proxy.urls.some((url) => url.endsWith(".mod")));
+  });
+
+  it("stops trying after many failed go.mod downloads and still lists all modules", async () => {
+    let modRequests = 0;
+    globalThis.fetch = async (url) => {
+      if (url.endsWith(".mod")) {
+        modRequests++;
+        return mockResponse(404, "");
+      }
+      if (url.endsWith("/list")) return mockResponse(200, "v1.0.0\n");
+      return mockResponse(200, JSON.stringify({ Version: "v1.0.0", Time: "2024-01-01T00:00:00Z" }));
+    };
+    const modules = Array.from({ length: 200 }, (_, i) => ({
+      name: `example.com/m${i}`,
+      version: "v1.0.0",
+    }));
+    const results = await resolveDependencies(modules, {
+      followTransitive: false,
+      withRequirements: true,
+    });
+    assert.equal(results.size, 200);
+    assert.ok([...results.values()].every((r) => !r.error && r.requirements === null));
+    assert.ok(modRequests < 30, `${modRequests} requests`);
+  });
+});

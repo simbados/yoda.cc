@@ -651,14 +651,55 @@ describe("parseGithubGoDependencies", () => {
       [`${API}/go.sum?ref=HEAD`]: fileBody(GO_SUM),
     });
 
-    const { deps, source } = await parseGithubGoDependencies({
+    const { deps, source, note } = await parseGithubGoDependencies({
       owner: "owner",
       repo: "repo",
       ref: "HEAD",
       subpath: "",
     });
+    assert.match(note, /go\.mod next to this go\.sum could not be read/);
     assert.equal(source, "go.sum");
     assert.equal(deps.length, 2);
+    assert.ok(deps.every((d) => d.indirect === undefined), "unknown when go.mod cannot be read");
+  });
+
+  it("reads from the go.mod which modules of a go.sum are direct", async () => {
+    globalThis.fetch = makeRouter({
+      [`${API}?ref=HEAD`]: [entry("go.sum", "file", "go.sum"), entry("go.mod", "file", "go.mod")],
+      [`${API}/go.sum?ref=HEAD`]: fileBody(`github.com/gin-gonic/gin v1.8.0 h1:hash=\n${GO_SUM}`),
+      [`${API}/go.mod?ref=HEAD`]: fileBody(GO_MOD),
+    });
+    const githubRef = { owner: "owner", repo: "repo", ref: "HEAD", subpath: "" };
+    const { deps } = await parseGithubGoDependencies(githubRef);
+    assert.deepEqual(
+      deps.filter((d) => !d.indirect),
+      [{ name: "github.com/gin-gonic/gin", version: "v1.9.1", indirect: false, selected: true }],
+    );
+  });
+
+  it("treats a replaced version or fork in a go.sum as direct", async () => {
+    globalThis.fetch = makeRouter({
+      [`${API}?ref=HEAD`]: [entry("go.sum", "file", "go.sum"), entry("go.mod", "file", "go.mod")],
+      [`${API}/go.sum?ref=HEAD`]: fileBody(
+        ["d v1.0.0", "d v1.0.1", "fork v1.0.0", "fork v2.0.0", "u v1.0.0"]
+          .map((m) => `github.com/x/${m} h1:hash=\n`)
+          .join(""),
+      ),
+      [`${API}/go.mod?ref=HEAD`]: fileBody(
+        "require github.com/x/d v1.0.0\nrequire github.com/x/e v1.0.0\n" +
+          "require github.com/x/u v1.0.0 // indirect\n" +
+          "replace github.com/x/d => github.com/x/d v1.0.1\n" +
+          "replace github.com/x/e => github.com/x/fork v2.0.0\n" +
+          "require github.com/x/f v1.0.0\nreplace github.com/x/f => github.com/x/fork v1.0.0\n",
+      ),
+    });
+    const githubRef = { owner: "owner", repo: "repo", ref: "HEAD", subpath: "" };
+    const { deps, note } = await parseGithubGoDependencies(githubRef);
+    assert.deepEqual(
+      deps.filter((d) => !d.indirect).map((d) => `${d.name}@${d.version}`),
+      ["github.com/x/d@v1.0.1", "github.com/x/fork@v1.0.0", "github.com/x/fork@v2.0.0"],
+    );
+    assert.equal(note, null);
   });
 
   it("falls back to go.mod when go.sum is absent", async () => {

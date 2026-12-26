@@ -319,11 +319,11 @@ Lock files are preferred over module files. The priority order is:
 
 When `go.sum` is present, depsview reads every module zip-hash entry (the lines without the `/go.mod` suffix) and resolves metadata for each pinned version. `/go.mod`-suffixed lines are ignored because they correspond to modules referenced only by lazy-loading traversal and may not actually be in the build graph.
 
-When both `go.sum` and `go.mod` are present, the matching `go.mod` is read alongside to determine which modules are direct (non-`// indirect`) for the footer count.
+When both `go.sum` and `go.mod` are present, the matching `go.mod` is read alongside to determine which modules are direct (not `// indirect`, or providing a `tool`) for the footer count.
 
 ### go.mod fallback
 
-When only `go.mod` is present, exactly its `require` entries are resolved; nothing is followed recursively. Since Go 1.17 the file lists every module needed for the build. For an older `go.mod`, or one without a `go` directive, a note says that the list may be incomplete. Entries marked `// indirect` are flagged as transitive in the footer; entries without the marker are reported as direct.
+When only `go.mod` is present, exactly its `require` entries are resolved; nothing is followed recursively. Since Go 1.17 the file lists every module needed for the build. For an older `go.mod`, or one without a `go` directive, a note says that the list may be incomplete. Entries marked `// indirect` are flagged as transitive in the footer; entries without the marker are reported as direct, and so are modules that provide a `tool`.
 
 `module`, `go`, `toolchain`, `exclude`, and `retract` directives are ignored. `replace` directives are parsed: local-path replacements (`=> ./path` or `=> ../path`) are flagged as non-standard sources (⚠), while module-to-module fork redirects are noted informally.
 
@@ -333,7 +333,7 @@ For each module, depsview queries the [Go module proxy](https://proxy.golang.org
 
 - `/{module}/@v/{version}.info` for the release date of the pinned version
 - `/{module}/@v/list` for the total number of tagged releases
-- `/{module}/@v/{version}.mod` for transitive dependency discovery (package-search mode only)
+- `/{module}/@v/{version}.mod` for transitive dependency discovery (package search) and, in the web UI, for the links between modules
 
 Package search follows each module's `go.mod`. When that file targets Go 1.17 or later it already lists the module's full dependency set, so its requirements are shown but not expanded further. Older modules are followed recursively, which can take a while for large dependency trees.
 
@@ -391,14 +391,16 @@ Dependencies declared in `Cargo.toml` with a `git = …`, `path = …`, or alter
 
 ## Why is this package here?
 
-In the web UI, click an npm, Python or Rust package to see the shortest path to it from each direct dependency, for example `express@5.3.0 → body-parser@2.4.0 → qs@6.17.2`. This works for package search and every supported file. The links are read from the file or the lookups already made, so opening a row sends no requests.
+In the web UI, click a package to see the shortest path to it from each direct dependency, for example `express@5.3.0 → body-parser@2.4.0 → qs@6.17.2`. This works for package search and every supported file. The links are read from the file or from lookups made during the scan, so opening a row sends no requests.
 
 - `package-lock.json` v1 and Yarn Classic do not mark direct dependencies. Paths there start at packages that nothing else needs, and no direct count is shown.
 - If the same version is installed in several places, its copies are treated as one. A path can then combine links from different copies.
 - Yarn Berry and `Cargo.lock` do not tell development dependencies apart, so they count as direct.
 - In `Cargo.lock`, crates without a source (workspace members and local folders) count as part of the project: what they need is direct.
 - `Cargo.lock` lists a link for every feature and platform, also for ones your build does not use.
-- Go is not supported yet, and the CLI does not show paths.
+- Go module files do not contain these links, so the web UI reads the `go.mod` of every listed module, one more request each. Requirements marked `// indirect` are used only for modules that have no other path. `replace` directives do not change these links. If several versions of a module are listed, a requirement leads to the one your `go.mod` uses if known, otherwise to the lowest listed one that satisfies it. If a `go.mod` cannot be loaded or a module was skipped, a note says so.
+- `go.sum` alone does not say which modules are direct. From GitHub, the `go.mod` next to it is read too; for pasted `go.sum` content, paths start at modules that nothing else needs.
+- The CLI does not show paths.
 
 ## Non-standard sources
 

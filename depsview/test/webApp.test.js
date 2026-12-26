@@ -813,7 +813,7 @@ describe("describePaths", () => {
     ["direct", ["a"], [..."abcdefghij"], "Needed by 10 packages: a, b, c, d, e, f, g, h and 2 more. Brought in by 1 direct dependency."],
     ["dev", ["a", "b"], ["a"], "Needed by 1 package: a. Brought in by 2 development dependencies."],
     ["top", [], ["a"], "Needed by 1 package: a. These packages only need each other, so there is no path to show."],
-    ["top", ["x"], [], "No other package needs it, so it is probably a direct dependency."],
+    ["top", ["x"], [], "No other listed package needs it, so it is probably a direct dependency."],
   ];
   for (const [kind, starts, dependents, expected] of cases) {
     it(expected, () => assert.equal(describePaths("x", { kind, starts, dependents }), expected));
