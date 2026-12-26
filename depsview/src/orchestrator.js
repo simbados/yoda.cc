@@ -93,8 +93,11 @@ async function readDirectRustNamesFromGithub({ owner, repo, ref, subpath }) {
  */
 async function parseSection(ecosystem, ctx, opts) {
   if (ctx.isPackage) {
-    const { name, version } = ctx.packageDep;
-    const dep = ecosystem === "go" ? { name, version } : { name, versionSpec: version };
+    const { name, version, extras } = ctx.packageDep;
+    const dep =
+      ecosystem === "go"
+        ? { name, version }
+        : { name, versionSpec: version, ...(extras && { extras }) };
     return { deps: [dep], source: "package search", note: null };
   }
 
@@ -124,16 +127,17 @@ async function parseSection(ecosystem, ctx, opts) {
  * Resolves an array of parsed deps to a results Map for one ecosystem.
  * @param {'npm'|'python'|'go'|'rust'} ecosystem
  * @param {Array} deps
- * @param {{ downloadStats: boolean, onProgress?: function, followTransitive?: boolean }} opts
+ * @param {{ downloadStats: boolean, onProgress?: function, followTransitive?: boolean, heldBack?: string[] }} opts
+ *   heldBack applies to Python only: names of packages from elsewhere, which are never looked up
  *   followTransitive applies to Go only: false when deps came from a go.mod / go.sum
  * @returns {Promise<Map<string, object>>}
  */
 async function resolveSectionDeps(ecosystem, deps, opts) {
-  const { downloadStats, onProgress, followTransitive } = opts;
+  const { downloadStats, onProgress, followTransitive, heldBack } = opts;
   if (ecosystem === "npm") return resolveNpm(deps, { onProgress });
   if (ecosystem === "go") return resolveGo(deps, { onProgress, followTransitive });
   if (ecosystem === "rust") return resolveRust(deps, { onProgress });
-  return resolvePython(deps, { onProgress, downloadStats });
+  return resolvePython(deps, { onProgress, downloadStats, heldBack });
 }
 
 /**
@@ -188,7 +192,8 @@ async function directNamesForSection(ecosystem, deps, source, ctx, opts) {
     return new Set(deps.map((d) => formatterNorm(d.name)));
   }
 
-  return new Set(deps.map((d) => normalizePython(d.name)));
+  // Locked packages say themselves whether they are direct, if the file tells.
+  return new Set(deps.filter((d) => !d.version || d.direct).map((d) => normalizePython(d.name)));
 }
 
 /**
@@ -227,6 +232,7 @@ async function buildSection(ecosystem, ctx, opts) {
     const results = await resolveSectionDeps(ecosystem, deps, {
       ...opts,
       followTransitive: Boolean(ctx.isPackage),
+      heldBack: [...dangerousDeps, ...privatePkgs].map((dep) => dep.name),
     });
     const directNames = await directNamesForSection(ecosystem, deps, source, ctx, opts);
     return {

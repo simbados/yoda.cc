@@ -11,18 +11,17 @@ afterEach(() => {
 });
 
 describe("pypiClient URL encoding", () => {
-  it("percent-encodes special characters in package name and version", async () => {
-    const seen = [];
+  it("does not send anything that cannot be a package name, and encodes versions", async () => {
+    const urls = [];
     globalThis.fetch = async (url) => {
-      seen.push(url);
-      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) };
+      urls.push(String(url));
+      return { status: 404, ok: false, headers: { get: () => null }, json: async () => ({}) };
     };
-
     await fetchPackageInfo("pkg/with?chars#1");
-    await fetchVersionInfo("pkg/with?chars#2", "1.0/../../evil?x=1");
-
-    assert.equal(seen[0], "https://pypi.org/pypi/pkg%2Fwith%3Fchars%231/json");
-    assert.equal(seen[1], "https://pypi.org/pypi/pkg%2Fwith%3Fchars%232/1.0%2F..%2F..%2Fevil%3Fx%3D1/json");
+    await fetchPackageInfo("..");
+    await fetchVersionInfo("pkg/with?chars#2", "1.0");
+    await fetchVersionInfo("enc-pkg", "1.0/../../evil?x=1");
+    assert.deepEqual(urls, ["https://pypi.org/pypi/enc-pkg/1.0%2F..%2F..%2Fevil%3Fx%3D1/json"]);
   });
 
   it("returns null without fetching for empty or dot-only segments", async () => {

@@ -22,6 +22,7 @@ const PUBLIC_GO_HOSTS = new Set([
   "go.uber.org",
   "google.golang.org",
   "cloud.google.com",
+  "code.pfad.fr",
   "go.opencensus.io",
   "go.opentelemetry.io",
   "mvdan.cc",
@@ -39,6 +40,7 @@ const PUBLIC_GO_HOSTS = new Set([
   "go.temporal.io",
   "go.yaml.in",
   "gocloud.dev",
+  "gonum.org",
   "howett.net",
   "storj.io",
 ]);

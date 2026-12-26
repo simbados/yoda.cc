@@ -46,6 +46,83 @@ export function splitPackageTokens(rawText) {
 }
 
 /**
+ * Removes spaces and quotes around an entry, as left over from code.
+ * @param {string} token
+ * @returns {string}
+ */
+function trimQuotes(token) {
+  const isJunk = (ch) => /[\s"'`;:]/.test(ch);
+  let start = 0;
+  let end = token.length;
+  while (start < end && isJunk(token[start])) start += 1;
+  while (end > start && isJunk(token[end - 1])) end -= 1;
+  return token.slice(start, end);
+}
+
+/** The condition in "tomli>=2; python_version < '3.11'". It ends at a comma. */
+const MARKER =
+  /;\s*[("']*(?:python_|sys_platform|os_name|platform_|implementation_|extra\s*[=!])[^,]*/g;
+
+/**
+ * Splits Python package input into requirements. Unlike in other ecosystems, a comma can be
+ * part of an entry: "requests>=2,<3" and "celery[redis,sqs]" are one package each.
+ * @param {string} rawText
+ * @returns {string[]}
+ */
+function splitPythonTokens(rawText) {
+  const isSeparator = (word) => /^[^\w@.\-/=><~!+,[\]()"']+$/.test(word);
+  const text = String(rawText)
+    .split(/\r\n?|\n/)
+    .map((line) =>
+      ` ${line}`
+        .split(/\s#/)[0]
+        .replace(MARKER, "")
+        .replace(/\s--?[a-z][^\s,]*/gi, "")
+        .split(/\s+/)
+        .map((word) => (isSeparator(word) ? "\n" : word))
+        .join(" "),
+    )
+    .join("\n");
+  const lastBracket = text.lastIndexOf("]");
+  const tokens = [];
+  let token = "";
+  let inExtras = false;
+  // A comma belongs to the entry when an operator follows it. That is only known one
+  // character later, so it is held back.
+  let hasComma = false;
+  const finish = () => {
+    tokens.push(token);
+    token = "";
+    hasComma = false;
+    inExtras = false;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\n") finish();
+    else if (hasComma && /\s/.test(ch)) continue;
+    else if (ch === "[" && i < lastBracket) {
+      if (hasComma) finish();
+      inExtras = true;
+      token += ch;
+    } else if (inExtras) {
+      token += ch;
+      if (ch === "]") inExtras = false;
+    } else if (ch === ",") {
+      if (hasComma) finish();
+      hasComma = true;
+    } else {
+      if (hasComma && /[<>=!~]/.test(ch)) {
+        token += ",";
+        hasComma = false;
+      } else if (hasComma) finish();
+      token += ch;
+    }
+  }
+  finish();
+  return tokens.map(trimQuotes).filter((t) => /\w/.test(t));
+}
+
+/**
  * Splits Go package input into module tokens, tolerating pasted go.mod text.
  * Comments are removed before splitting, because a comma inside a comment would
  * otherwise turn comment text into a module name. Directives that name no
@@ -99,10 +176,10 @@ export function parseGoPackageSearch(rawText) {
  * For Go, comments and non-dependency go.mod directives are dropped (see splitGoTokens).
  * Returns an empty array when the input is blank or contains only separator characters.
  * @param {string} rawText - raw user input from the package textarea
- * @param {'npm'|'python'|'go'} ecosystem
+ * @param {'npm'|'python'|'go'|'rust'} ecosystem
  * @returns {Array<{ name: string, version: string|null }>}
  */
 export function parseMultiPackageInput(rawText, ecosystem) {
-  const tokens = ecosystem === "go" ? splitGoTokens(rawText) : splitPackageTokens(rawText);
-  return tokens.map((token) => parsePackageInput(token, ecosystem));
+  const split = { go: splitGoTokens, python: splitPythonTokens }[ecosystem] ?? splitPackageTokens;
+  return split(rawText).map((token) => parsePackageInput(token, ecosystem));
 }

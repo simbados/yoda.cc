@@ -91,7 +91,7 @@ Each section is sorted independently by release date (newest first). In the web 
 
 ## Web UI — package search
 
-When a specific ecosystem is selected (npm, Python, or Go), the URL field is replaced with a multi-line textarea. Enter one or more package identifiers and click **Analyse**.
+When a specific ecosystem is selected (npm, Python, Go, or Rust), the URL field is replaced with a multi-line textarea. Enter one or more package identifiers and click **Analyse**.
 
 **Supported separator formats** — all of these are equivalent:
 
@@ -101,13 +101,15 @@ When a specific ecosystem is selected (npm, Python, or Go), the URL field is rep
 | Comma-separated                 | `eslint, eslint@9` or `eslint,eslint@9`    |
 | Any character flanked by spaces | `eslint \| eslint@9` · `eslint ; eslint@9` |
 
-Characters that are part of package identifiers (`@`, `.`, `-`, `/`, `=`, `>`, `<`, `~`, `!`, `+`) are never treated as separators, so Go module paths (`github.com/gin-gonic/gin`) and Python specifiers (`requests>=2.0`) are always kept intact.
+Characters that are part of package identifiers (`@`, `.`, `-`, `/`, `=`, `>`, `<`, `~`, `!`, `+`) are never treated as separators, so Go module paths (`github.com/gin-gonic/gin`) and Python specifiers (`requests>=2.0,<3`, `uvicorn[standard]`) are always kept intact.
+
+For Python, text after a `#` is ignored, so lines from a `requirements.txt` can be pasted. Entries that cannot be a package name, such as an address or a path, are listed as not found and never sent to PyPI.
 
 Selecting **All** restores the GitHub URL input for full-repository analysis.
 
 ## Multi-ecosystem projects
 
-Polyglot repos (e.g. a project with both `package.json` and `go.mod`, or a Python monorepo that also bundles a JS frontend) are resolved **per ecosystem**. Every detected ecosystem produces its own section with its own table, summary, and sort state. Sections always appear in the order **npm → python → go**.
+Polyglot repos (e.g. a project with both `package.json` and `go.mod`, or a Python monorepo that also bundles a JS frontend) are resolved **per ecosystem**. Every detected ecosystem produces its own section with its own table, summary, and sort state. Sections always appear in the order **npm → python → go → rust**.
 
 Behaviour per surface:
 
@@ -284,32 +286,47 @@ Packages from private or custom registries are **automatically skipped**. When a
 
 ### Supported dependency file formats
 
-| File                   | Format                                                                  | Notes                                                    |
-| ---------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------- |
-| `pyproject.toml`       | PEP 621 `[project] dependencies` or Poetry `[tool.poetry.dependencies]` | Optional deps excluded                                   |
-| `manifest.json`        | Home Assistant integration manifest                                     | Reads `requirements` array                               |
-| `requirements.txt`     | pip requirements format                                                 | Supports `-r` file includes                              |
-| `requirements_all.txt` | pip requirements format                                                 | Same as `requirements.txt`; both are parsed when present |
-| `setup.cfg`            | `[options] install_requires`                                            |                                                          |
-| `Pipfile`              | Pipenv                                                                  | Reads `[packages]` only                                  |
+| File                   | Format                                                                  | Notes                                                             |
+| ---------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `uv.lock`              | uv                                                                      | Exact versions; covers every folder of a workspace                |
+| `poetry.lock`          | Poetry 1.x and 2.x                                                      | Exact versions; `pyproject.toml` tells which are direct           |
+| `Pipfile.lock`         | Pipenv                                                                  | Exact versions; does not record which package needs which         |
+| `pyproject.toml`       | PEP 621 `[project] dependencies` or Poetry `[tool.poetry.dependencies]` | Optional deps excluded                                            |
+| `manifest.json`        | Home Assistant integration manifest                                     | Reads `requirements` array                                        |
+| `requirements.txt`     | pip requirements format                                                 | Supports `-r` file includes                                       |
+| `requirements_all.txt` | pip requirements format                                                 | Same as `requirements.txt`; both are parsed when present          |
+| `setup.cfg`            | `[options] install_requires`                                            | `file: requirements.txt` is not followed, and a note says so      |
+| `Pipfile`              | Pipenv                                                                  | `[packages]`; `[dev-packages]` with `--include-tests`             |
 
-All matching files are parsed and merged. When the same package appears in multiple files its version constraints are combined.
+**Local folders** — the first file found is used, in the order of the table. Only `requirements.txt` and `requirements_all.txt` are read together. If the latter already includes the former with `-r`, each package appears once.
 
-PEP 508 environment markers (e.g. `typing-extensions>=4; python_version < '3.11'`) are stripped and not evaluated, so marker-conditional dependencies are always listed regardless of the target Python version or platform.
+**GitHub repositories** — all files up to two levels deep are read and merged, and the version rules of a package are combined. A lock file replaces the other files in its folder. A damaged file is named in a note. If a download fails, the scan stops with an error.
 
-When a project contains **both** `requirements.txt` and `requirements_all.txt`, both files are parsed and their dependency lists merged. If `requirements_all.txt` already pulls `requirements.txt` in via a `-r` include, the latter is not parsed a second time — each package appears once.
+**Lock files** — packages that only development groups or optional extras need are left out, and a note says how many. A `poetry.lock` from Poetry 1.5 to 1.8 does not mark development packages; without the `pyproject.toml` next to it, for example when pasted, all packages are listed.
 
 ### Version constraints
 
-All standard [PEP 440](https://peps.python.org/pep-0440/) specifiers are supported: `==`, `>=`, `<=`, `>`, `<`, `!=`, `~=`, and bare package names (resolves to latest stable).
+All [PEP 440](https://peps.python.org/pep-0440/) specifiers are supported (`==`, `===`, `>=`, `<=`, `>`, `<`, `!=`, `~=`, wildcards), as are Poetry's `^`, `~`, exact versions and `||`. When there is no lock file, depsview works versions out like uv and pip:
+
+- **All rules count.** A package gets the newest version that fits the rules of every package that needs it. If the newest versions contradict each other, depsview goes back to older ones; in rare cases it goes back further than needed. If it finds no solution within 60 tries, it keeps the project's own rules and names the contradiction in the progress log.
+- **Extras** such as `uvicorn[standard]` are followed.
+- **Withdrawn (yanked) releases** are only used when a rule names them with `==`.
+- **Environment markers** such as `; python_version < "3.11"` do not hide a package: depsview lists what any Python version or system could need. Only rules that apply to the newest Python on Linux decide about versions, so older Pythons may get other versions.
+- **Pre-releases** are only used when the project itself names one, such as `>=2.0b1`, or when nothing else fits.
+- **Not considered:** the Python version a release requires, the versions in constraint files (`-c`), and uv's `override-dependencies` and `constraint-dependencies`.
 
 ### Download statistics
 
 Pass `--download-stats` (or `--ds`) to also fetch monthly download counts from [pypistats.org](https://pypistats.org/). Disabled by default to avoid rate-limit errors on large projects.
 
-### URL-pinned packages
+### Packages that are not on PyPI
 
-[PEP 508](https://peps.python.org/pep-0508/) URL requirements (`package @ https://...`) in `requirements.txt` / `requirements_all.txt` are **detected and shown as non-standard sources** when the URL's hostname is not a known PyPI host (`pypi.org`, `files.pythonhosted.org`). They are excluded from registry resolution because they are pinned to a specific URL and cannot be looked up via PyPI. This includes wheel URLs from custom hosts, corporate artifact repositories, and similar direct-URL installs. Plain package names and version constraints are unaffected.
+These are never looked up, so their names are not sent to PyPI. If one file of a repository names such a source, this applies to all its files, and to public packages that need a package of the same name. Development groups, extras, test and constraint files count as well. From a damaged file, depsview can only pick out sources written on one line:
+
+- **Git, folder and URL dependencies** are listed as non-standard sources (⚠). This covers `package @ https://…`, `git+…`, `-e folder`, Poetry and Pipenv entries with `git`, `path` or `url`, and `[tool.uv.sources]`. URLs on PyPI's own hosts (`pypi.org`, `files.pythonhosted.org`) are looked up like normal packages.
+- **Packages assigned to another index** are skipped and listed as private: Poetry's `source`, Pipenv's and uv's `index`, and any other registry in a lock file.
+
+An index that applies to all packages is only recognised in lock files. `--index-url` and `--extra-index-url` in `requirements.txt`, or an index set in pip's or uv's own configuration, are not considered: those package names are looked up on PyPI.
 
 ## Go support
 
@@ -493,7 +510,7 @@ Limitations: the endpoint is `v3alpha` and may change; `vulnerable` covers criti
 node src/main.js <path-or-url> --json
 ```
 
-Output is a top-level object keyed by ecosystem (always in the fixed order `npm` → `python` → `go`). Ecosystems with no detected files are omitted. If a file could not be read or its lookup was cancelled, the ecosystem is missing too and named in `"notChecked"`, for example `"notChecked": ["npm"]`.
+Output is a top-level object keyed by ecosystem (always in the fixed order `npm` → `python` → `go` → `rust`). Ecosystems with no detected files are omitted. If a file could not be read or its lookup was cancelled, the ecosystem is missing too and named in `"notChecked"`, for example `"notChecked": ["npm"]`.
 
 ```json
 {
@@ -559,7 +576,7 @@ By default the following are excluded (Python):
 
 - **Test directories** — `test`, `tests`, `testing`, `e2e`, `integration_tests` are not traversed on GitHub.
 - **Test requirement files** — `-r` includes matching `test`, `dev`, `lint`, `docs`, `ci` are skipped.
-- **Poetry dev-deps** — `[tool.poetry.dev-dependencies]` and group sections.
+- **Development groups** — `[tool.poetry.dev-dependencies]`, Poetry group sections, `[dependency-groups]` and `[tool.uv] dev-dependencies`, also when read from a lock file.
 - **Pipenv dev-packages** — `[dev-packages]` in `Pipfile`.
 
 For npm: `devDependencies` in `package.json` and packages flagged `"dev": true` in the lock file are excluded.
@@ -580,7 +597,7 @@ go run server.go -port 9000   # custom port
 go run server.go -dir ./web   # serve a different directory
 ```
 
-The web UI supports the same GitHub URL formats as the CLI. It links each package to its registry page (PyPI or npmjs.com).
+The web UI supports the same GitHub URL formats as the CLI. It links each package to its registry page (npmjs.com, PyPI, pkg.go.dev or crates.io).
 
 **Python download statistics** are only available in the CLI (`--download-stats`), because pypistats.org does not allow requests from browsers.
 
@@ -593,7 +610,7 @@ The web UI supports the same GitHub URL formats as the CLI. It links each packag
 Use the ecosystem buttons (**All**, **npm**, **Python**, **Go**, **Rust**) to restrict analysis to a single ecosystem:
 
 - **All** (default) — auto-detects every ecosystem present in the repository, producing one section per ecosystem.
-- **npm / Python / Go** — skips detection and resolves only the chosen ecosystem, even when files from other ecosystems are present.
+- **npm / Python / Go / Rust** — skips detection and resolves only the chosen ecosystem, even when files from other ecosystems are present.
 
 ### Package name search
 
@@ -602,7 +619,7 @@ When a specific ecosystem is selected, you can type a package name directly inst
 | Ecosystem | Example input                                                                                      |
 | --------- | -------------------------------------------------------------------------------------------------- |
 | npm       | `eslint` · `eslint@8` · `@babel/core@7`                                                            |
-| Python    | `requests` · `requests>=2.0` · `requests==2.31.0`                                                  |
+| Python    | `requests` · `requests>=2.0,<3` · `uvicorn[standard]==0.30.0`                                       |
 | Go        | `github.com/gin-gonic/gin` · `github.com/gin-gonic/gin@v1.9.1` · `golang.org/x/lint/golint@latest` |
 
 Go also accepts lines copied from a `go.mod`, such as `github.com/gin-gonic/gin v1.9.1 // indirect`, one per line. This works in **Paste file** as well: there only the listed modules are looked up, while package search also shows their dependencies. In package search, pasted `go.mod` lines on hosts that are not known to be public are listed as skipped and never sent to `proxy.golang.org`; type `module@version` to look one up anyway.

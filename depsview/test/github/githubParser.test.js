@@ -4,8 +4,8 @@ import {
   parseGithubDependencies,
   parseGithubGoDependencies,
   resolvePath,
-  mergeDeps,
 } from "../../src/github/parser.js";
+import { mergePythonDeps } from "../../src/python/parserCore.js";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -88,16 +88,16 @@ describe("resolvePath", () => {
   });
 });
 
-// ── mergeDeps ─────────────────────────────────────────────────────────────────
+// ── mergePythonDeps ─────────────────────────────────────────────────────────────────
 
-describe("mergeDeps", () => {
+describe("mergePythonDeps", () => {
   it("passes through a single package unchanged", () => {
-    const result = mergeDeps([{ name: "requests", versionSpec: ">=2.28.0" }]);
+    const result = mergePythonDeps([{ name: "requests", versionSpec: ">=2.28.0" }]);
     assert.deepEqual(result, [{ name: "requests", versionSpec: ">=2.28.0" }]);
   });
 
   it("deduplicates the same package by normalised name", () => {
-    const result = mergeDeps([
+    const result = mergePythonDeps([
       { name: "requests", versionSpec: ">=2.28.0" },
       { name: "requests", versionSpec: ">=2.28.0" },
     ]);
@@ -105,7 +105,7 @@ describe("mergeDeps", () => {
   });
 
   it("combines version specs from duplicate entries with a comma", () => {
-    const result = mergeDeps([
+    const result = mergePythonDeps([
       { name: "requests", versionSpec: ">=2.28.0" },
       { name: "requests", versionSpec: "<3.0.0" },
     ]);
@@ -113,7 +113,7 @@ describe("mergeDeps", () => {
   });
 
   it("preserves the first occurrence name casing", () => {
-    const result = mergeDeps([
+    const result = mergePythonDeps([
       { name: "Requests", versionSpec: null },
       { name: "requests", versionSpec: ">=2.0" },
     ]);
@@ -121,7 +121,7 @@ describe("mergeDeps", () => {
   });
 
   it("treats hyphen, underscore and dot as equivalent when deduplicating", () => {
-    const result = mergeDeps([
+    const result = mergePythonDeps([
       { name: "my-package", versionSpec: ">=1.0" },
       { name: "my_package", versionSpec: "<2.0" },
     ]);
@@ -130,7 +130,7 @@ describe("mergeDeps", () => {
   });
 
   it("adopts a new versionSpec when the existing one is null", () => {
-    const result = mergeDeps([
+    const result = mergePythonDeps([
       { name: "requests", versionSpec: null },
       { name: "requests", versionSpec: ">=2.28.0" },
     ]);
@@ -138,7 +138,7 @@ describe("mergeDeps", () => {
   });
 
   it("keeps null when both entries have no spec", () => {
-    const result = mergeDeps([
+    const result = mergePythonDeps([
       { name: "requests", versionSpec: null },
       { name: "requests", versionSpec: null },
     ]);
@@ -146,7 +146,7 @@ describe("mergeDeps", () => {
   });
 
   it("preserves package order (first appearance wins the slot)", () => {
-    const result = mergeDeps([
+    const result = mergePythonDeps([
       { name: "click", versionSpec: null },
       { name: "requests", versionSpec: null },
     ]);
@@ -776,5 +776,72 @@ describe("parseGithubGoDependencies", () => {
     it("is null for go.sum", async () => {
       assert.equal((await parseSingleFile("go.sum", GO_SUM)).note, null);
     });
+  });
+});
+
+describe("parseGithubDependencies — lock files and private packages", () => {
+  afterEach(() => {
+    delete globalThis.fetch;
+  });
+  const REF = { owner: "owner", repo: "repo", ref: "HEAD", subpath: "" };
+
+  /** Serves a repository made of the given files. */
+  const serve = (files) => {
+    const routes = {};
+    const list = (dir) => (routes[`${API}${dir ? `/${dir}` : ""}?ref=HEAD`] ??= []);
+    list("");
+    for (const [path, content] of Object.entries(files)) {
+      routes[`${API}/${path}?ref=HEAD`] = fileBody(content);
+      const parts = path.split("/");
+      parts.forEach((name, i) => {
+        const here = parts.slice(0, i + 1).join("/");
+        const folder = list(parts.slice(0, i).join("/"));
+        if (!folder.some((e) => e.path === here))
+          folder.push(entry(name, i === parts.length - 1 ? "file" : "dir", here));
+      });
+    }
+    globalThis.fetch = makeRouter(routes);
+  };
+  const uvLock = (members) =>
+    `version = 1\n[manifest]\nmembers = ["m-1", "m-9"]\n${members
+      .map((dir) => `[[package]]\nname = "m-${dir.length}"\nsource = { virtual = "${dir}" }\ndependencies = [{ name = "idna" }]\n`)
+      .join("")}[[package]]\nname = "idna"\nversion = "3.4"\nsource = { registry = "https://pypi.org/simple" }\n`;
+
+  it("uses a lock file instead of the other files it covers", async () => {
+    serve({
+      "uv.lock": uvLock([".", "libs/core"]),
+      "pyproject.toml": '[project]\ndependencies = ["not-read-1"]',
+      "libs/core/pyproject.toml": '[project]\ndependencies = ["not-read-2"]',
+      "other/requirements.txt": "flask",
+    });
+    const { deps, source } = await parseGithubDependencies(REF);
+    assert.deepEqual(deps, [
+      { name: "idna", version: "3.4", direct: true, dependencies: [] },
+      { name: "flask", versionSpec: null },
+    ]);
+    assert.equal(source, "uv.lock, other/requirements.txt");
+  });
+
+  it("reads the other files, with a note, when a lock file is damaged", async () => {
+    serve({ "uv.lock": "[[package]", "requirements.txt": "flask" });
+    const { deps, note } = await parseGithubDependencies(REF);
+    assert.deepEqual(deps, [{ name: "flask", versionSpec: null }]);
+    assert.match(note, /Could not read uv\.lock/);
+  });
+
+  it("fails when nothing could be read", async () => {
+    serve({ "uv.lock": "[[package]" });
+    await assert.rejects(parseGithubDependencies(REF), /Failed to parse uv\.lock: Invalid TOML/);
+  });
+
+  it("returns private packages apart from the others", async () => {
+    serve({
+      "pyproject.toml":
+        '[project]\ndependencies = ["corp-lib", "flask"]\n[tool.uv.sources]\ncorp-lib = { index = "corp" }\n[[tool.uv.index]]\nname = "corp"\nurl = "https://pypi.corp.invalid/simple"',
+    });
+    const { deps, privateCount, privatePkgs } = await parseGithubDependencies(REF);
+    assert.deepEqual(deps.map((d) => d.name), ["flask"]);
+    assert.equal(privateCount, 1);
+    assert.equal(privatePkgs[0].name, "corp-lib");
   });
 });

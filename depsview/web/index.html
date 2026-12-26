@@ -54,6 +54,7 @@
         "sameAs": "https://github.com/simbados/yoda.cc/tree/main/depsview",
         "featureList": [
           "npm lock files: package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock",
+          "Python lock files: uv.lock, poetry.lock, Pipfile.lock",
           "Python manifests: requirements.txt, pyproject.toml, setup.cfg, Pipfile",
           "Go modules: go.mod, go.sum",
           "Rust crates: Cargo.lock, Cargo.toml",
@@ -234,6 +235,7 @@
               </dd>
               <dt>Python</dt>
               <dd>
+                <code>uv.lock</code>, <code>poetry.lock</code>, <code>Pipfile.lock</code>,
                 <code>requirements.txt</code>, <code>pyproject.toml</code>, <code>setup.cfg</code>,
                 <code>Pipfile</code>
               </dd>
@@ -297,10 +299,9 @@ node depsview/src/main.js /path/to/project --deps-dev --json</code></pre>
               from. Paste the contents of both files together, or use the repository URL.
             </p>
             <p>
-              npm, Go and Rust packages from private registries are skipped, and the results say how
-              many. Python URL requirements (<code>pkg @ https://…</code>) are not
-              looked up; those in
-              <code>requirements.txt</code> that point outside PyPI are listed as non-standard sources.
+              Packages that a file marks as coming from a private registry are skipped, and the
+              results say how many. Python packages from Git, a folder or a URL outside PyPI are not
+              looked up, but listed as non-standard sources.
             </p>
             <p>
               deps.dev adds one label per package: <span class="score-bad">malicious</span> or

@@ -13,14 +13,15 @@
 import { listDirectory, fetchFileContent } from "./client.js";
 import { parsePackageJson } from "../npm/parserCore.js";
 import { NPM_LOCK_FILES, NPM_LOCK_FILENAMES, readLockGraph } from "../npm/lockRegistry.js";
+import { MANIFEST_OF_LOCK, PYTHON_FILENAMES, PYTHON_LOCK_FILENAMES } from "../python/filenames.js";
+import { readPythonFile, readPythonLock } from "../python/lockParser.js";
 import {
-  parseDependencyString,
-  parsePyprojectToml,
-  parseManifestJson,
-  parseSetupCfg,
-  parsePipfile,
+  guessSources,
+  settleSources,
+  readRequirements,
+  readRequirementsLines,
+  sourcesOf,
 } from "../python/parserCore.js";
-import { normalizePackageName } from "../python/pypiClient.js";
 import { isTestDirectory, isTestRequirementsFile } from "../python/testFilter.js";
 import {
   parseGoSum,
@@ -34,17 +35,9 @@ import { parseCargoLock, parseCargoToml } from "../rust/parserCore.js";
 import { partitionNpmPackages } from "../npm/registryFilter.js";
 import { partitionGoModules } from "../go/moduleFilter.js";
 import { partitionCargoPackages } from "../rust/crateFilter.js";
-import { parsePep508UrlRequirement } from "../python/parserCore.js";
 
 /** Recognised dependency filenames, checked case-sensitively against the repo listing. */
-const DEP_FILENAMES = new Set([
-  "pyproject.toml",
-  "manifest.json",
-  "requirements.txt",
-  "requirements_all.txt",
-  "setup.cfg",
-  "Pipfile",
-]);
+const DEP_FILENAMES = new Set(PYTHON_FILENAMES);
 
 /**
  * How many directory levels below the starting path to search.
@@ -77,9 +70,9 @@ function resolvePath(base, relative) {
  * Mirrors the synchronous parseRequirementsTxt in parser.js but uses async
  * GitHub fetches for included files instead of fs.readFileSync.
  *
- * Security: `visited` is a Set of repo-relative paths already parsed in this
- * include chain. Any path that has already been visited is silently skipped,
- * preventing infinite recursion from self-referencing or A→B→A circular includes.
+ * Security: `visited` is a Set of repo-relative paths already parsed for this file.
+ * Any path that has already been visited is silently skipped, which prevents infinite
+ * recursion from circular includes and files that multiply requests by repeating them.
  * Unlike the local filesystem variant there is no path-traversal risk because
  * all paths are sent to the GitHub Contents API which only serves files within
  * the repository; they cannot escape repo scope regardless of `..` segments.
@@ -89,10 +82,11 @@ function resolvePath(base, relative) {
  * @param {string} repo       - repository name
  * @param {string} baseDir    - directory of this file within the repo (empty = root)
  * @param {string} ref        - branch, tag, or commit SHA
- * @param {Set<string>} visited - repo-relative paths already parsed in this chain
+ * @param {Set<string>} visited - repo-relative paths already parsed; extended while reading
  * @param {boolean} includeTests - when false (default), skip -r includes whose
  *   filename contains a test-related keyword (e.g. requirements-test.txt)
- * @returns {Promise<{ deps: Array<{ name: string, versionSpec: string|null }>, dangerousDeps: Array<{ name: string, spec: string, reason: string }> }>}
+ * @returns {Promise<{ deps: Array<{ name: string, versionSpec: string|null }>, dangerousDeps: Array<{ name: string, spec: string, reason: string }>, sources: object[] }>}
+ *   `sources` are packages from elsewhere in files that are not listed
  */
 async function parseRequirementsTxtAsync(
   content,
@@ -105,31 +99,27 @@ async function parseRequirementsTxtAsync(
 ) {
   const deps = [];
   const dangerousDeps = [];
+  const sources = [];
 
-  for (let line of content.split("\n")) {
-    line = line.split("#")[0].trim();
-    while (line.endsWith("\\")) line = line.slice(0, -1).trim();
-    if (!line) continue;
-
-    if (/^(-r|--requirement)\s+/.test(line)) {
-      const includePath = line.replace(/^(-r|--requirement)\s+/, "").trim();
+  for (const { kind, value } of readRequirementsLines(content)) {
+    if (kind !== "requirement") {
+      const includePath = value;
 
       // Skip remote URL includes (e.g. `-r https://…`) — only repo-local paths can be fetched via GitHub
       if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(includePath)) continue;
 
-      // Skip test requirement includes unless the caller opted in
-      if (!includeTests) {
-        const basename = includePath.includes("/")
-          ? includePath.slice(includePath.lastIndexOf("/") + 1)
-          : includePath;
-        if (isTestRequirementsFile(basename)) continue;
-      }
+      // Constraints and test requirements are only read for the sources they name, unless the
+      // caller opted in to tests.
+      const isListed =
+        kind === "include" && (includeTests || !isTestRequirementsFile(includePath.split("/").at(-1)));
 
       const fullPath = resolvePath(baseDir, includePath);
       if (!fullPath) continue;
 
       // Security: skip already-visited paths (circular include guard)
-      if (visited.has(fullPath)) continue;
+      const visitKey = isListed ? fullPath : `sources of ${fullPath}`;
+      if (visited.has(visitKey) || visited.has(fullPath)) continue;
+      visited.add(visitKey);
 
       const includeDir = fullPath.includes("/") ? fullPath.slice(0, fullPath.lastIndexOf("/")) : "";
       let includeContent = null;
@@ -145,57 +135,24 @@ async function parseRequirementsTxtAsync(
           repo,
           includeDir,
           ref,
-          new Set([...visited, fullPath]),
+          visited,
           includeTests,
         );
-        deps.push(...sub.deps);
-        dangerousDeps.push(...sub.dangerousDeps);
+        if (isListed) {
+          deps.push(...sub.deps);
+          dangerousDeps.push(...sub.dangerousDeps);
+          sources.push(...sub.sources);
+        } else sources.push(...sourcesOf(sub));
       }
       continue;
     }
 
-    if (/^-/.test(line)) continue;
-
-    const dep = parseDependencyString(line);
-    if (dep) {
-      deps.push(dep);
-    } else {
-      const danger = parsePep508UrlRequirement(line);
-      if (danger) dangerousDeps.push(danger);
-    }
+    const entry = readRequirements([value]);
+    deps.push(...entry.deps);
+    dangerousDeps.push(...entry.dangerousDeps);
   }
 
-  return { deps, dangerousDeps };
-}
-
-/**
- * Merges dependency lists from multiple files into a single deduplicated array.
- * Packages are keyed by their normalised name (lowercase, [-_.] collapsed to -).
- * When the same package appears more than once its version constraints are combined
- * with a comma so they are treated as a joint constraint by resolveVersion.
- * The first occurrence's original name casing is preserved.
- * @param {Array<{ name: string, versionSpec: string|null }>} allDeps
- * @returns {Array<{ name: string, versionSpec: string|null }>}
- */
-function mergeDeps(allDeps) {
-  /** @type {Map<string, { name: string, versionSpec: string|null }>} */
-  const map = new Map();
-
-  for (const dep of allDeps) {
-    const key = normalizePackageName(dep.name);
-    if (!map.has(key)) {
-      map.set(key, { name: dep.name, versionSpec: dep.versionSpec });
-    } else {
-      const existing = map.get(key);
-      if (dep.versionSpec && existing.versionSpec) {
-        existing.versionSpec = `${existing.versionSpec},${dep.versionSpec}`;
-      } else if (dep.versionSpec) {
-        existing.versionSpec = dep.versionSpec;
-      }
-    }
-  }
-
-  return [...map.values()];
+  return { deps, dangerousDeps, sources };
 }
 
 /**
@@ -236,20 +193,37 @@ async function findDepFiles(owner, repo, ref, dirPath, depth, includeTests = fal
 }
 
 /**
+ * Picks the dependency files to read. A lock file replaces the other files in its folder,
+ * and a uv.lock also those in the workspace folders it covers.
+ * @param {Array<{ dirPath: string, depFiles: string[] }>} found
+ * @returns {Array<{ dirPath: string, lock: string|null, others: string[] }>}
+ */
+function pickPythonFiles(found) {
+  return found.map(({ dirPath, depFiles }) => ({
+    dirPath,
+    lock: PYTHON_LOCK_FILENAMES.find((name) => depFiles.includes(name)) ?? null,
+    others: depFiles.filter((name) => !PYTHON_LOCK_FILENAMES.includes(name)),
+  }));
+}
+
+/**
  * Parses all Python dependency files found within MAX_DEPTH levels of the given
  * directory in a GitHub repository and returns a merged, deduplicated dep list.
  *
  * Steps:
  *   1. Traverse the directory tree up to MAX_DEPTH levels looking for dep files.
- *   2. Fetch all discovered files in parallel.
- *   3. Parse each file using the appropriate parser.
+ *   2. Read the lock files. Folders they cover need no other file.
+ *   3. Read the files of all other folders.
  *   4. Merge all results, combining version constraints for duplicate packages.
+ *
+ * A damaged file is named in the note, unless nothing else could be read. When a download
+ * fails, everything fails, because the result would be incomplete.
  *
  * @param {{ owner: string, repo: string, ref: string, subpath: string }} githubRef
  * @param {{ includeTests?: boolean }} [options] - parsing options
  * @param {boolean} [options.includeTests=false] - when true, test directories and
  *   test requirement files are included in the scan
- * @returns {Promise<{ deps: Array<{ name: string, versionSpec: string|null }>, source: string }>}
+ * @returns {Promise<{ deps: object[], source: string, note: string|null, privateCount: number, privatePkgs: object[], dangerousDeps: object[] }>}
  * @throws {Error} when no dep files are found anywhere in the traversed tree
  */
 async function parseGithubDependencies({ owner, repo, ref, subpath }, options = {}) {
@@ -273,50 +247,88 @@ async function parseGithubDependencies({ owner, repo, ref, subpath }, options = 
     );
   }
 
-  // Fetch all dep files across all directories in parallel
-  const fetchJobs = found.flatMap(({ dirPath, depFiles }) =>
-    depFiles.map(async (name) => {
-      const filePath = dirPath ? `${dirPath}/${name}` : name;
-      const content = await fetchFileContent(owner, repo, filePath, ref);
-      return { name, filePath, dirPath, content };
-    }),
-  );
-  const fetched = await Promise.all(fetchJobs);
+  const failures = [];
+  /** Fetches and reads one file. Returns null when that fails. */
+  const readDepFile = async (dirPath, name, parse) => {
+    const filePath = resolvePath(dirPath, name);
+    const content = await fetchFileContent(owner, repo, filePath, ref);
+    if (content === null) {
+      failures.push({ filePath, err: new Error("GitHub returned no content") });
+      return null;
+    }
+    try {
+      return { filePath, ...(await parse(content, filePath)) };
+    } catch (err) {
+      failures.push({ filePath, err, sources: guessSources(content) });
+      return null;
+    }
+  };
 
-  // Parse each file and collect all deps
-  const allDepArrays = await Promise.all(
-    fetched
-      .filter(({ content }) => content !== null)
-      .map(async ({ name, filePath, dirPath, content }) => {
-        const baseDir = dirPath || "";
-        if (name === "pyproject.toml")
-          return { filePath, deps: parsePyprojectToml(content, includeTests), dangerousDeps: [] };
-        if (name === "manifest.json")
-          return { filePath, deps: parseManifestJson(content), dangerousDeps: [] };
-        if (name === "requirements.txt" || name === "requirements_all.txt") {
-          const { deps, dangerousDeps } = await parseRequirementsTxtAsync(
-            content,
-            owner,
-            repo,
-            baseDir,
-            ref,
-            new Set([filePath]),
-            includeTests,
-          );
-          return { filePath, deps, dangerousDeps };
-        }
-        if (name === "setup.cfg")
-          return { filePath, deps: parseSetupCfg(content), dangerousDeps: [] };
-        if (name === "Pipfile")
-          return { filePath, deps: parsePipfile(content, includeTests), dangerousDeps: [] };
-        return { filePath, deps: [], dangerousDeps: [] };
+  /** Reads one file that is not a lock file. */
+  const readManifest = (dirPath, name) =>
+    readDepFile(dirPath, name, (content, filePath) => {
+      if (!name.startsWith("requirements")) return readPythonFile(name, content, { includeTests });
+      const visited = new Set([filePath]);
+      return parseRequirementsTxtAsync(content, owner, repo, dirPath, ref, visited, includeTests);
+    });
+
+  const folders = pickPythonFiles(found);
+  const locks = await Promise.all(
+    folders
+      .filter(({ lock }) => lock)
+      .map(async ({ dirPath, lock, others }) => {
+        const manifestName = MANIFEST_OF_LOCK[lock];
+        const manifest = others.includes(manifestName)
+          ? await fetchFileContent(owner, repo, resolvePath(dirPath, manifestName), ref)
+          : null;
+        const result = await readDepFile(dirPath, lock, (content) =>
+          readPythonLock(lock, content, { includeTests, manifest }),
+        );
+        return result && { ...result, dirPath };
       }),
   );
+  const readLocks = locks.filter(Boolean);
+  const covered = new Set(
+    readLocks.flatMap(({ dirPath, coveredFolders = [] }) => [
+      dirPath,
+      ...coveredFolders.map((folder) => resolvePath(dirPath, folder)),
+    ]),
+  );
+  const manifests = await Promise.all(
+    folders
+      .filter(({ dirPath }) => !covered.has(dirPath))
+      .flatMap(({ dirPath, others }) => others.map((name) => readManifest(dirPath, name))),
+  );
 
+  const parts = [...readLocks, ...manifests.filter(Boolean)];
+  // Files next to a lock file are not listed, but can name sources for other folders.
+  const extra =
+    folders.length > 1
+      ? await Promise.all(
+          folders
+            .filter(({ dirPath }) => covered.has(dirPath))
+            .flatMap(({ dirPath, others }) => others.map((name) => readManifest(dirPath, name))),
+        )
+      : [];
+  const sources = [
+    ...extra.filter(Boolean).flatMap(sourcesOf),
+    ...failures.flatMap((failure) => failure.sources ?? []),
+  ];
+  if (parts.length === 0 && failures.length > 0) {
+    throw new Error(`Failed to parse ${failures[0].filePath}: ${failures[0].err.message}`);
+  }
+  const { deps, dangerousDeps, privatePkgs } = settleSources([...parts, { deps: [], sources }]);
+  const notes = [
+    failures.length > 0 && `Could not read ${failures.map((f) => f.filePath).join(", ")}.`,
+    ...parts.map(({ filePath, note }) => note && (parts.length > 1 ? `${filePath}: ${note}` : note)),
+  ].filter(Boolean);
   return {
-    deps: mergeDeps(allDepArrays.flatMap(({ deps }) => deps)),
-    dangerousDeps: allDepArrays.flatMap(({ dangerousDeps }) => dangerousDeps),
-    source: allDepArrays.map(({ filePath }) => filePath).join(", "),
+    deps,
+    note: notes.length > 0 ? notes.join(" ") : null,
+    privateCount: privatePkgs.length,
+    privatePkgs,
+    dangerousDeps,
+    source: parts.map(({ filePath }) => filePath).join(", "),
   };
 }
 
@@ -553,5 +565,4 @@ export {
   parseGithubGoDependencies,
   parseGithubRustDependencies,
   resolvePath,
-  mergeDeps,
 };

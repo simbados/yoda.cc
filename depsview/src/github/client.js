@@ -216,7 +216,15 @@ async function fetchFileContent(owner, repo, filePath, ref) {
   }
 
   const data = await response.json();
-  if (!data.content || data.encoding !== "base64") {
+  // GitHub leaves the content of files over 1 MB out. The raw format has it.
+  if (data.encoding === "none") {
+    const raw = await fetch(url, {
+      headers: { ...buildHeaders(), Accept: "application/vnd.github.raw+json" },
+    });
+    if (!raw.ok) throw new Error(`GitHub API returned HTTP ${raw.status} for ${url}`);
+    return raw.text();
+  }
+  if (typeof data.content !== "string" || data.encoding !== "base64") {
     debugLog(`GitHub: unexpected response shape for ${url} (encoding=${data.encoding})`);
     return null;
   }

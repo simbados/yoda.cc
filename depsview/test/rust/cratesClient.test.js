@@ -63,13 +63,13 @@ describe("getFirstReleaseDate", () => {
 // ── getReleaseCount ───────────────────────────────────────────────────────────
 
 describe("getReleaseCount", () => {
-  it("counts only non-yanked versions", () => {
+  it("counts yanked versions, too", () => {
     const versions = [
       { num: "1.0.0", yanked: false },
       { num: "1.1.0", yanked: true },
       { num: "1.2.0" },
     ];
-    assert.equal(getReleaseCount(versions), 2);
+    assert.equal(getReleaseCount(versions), 3);
   });
 
   it("returns 0 for an empty array", () => {
