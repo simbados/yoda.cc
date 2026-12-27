@@ -1,12 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import {
-  parseBrewInput,
-  formatDaysAgo,
-  getBrewExample,
-  safeFormulaLink,
-  importLocal,
-} from "../web/app.js";
+import { getBrewExample, importLocal } from "../web/app.js";
+import { parseBrewInput, formatDaysAgo, safeFormulaLink } from "../web/analysis.js";
 
 describe("parseBrewInput", () => {
   describe("comma-separated input", () => {

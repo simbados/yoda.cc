@@ -102,7 +102,8 @@ src/
     dependencyPaths.js      Dependency graph shape and shortest paths ("why is this here?") — browser-safe
 
 web/
-  app.js                    Browser entry point — GitHub, package search, and paste modes
+  app.js                    Minimal browser boot shell — tabs, saved options, examples, file drop/pick (zero static imports)
+  analysis.js               Lazy-loaded browser engine — GitHub/package/paste analysis and table/path rendering
   index.html                Page markup (form, ecosystem picker, results containers)
   src → symlink to ../src   Shared source used by both CLI and web
   404.html                  Not-found page; without it Pages answers unknown paths with the home page
