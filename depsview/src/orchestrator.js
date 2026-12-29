@@ -81,7 +81,7 @@ async function readDirectRustNamesFromGithub({ owner, repo, ref, subpath }) {
  * @param {object} ctx - { isGithub, githubRef, absolutePath }, or { isPackage, packageDep }
  *   for a package search
  * @param {boolean} includeTests
- * @returns {Promise<object>} see "Parser contract" in CLAUDE.md
+ * @returns {Promise<object>} see parsePastedDependencies in pastedDepsParser.js
  */
 async function parseSection(ecosystem, ctx, includeTests) {
   if (ctx.isPackage) {

@@ -1,7 +1,9 @@
 /**
  * Central registry of npm lock file descriptors.
  *
- * CLAUDE.md lists the steps for supporting a new lock file.
+ * A new lock file format needs a parser, a graph reader in lockGraph.js, an entry in
+ * NPM_LOCK_FILES, its filename in NPM_LOCK_FILENAMES (ecosystems.js) and detection in
+ * detectNpmFormat (pastedDepsParser.js).
  *
  * This module is intentionally free of Node.js imports so it can run in the
  * browser (web UI).

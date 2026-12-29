@@ -239,10 +239,6 @@ Because of this exposure risk, Yarn Berry lockfiles trigger a confirmation promp
 
 Neither format flags packages as dev-only in the lockfile, so `--include-tests` has no effect on `yarn.lock` parsing.
 
-### Adding a new lock file format
-
-See [`CLAUDE.md`](CLAUDE.md#how-to-add-a-new-npm-lock-file-format).
-
 ### package.json fallback
 
 When no lock file is found, depsview reads `package.json` and recursively resolves all transitive dependencies from the npm registry, following each package's `dependencies` field.

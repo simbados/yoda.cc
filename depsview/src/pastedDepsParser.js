@@ -306,8 +306,16 @@ function parsePastedPython(content, format, includeTests) {
  * @param {string} content
  * @param {'npm'|'python'|'go'|'rust'} ecosystem
  * @param {{ includeTests?: boolean }} [options]
- * @returns {Promise<object>} see "Parser contract" in CLAUDE.md; `source` is the plain
- *   filename, because callers recognise lock files by it
+ * @returns {Promise<object>} the shape all file readers share (CLI, GitHub, paste):
+ *   { deps, source, note, warning, privateCount, privatePkgs, dangerousDeps, graph }
+ *   - deps: public packages only. Lock files and go.mod give { name, version }, other
+ *     manifests { name, versionSpec }.
+ *   - source: the plain filename, because callers recognise lock files by it (several
+ *     Python files are joined with ", ")
+ *   - note: information for the user; warning: must be confirmed before any lookup
+ *   - privatePkgs: packages that must never be looked up
+ *   - graph: links between packages (util/dependencyPaths.js), or null if unreadable
+ *   Fields that do not apply to an ecosystem may be missing.
  * @throws {Error} when the text matches no known format of the ecosystem
  */
 export async function parsePastedDependencies(content, ecosystem, options = {}) {

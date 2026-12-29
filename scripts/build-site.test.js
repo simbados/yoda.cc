@@ -243,7 +243,7 @@ describe("buildSite", () => {
       assert.deepEqual([...indexHtml.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map((m) => m[1]), [`v/js-${jsHash}/app.js`]);
 
       for (const rel of files.filter((f) => f.endsWith(".js"))) execFileSync(process.execPath, ["--check", path.join(outDir, rel)]);
-      for (const f of ["package.json", "README.md", "CLAUDE.md", `v/js-${jsHash}/src/main.js`, `v/js-${jsHash}/src/orchestrator.js`, `v/js-${jsHash}/src/npm/parser.js`]) {
+      for (const f of ["package.json", "README.md", `v/js-${jsHash}/src/main.js`, `v/js-${jsHash}/src/orchestrator.js`, `v/js-${jsHash}/src/npm/parser.js`]) {
         assert.ok(!files.includes(f));
       }
     });
