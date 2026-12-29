@@ -6,4 +6,5 @@
 - New hosts fetched by the web app go in `connect-src` in its `web/_headers`.
 - Done means: tests pass, security checked, README updated.
 - Merge your own PR once tests and cross-review pass, don't wait for the user.
-  Leave PRs that change `.sbx-kits`, workflows or login to the user.
+  Leave PRs to the user that change `.sbx-kits`, workflows, login, `AGENTS.md`, `CLAUDE.md`,
+  git hooks, or scripts and tools that run on the Mac.
