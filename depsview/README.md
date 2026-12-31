@@ -120,7 +120,7 @@ Behaviour per surface:
 
 Errors are isolated per section — if `go.mod` is malformed but `package.json` is fine, only the Go section reports the error and npm still resolves.
 
-With `--deps-dev`, one batched `POST` to deps.dev covers every ecosystem (up to 5000 packages per request).
+With `--deps-dev`, the packages of all ecosystems are checked together, in small batches sent at the same time.
 
 ## Flags
 
@@ -137,6 +137,7 @@ With `--deps-dev`, one batched `POST` to deps.dev covers every ecosystem (up to 
 | `--deps-dev`                     | Opt in to deps.dev security signals — adds the deps.dev column and a red banner for malicious / pulled packages. No key needed; sends package names and versions to `api.deps.dev`. See [deps.dev security signals](#depsdev-security-signals).                                                           |
 | `--report[=<file>]`              | Write a self-contained HTML report (default: `depsview-report.html`)                                                                                                                                                                                                                                      |
 | `--yes` / `-y`                   | Continue without asking when depsview warns that private package names may be sent to a public registry                                                                                                                                                                                                   |
+| `--no-cache`                     | Ask the registries for everything again instead of reusing answers of earlier runs (see [Speed and cache](#speed-and-cache))                                                                                                                                                                              |
 | `--debug`                        | Print API errors and warnings to stderr                                                                                                                                                                                                                                                                   |
 
 ## npm support
@@ -253,7 +254,7 @@ Peer and optional dependencies are not followed.
 
 ### Download counts
 
-A **"Downloads/mo"** column is shown for npm packages (npm, pnpm, bun, and yarn projects all use the same resolver). The figure is the last-month download count from the [npm downloads API](https://github.com/npm/registry/blob/main/docs/download-counts.md) (`api.npmjs.org`). It is displayed **always** — no flag is required. Unlike Python's `--download-stats` opt-in, the fetch is cheap: unscoped packages are batched through the bulk endpoint (up to 128 names per request), so an entire tree resolves in a handful of extra calls.
+A **"Downloads/mo"** column is shown for npm packages (npm, pnpm, bun, and yarn projects all use the same resolver). The figure is the last-month download count from the [npm downloads API](https://github.com/npm/registry/blob/main/docs/download-counts.md) (`api.npmjs.org`). It is displayed **always** — no flag is required. Unlike Python's `--download-stats` opt-in, the fetch is cheap: unscoped packages are batched through the bulk endpoint (up to 128 names per request), so an entire tree resolves in a handful of extra calls. When npm limits requests, depsview does not wait long for the counts: they stay empty, with a note in the progress log. `--json` has no progress log; there, a missing count is `null`.
 
 **Scoped packages (`@scope/name`) show `—`, not a count.** npm's bulk endpoint rejects scoped names (`scoped packages are not currently supported in bulk lookups`) and there is no bulk alternative, so counting them would mean one request per package — which rate-limits (429) on large trees. Since a scoped package's individual figure (e.g. `@types/*`, platform binaries like `@esbuild/*`) is rarely a meaningful signal, they are deliberately left blank. Packages that fail to resolve also show `—`. `api.npmjs.org` emits CORS headers, so the web UI fetches the counts directly with no proxy.
 
@@ -382,19 +383,15 @@ The resolver aims for the same list as the `Cargo.lock` that Cargo would write:
 
 Not taken into account: the minimum Rust version (`rust-version`), `[patch]` and `[replace]`, conflicts between crates that link the same native library, and requirements that contradict each other. Where Cargo steps back to older versions of other crates to resolve such a contradiction, depsview lists both versions and warns in the progress log, as it does for requested features that don't exist. Entries of `[workspace.dependencies]` are always listed, even when no crate in the workspace uses them. When a crate can't be loaded, its row shows an error, because the crates it needs are then missing.
 
-crates.io limits how fast one address may send requests, and projects with several hundred crates can reach that limit. depsview then keeps trying for about two minutes and says so in the progress log. Crates whose release data still can't be loaded are listed with their version and an error.
+When crates.io or its index does not answer, depsview keeps trying for about two minutes and says so in the progress log. Crates that still can't be loaded are listed with an error. Download counts are not worth that wait: after a short second try they are left empty (`null` with `--json`), with a note in the progress log.
 
 Version requirements follow Cargo's SemVer rules — a bare `"1.2.3"` is a **caret** requirement (`^1.2.3`), comma-separated comparators are AND-joined, and `~`, `*`, and wildcard forms are supported.
 
 ### Metadata
 
-For each crate, depsview queries the [crates.io JSON API](https://crates.io/data-access):
+Versions, release dates, features and dependencies come from [Cargo's index](https://doc.rust-lang.org/cargo/reference/registry-index.html): the CLI reads `index.crates.io`, and the web page reads the [official copy on GitHub](https://github.com/rust-lang/crates.io-index), because `index.crates.io` does not allow requests from web pages.
 
-- `/api/v1/crates/{name}` for the crate's version list, release dates, total release count, and recent download count
-
-Versions, features and dependencies (package search and `Cargo.toml` only) come from [Cargo's index](https://doc.rust-lang.org/cargo/reference/registry-index.html): the CLI reads `index.crates.io`, and the web page reads the [official copy on GitHub](https://github.com/rust-lang/crates.io-index), because `index.crates.io` does not allow requests from web pages.
-
-The "First Release" column is reported for Rust crates. A **"Downloads (90d)"** column is shown for Rust crates from crates.io's `recent_downloads` field (downloads over the last 90 days, not a calendar month). It is displayed **always** — no flag is required, because the count comes free with the crate record already fetched above and needs no extra request (unlike Python, where `--download-stats` gates an opt-in pypistats call).
+The "First Release" column is reported for Rust crates. A **"Downloads (90d)"** column is shown for Rust crates from crates.io's `recent_downloads` field (downloads over the last 90 days, not a calendar month). It is displayed **always** — no flag is required, because one request to the [crates.io JSON API](https://crates.io/data-access) returns the counts of up to 50 crates (unlike Python, where `--download-stats` gates an opt-in pypistats call).
 
 ### Non-registry and private crates
 
@@ -594,7 +591,7 @@ The web UI supports the same GitHub URL formats as the CLI. It links each packag
 
 **npm download counts** — the npm "Downloads/mo" column appears automatically with no checkbox. `api.npmjs.org` emits CORS headers, so the browser fetches the counts directly (bulk lookups for unscoped packages; scoped packages show `—` since npm's bulk endpoint does not support them); no opt-in is needed.
 
-**Rust download counts** — the Rust "Downloads (90d)" column appears automatically with no checkbox. crates.io emits CORS headers and the count arrives with the crate record depsview already fetches, so no opt-in is needed.
+**Rust download counts** — the Rust "Downloads (90d)" column appears automatically with no checkbox. crates.io emits CORS headers and answers many crates in one request, so no opt-in is needed.
 
 ### Ecosystem filter
 
@@ -638,6 +635,16 @@ Below the input box, example buttons (`express`, `minimist@0.0.8 (with deps.dev)
 ### Security headers
 
 `web/_headers` sets a deny-by-default Content-Security-Policy with Trusted Types, cross-origin isolation and a Permissions-Policy that turns off every browser feature the page does not use. Because of Trusted Types, code loaded by the web UI must not assign strings to `innerHTML` or similar; use `textContent` and DOM methods. Unknown addresses return `404.html` with status 404, and `/.well-known/security.txt` says how to report a vulnerability. Renew its `Expires` date before 1 December 2027.
+
+## Speed and cache
+
+The CLI keeps public registry answers in `~/.cache/depsview` (or `$XDG_CACHE_HOME/depsview`), so scanning the same packages again needs few or no requests. Answers are reused for ten minutes, or longer when the registry allows it, and then checked with the registry again. A version published in the last 15 minutes or so can therefore be missing: pass `--no-cache` to ask for everything again.
+
+- What can never change, such as the date of a Go module version, is kept for 30 days. Download counts from npm and crates.io are kept for six hours, and Go version lists for one hour.
+- Failed lookups, packages that were not found, deps.dev findings and answers from GitHub are never kept.
+- Only your user can read the files. They are deleted after 30 days without an update, and deleting the folder is always safe.
+
+The web page does not use this cache.
 
 ## Debug mode
 

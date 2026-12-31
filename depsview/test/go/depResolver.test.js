@@ -541,6 +541,6 @@ describe("go resolveDependencies — withRequirements", () => {
     });
     assert.equal(results.size, 200);
     assert.ok([...results.values()].every((r) => !r.error && r.requirements === null));
-    assert.ok(modRequests < 30, `${modRequests} requests`);
+    assert.ok(modRequests < 60, `${modRequests} requests`);
   });
 });

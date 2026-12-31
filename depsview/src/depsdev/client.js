@@ -11,11 +11,21 @@
 import { PURL_TYPE } from "../ecosystems.js";
 import { fetchWithRetry } from "../util/http.js";
 import { scoreKey } from "../util/scoreKey.js";
+import { Semaphore } from "../util/semaphore.js";
 
 const DEPS_DEV_FINDINGS_URL = "https://api.deps.dev/v3alpha/findingsbatch";
 
-/** Hard API limit: more than 5000 requests in one batch returns HTTP 400. */
-const MAX_BATCH_SIZE = 5000;
+/**
+ * Packages per request. The API allows 5000, but works through them one after another:
+ * 269 packages took 3.4 seconds in one request and 0.24 seconds in requests of 10.
+ */
+const BATCH_SIZE = 10;
+
+/** Requests at the same time. */
+const CONCURRENCY = 32;
+
+/** Failed requests in a row after which the rest is not asked any more. */
+const MAX_FAILURES_IN_A_ROW = 3;
 
 /** Safety cap on followed `nextPageToken`s per batch so a misbehaving API cannot loop forever. */
 const MAX_PAGES_PER_BATCH = 50;
@@ -175,7 +185,7 @@ function parseFindingsResponse(entry) {
 
 /**
  * Builds deps.dev `versionKey` requests for a mixed-ecosystem package list, split into
- * chunks of at most MAX_BATCH_SIZE. Packages with an unsupported ecosystem or a missing
+ * chunks of at most BATCH_SIZE. Packages with an unsupported ecosystem or a missing
  * version are skipped (the API only accepts exact versions), and duplicates
  * (same ecosystem + case-insensitive name + version) are sent once.
  *
@@ -185,10 +195,10 @@ function parseFindingsResponse(entry) {
  *   → [[{ versionKey: { system: "NPM", name: "express", version: "4.17.1" } }]]
  *
  * @param {Array<{ name: string, version: string, ecosystem: 'npm'|'pypi'|'golang'|'cargo' }>} packages
- * @param {number} [chunkSize=MAX_BATCH_SIZE]
+ * @param {number} [chunkSize=BATCH_SIZE]
  * @returns {Array<Array<{ versionKey: { system: string, name: string, version: string } }>>}
  */
-function buildFindingsRequests(packages, chunkSize = MAX_BATCH_SIZE) {
+function buildFindingsRequests(packages, chunkSize = BATCH_SIZE) {
   const seen = new Set();
   const requests = [];
   for (const { name, version, ecosystem } of packages) {
@@ -240,7 +250,7 @@ async function fetchBatch(requests, opts) {
 
 /**
  * Fetches deps.dev findings for a mixed batch of packages from every ecosystem.
- * One POST per 5000 packages (normally exactly one), plus any pagination pages.
+ * One POST per BATCH_SIZE packages, several at the same time, plus any pagination pages.
  *
  * Any failure (network, HTTP error, malformed body) yields an empty or partial Map
  * so callers can treat findings as optional enrichment without breaking the main flow.
@@ -268,12 +278,27 @@ async function fetchDepsDevFindings(packages, opts = {}) {
       maxPages: opts.maxPages ?? MAX_PAGES_PER_BATCH,
       retryBaseMs: opts.retryBaseMs,
     };
-    for (const chunk of buildFindingsRequests(packages)) {
-      const responses = await fetchBatch(chunk, fetchOpts);
-      for (const entry of responses) {
-        const parsed = parseFindingsResponse(entry);
-        if (parsed && !result.has(parsed.key)) result.set(parsed.key, parsed.record);
-      }
+    const semaphore = new Semaphore(CONCURRENCY);
+    let failuresInARow = 0;
+    const answers = await Promise.all(
+      buildFindingsRequests(packages).map(async (chunk) => {
+        await semaphore.acquire();
+        try {
+          // Every failure was retried for a while already, so waiting again would not help.
+          if (failuresInARow >= MAX_FAILURES_IN_A_ROW) return [];
+          const responses = await fetchBatch(chunk, fetchOpts);
+          failuresInARow = responses.length > 0 ? 0 : failuresInARow + 1;
+          return responses;
+        } catch {
+          return []; // One failed batch must not discard the others.
+        } finally {
+          semaphore.release();
+        }
+      }),
+    );
+    for (const entry of answers.flat()) {
+      const parsed = parseFindingsResponse(entry);
+      if (parsed && !result.has(parsed.key)) result.set(parsed.key, parsed.record);
     }
   } catch {
     // fall through with whatever was collected so far
@@ -302,5 +327,5 @@ export {
   parseFindingsResponse,
   sanitizeFinding,
   cleanText,
-  MAX_BATCH_SIZE,
+  BATCH_SIZE,
 };

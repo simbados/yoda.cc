@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { listDirectory, fetchFileContent, setGithubToken } from "../../src/github/client.js";
+import { listDirectory, rememberListings, fetchFileContent, setGithubToken } from "../../src/github/client.js";
 
 /**
  * Builds a minimal Response-shaped object for use as a mocked fetch return value.
@@ -32,6 +32,24 @@ describe("listDirectory", () => {
     delete globalThis.fetch;
     delete process.env.GITHUB_TOKEN;
     setGithubToken(null);
+  });
+
+  it("requests a listing once per place when listings are remembered", async () => {
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(url);
+      return mockResponse(200, []);
+    };
+    rememberListings(true);
+    try {
+      await Promise.all(["", "", "a"].map((dir) => listDirectory("o", "r", dir, "main")));
+      await listDirectory("o", "r", "a", "dev");
+      assert.equal(urls.length, 3);
+    } finally {
+      rememberListings(false);
+    }
+    await listDirectory("o", "r", "", "main");
+    assert.equal(urls.length, 4);
   });
 
   it("returns the entry array on a 200 response", async () => {

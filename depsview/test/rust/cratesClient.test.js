@@ -1,173 +1,84 @@
 import { describe, it, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 
+import { setResponseStore } from "../../src/util/http.js";
 import {
-  fetchCrateInfo,
   fetchCrateIndex,
+  fetchCrateSpelling,
+  fetchRecentDownloads,
   getReleaseDate,
   getFirstReleaseDate,
   getReleaseCount,
-  getRecentDownloads,
 } from "../../src/rust/cratesClient.js";
 
-// ── getReleaseDate ────────────────────────────────────────────────────────────
+describe("release dates from the index", () => {
+  const dates = { "1.1.0": "2021-03-15", "1.0.0": "2019-06-01", "1.2.0": null };
 
-describe("getReleaseDate", () => {
-  const versions = [
-    { num: "1.0.0", created_at: "2020-01-05T10:00:00Z" },
-    { num: "1.1.0", created_at: "2021-03-15T12:00:00Z" },
-  ];
-
-  it("returns the YYYY-MM-DD date for a matching version", () => {
-    assert.equal(getReleaseDate(versions, "1.1.0"), "2021-03-15");
+  it("gives the date of one version, or unknown", () => {
+    assert.equal(getReleaseDate(dates, "1.1.0"), "2021-03-15");
+    for (const version of ["1.2.0", "9.9.9", "constructor"]) {
+      assert.equal(getReleaseDate(dates, version), "unknown");
+    }
   });
 
-  it("returns unknown when the version is not present", () => {
-    assert.equal(getReleaseDate(versions, "9.9.9"), "unknown");
+  it("finds the first release regardless of the order", () => {
+    assert.equal(getFirstReleaseDate(dates), "2019-06-01");
+    assert.equal(getFirstReleaseDate({ "1.0.0": null }), "unknown");
+    assert.equal(getFirstReleaseDate({}), "unknown");
   });
 
-  it("returns unknown when created_at is missing", () => {
-    assert.equal(getReleaseDate([{ num: "1.0.0" }], "1.0.0"), "unknown");
-  });
-
-  it("returns unknown when versions is not an array", () => {
-    assert.equal(getReleaseDate(null, "1.0.0"), "unknown");
+  it("counts all versions", () => {
+    assert.equal(getReleaseCount(dates), 3);
   });
 });
 
-// ── getFirstReleaseDate ───────────────────────────────────────────────────────
-
-describe("getFirstReleaseDate", () => {
-  it("returns the earliest created_at regardless of array order", () => {
-    const versions = [
-      { created_at: "2021-03-15T12:00:00Z" },
-      { created_at: "2019-06-01T00:00:00Z" },
-      { created_at: "2020-01-05T10:00:00Z" },
-    ];
-    assert.equal(getFirstReleaseDate(versions), "2019-06-01");
-  });
-
-  it("returns unknown for an empty array", () => {
-    assert.equal(getFirstReleaseDate([]), "unknown");
-  });
-
-  it("returns unknown when no entry has a created_at", () => {
-    assert.equal(getFirstReleaseDate([{ num: "1.0.0" }]), "unknown");
-  });
-
-  it("returns unknown when versions is not an array", () => {
-    assert.equal(getFirstReleaseDate(undefined), "unknown");
-  });
-});
-
-// ── getReleaseCount ───────────────────────────────────────────────────────────
-
-describe("getReleaseCount", () => {
-  it("counts yanked versions, too", () => {
-    const versions = [
-      { num: "1.0.0", yanked: false },
-      { num: "1.1.0", yanked: true },
-      { num: "1.2.0" },
-    ];
-    assert.equal(getReleaseCount(versions), 3);
-  });
-
-  it("returns 0 for an empty array", () => {
-    assert.equal(getReleaseCount([]), 0);
-  });
-
-  it("returns 0 when versions is not an array", () => {
-    assert.equal(getReleaseCount(null), 0);
-  });
-});
-
-// ── getRecentDownloads ────────────────────────────────────────────────────────
-
-describe("getRecentDownloads", () => {
-  it("returns the recent_downloads count as-is for a non-negative integer", () => {
-    assert.equal(getRecentDownloads({ recent_downloads: 233815725 }), 233815725);
-  });
-
-  it("returns null when recent_downloads is missing", () => {
-    assert.equal(getRecentDownloads({}), null);
-  });
-
-  it("returns null when recent_downloads is null", () => {
-    assert.equal(getRecentDownloads({ recent_downloads: null }), null);
-  });
-
-  it("returns null when recent_downloads is negative", () => {
-    assert.equal(getRecentDownloads({ recent_downloads: -5 }), null);
-  });
-
-  it("floors a floating-point recent_downloads value", () => {
-    assert.equal(getRecentDownloads({ recent_downloads: 12.9 }), 12);
-  });
-
-  it("returns null when crate is null", () => {
-    assert.equal(getRecentDownloads(null), null);
-  });
-
-  it("returns null when crate is a non-object", () => {
-    assert.equal(getRecentDownloads("serde"), null);
-    assert.equal(getRecentDownloads(42), null);
-    assert.equal(getRecentDownloads(undefined), null);
-  });
-
-  it("returns null when recent_downloads is NaN", () => {
-    assert.equal(getRecentDownloads({ recent_downloads: NaN }), null);
-  });
-
-  it("returns null when recent_downloads is Infinity", () => {
-    assert.equal(getRecentDownloads({ recent_downloads: Infinity }), null);
-  });
-
-  it("returns 0 when recent_downloads is exactly 0", () => {
-    assert.equal(getRecentDownloads({ recent_downloads: 0 }), 0);
-  });
-});
-
-// ── fetchCrateInfo — crate-name validation ────────────────────────────────────
-
-describe("fetchCrateInfo", () => {
-  let origFetch;
-  beforeEach(() => {
-    origFetch = globalThis.fetch;
-  });
+describe("fetchRecentDownloads", () => {
+  const origFetch = globalThis.fetch;
   afterEach(() => {
     globalThis.fetch = origFetch;
   });
 
-  it("returns null without fetching for a name with illegal characters", async () => {
-    let fetched = false;
-    globalThis.fetch = async () => {
-      fetched = true;
-      return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({}) };
+  it("asks for all crates in one request and keeps only valid counts", async () => {
+    const urls = [];
+    const counts = { a: 233815725, b: 12.9, c: 0, d: -5, e: null, f: "7" };
+    globalThis.fetch = async (url) => {
+      urls.push(String(url));
+      const crates = Object.entries(counts).map(([name, recent_downloads]) => ({
+        name,
+        recent_downloads,
+      }));
+      return { status: 200, ok: true, json: async () => ({ crates }) };
     };
-    const result = await fetchCrateInfo("bad/name");
-    assert.equal(result, null);
-    assert.equal(fetched, false);
+    const found = await fetchRecentDownloads(["a", "b", "c", "d", "e", "f", "gone", "x&y=1"]);
+    assert.deepEqual(Object.fromEntries(found), {
+      a: 233815725,
+      b: 12,
+      c: 0,
+      d: null,
+      e: null,
+      f: null,
+    });
+    assert.deepEqual(urls, [
+      "https://crates.io/api/v1/crates?ids[]=a&ids[]=b&ids[]=c&ids[]=d&ids[]=e&ids[]=f&ids[]=gone&per_page=100",
+    ]);
   });
 
-  it("returns null without fetching for a name with a slash or dot", async () => {
-    let fetched = false;
-    globalThis.fetch = async () => {
-      fetched = true;
-      return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({}) };
-    };
-    assert.equal(await fetchCrateInfo("foo.bar"), null);
-    assert.equal(await fetchCrateInfo("../etc/passwd"), null);
-    assert.equal(fetched, false);
+  it("keeps the counts from the cache when the request for others fails", async () => {
+    globalThis.fetch = async () => ({ status: 500, ok: false });
+    setResponseStore({
+      read: (url) => (url.includes("=a&") ? { freshUntil: Infinity, value: 7 } : null),
+      write: () => {},
+    });
+    try {
+      assert.deepEqual([...(await fetchRecentDownloads(["a", "b"]))], [["a", 7]]);
+    } finally {
+      setResponseStore(null);
+    }
   });
 
-  it("returns null for an empty crate name", async () => {
-    let fetched = false;
-    globalThis.fetch = async () => {
-      fetched = true;
-      return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({}) };
-    };
-    assert.equal(await fetchCrateInfo(""), null);
-    assert.equal(fetched, false);
+  it("sends nothing when no name is valid", async () => {
+    globalThis.fetch = async () => assert.fail("no request expected");
+    assert.equal((await fetchRecentDownloads(["../a", ""])).size, 0);
   });
 });
 
@@ -197,6 +108,7 @@ describe("fetchCrateIndex", () => {
       {
         name: "a",
         vers: "1.0.0",
+        pubtime: "2020-01-05T10:00:00Z",
         features: { default: ["std", null], bad: "std" },
         features2: { tls: ["dep:proto"] },
         deps: [
@@ -233,6 +145,7 @@ describe("fetchCrateIndex", () => {
           ],
         },
       ],
+      dates: { "1.0.0": "2020-01-05" },
     });
   });
 
@@ -242,8 +155,10 @@ describe("fetchCrateIndex", () => {
       { name: "a", vers: "1.1.0", deps: [], yanked: true },
       { name: "a", vers: "1.2.0", deps: [], v: 3 },
     ]);
-    const { releases } = await fetchCrateIndex("a");
+    const { releases, dates } = await fetchCrateIndex("a");
     assert.deepEqual(releases.map((r) => r.version), ["1.0.0"]);
+    // They were published all the same.
+    assert.deepEqual(Object.keys(dates), ["1.0.0", "1.1.0", "1.2.0"]);
   });
 
   it("builds the index path from the length of the name", async () => {
@@ -323,12 +238,28 @@ describe("crates.io rate limit", () => {
     const liftedAt = Date.now() + 70_000;
     globalThis.fetch = async () => {
       if (Date.now() < liftedAt) throw new TypeError("Failed to fetch");
-      return { status: 200, ok: true, json: async () => ({ crate: { name: "a" }, versions: [] }) };
+      return { status: 200, ok: true, json: async () => ({ crate: { name: "a" } }) };
     };
     const waits = [];
-    const { value } = await runClock(fetchCrateInfo("a", { onRetry: (ms) => waits.push(ms) }));
-    assert.equal(value.crate.name, "a");
+    const { value } = await runClock(fetchCrateSpelling("a", { onRetry: (ms) => waits.push(ms) }));
+    assert.equal(value, "a");
     assert.deepEqual(waits.slice(0, 4), [1000, 2000, 4000, 8000]);
+  });
+
+  it("does not wait long for download counts", async () => {
+    let attempts = 0;
+    globalThis.fetch = async () => {
+      attempts++;
+      return { status: 429, ok: false, headers: { get: () => "3600" } };
+    };
+    const startedAt = Date.now();
+    const failures = [];
+    const onFailure = (err) => failures.push(err.message);
+    const { value } = await runClock(fetchRecentDownloads(["a"], { onFailure }));
+    assert.equal(value.size, 0);
+    assert.equal(failures.length, 1);
+    assert.equal(attempts, 2);
+    assert.ok(Date.now() - startedAt < 10_000);
   });
 
   it("stays patient while other requests get through", async () => {
@@ -339,12 +270,35 @@ describe("crates.io rate limit", () => {
       if (name !== "c") throw new TypeError("Failed to fetch");
       return { status: 404, ok: false };
     };
-    const starved = fetchCrateInfo("a");
-    setTimeout(() => fetchCrateInfo("c"), 60_000);
+    const starved = fetchCrateSpelling("a");
+    setTimeout(() => fetchCrateSpelling("c"), 60_000);
     await runClock(starved);
-    await runClock(fetchCrateInfo("b"));
+    await runClock(fetchCrateSpelling("b"));
     assert.deepEqual(attempts, { a: 8, b: 8, c: 1 });
     mock.timers.tick(120_000);
+  });
+
+  it("does not take an answer from the cache for a sign that the index can be reached", async () => {
+    let attempts = 0;
+    globalThis.fetch = async () => {
+      attempts++;
+      throw new TypeError("Failed to fetch");
+    };
+    const value = { name: "kept", releases: [], dates: {} };
+    setResponseStore({
+      read: (url) => (url.endsWith("/kept") ? { freshUntil: Infinity, value } : null),
+      write: () => {},
+    });
+    try {
+      const failing = fetchCrateIndex("aaaa");
+      setTimeout(() => fetchCrateIndex("kept"), 60_000);
+      await runClock(failing);
+      assert.equal(attempts, 8);
+      await runClock(fetchCrateIndex("bbbb"));
+      assert.equal(attempts, 9);
+    } finally {
+      setResponseStore(null);
+    }
   });
 
   it("stops retrying later requests once crates.io stays unreachable", async () => {
@@ -353,9 +307,9 @@ describe("crates.io rate limit", () => {
       attempts++;
       throw new TypeError("Failed to fetch");
     };
-    assert.equal((await runClock(fetchCrateInfo("a"))).status, "rejected");
+    assert.equal((await runClock(fetchCrateSpelling("a"))).status, "rejected");
     assert.equal(attempts, 8);
-    assert.equal((await runClock(fetchCrateInfo("b"))).status, "rejected");
+    assert.equal((await runClock(fetchCrateSpelling("b"))).status, "rejected");
     assert.equal(attempts, 9);
   });
 });

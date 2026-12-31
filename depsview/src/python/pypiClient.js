@@ -5,7 +5,7 @@
  * Implements exponential-backoff retry for 429 responses.
  */
 
-import { fetchWithRetry } from "../util/http.js";
+import { fetchCached } from "../util/http.js";
 
 /** @type {Map<string, object|null>} In-memory cache keyed by "name" or "name@version" */
 const cache = new Map();
@@ -34,6 +34,23 @@ function isPackageName(name) {
 }
 
 /**
+ * Keeps the parts of a package's metadata that are used here. A package can list thousands
+ * of files, but only the first upload of each version and whether all were withdrawn matter.
+ * @param {object} data - PyPI JSON object
+ * @returns {object} the same shape, with at most one file per version
+ */
+function selectUsedParts(data) {
+  if (!data || typeof data !== "object") return data;
+  const { name, version, requires_dist } = data.info ?? {};
+  const releases = Object.entries(data.releases ?? {}).map(([release, files]) => {
+    if (!Array.isArray(files) || files.length === 0) return [release, []];
+    const upload_time = files.map((file) => file.upload_time).filter(Boolean).sort()[0];
+    return [release, [{ upload_time, yanked: files.every((file) => file.yanked) }]];
+  });
+  return { info: { name, version, requires_dist }, releases: Object.fromEntries(releases) };
+}
+
+/**
  * Fetches the full metadata for a package's latest release from PyPI.
  * The response contains all published version strings, `info.requires_dist` for the
  * latest version, and a `releases` object mapping each version to its upload metadata.
@@ -46,8 +63,9 @@ async function fetchPackageInfo(packageName) {
   if (!isPackageName(key)) return null;
   if (cache.has(key)) return cache.get(key);
 
-  const data = await fetchWithRetry(`${PYPI_BASE}/${encodeURIComponent(key)}/json`, {
+  const data = await fetchCached(`${PYPI_BASE}/${encodeURIComponent(key)}/json`, {
     serviceName: "PyPI",
+    select: selectUsedParts,
   });
   cache.set(key, data);
   return data;
@@ -69,9 +87,14 @@ async function fetchVersionInfo(packageName, version) {
   const key = `${normName}@${version}`;
   if (cache.has(key)) return cache.get(key);
 
-  const data = await fetchWithRetry(
+  const data = await fetchCached(
     `${PYPI_BASE}/${encodeURIComponent(normName)}/${encodeURIComponent(version)}/json`,
-    { serviceName: "PyPI" },
+    {
+      serviceName: "PyPI",
+      isImmutable: true,
+      select: (body) => (body?.info ? { info: { requires_dist: body.info.requires_dist } } : null),
+      isUsable: (selected) => selected !== null,
+    },
   );
   cache.set(key, data);
   return data;

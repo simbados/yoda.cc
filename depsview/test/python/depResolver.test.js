@@ -413,3 +413,41 @@ describe("resolveDependencies — hard cases", () => {
     assert.ok(messages.some((m) => /does not say what h6-a 1\.0 needs/.test(m)));
   });
 });
+
+describe("resolveDependencies — packages requested ahead", () => {
+  it("stops requesting once the result is complete", async () => {
+    const orig = globalThis.fetch;
+    const file = [{ upload_time: "2020-01-01T00:00:00" }];
+    const requested = [];
+    globalThis.fetch = async (url) => {
+      requested.push(url);
+      await new Promise((resolve) => setTimeout(resolve, 3));
+      const [, name, version] = /\/pypi\/([^/]+)\/(?:([^/]+)\/)?json$/.exec(url);
+      const link = Number(/^x(\d+)$/.exec(name)?.[1] ?? NaN);
+      if (link > 50) return { ok: false, status: 404 };
+      // "b" is known first and allows the latest "a", which starts a long chain. "c" does not.
+      const needs = { a: version ? [] : ["x0"], b: ["a"], c: ["a==1.0"] };
+      if (name === "c") await new Promise((resolve) => setTimeout(resolve, 10));
+      const requires_dist = Number.isNaN(link) ? needs[name] : [`x${link + 1}`];
+      const body = {
+        info: { name, version: "2.0", requires_dist },
+        releases: { "1.0": file, "2.0": file },
+      };
+      return { ok: true, status: 200, json: async () => body };
+    };
+    try {
+      const deps = ["b", "c"].map((name) => ({ name, versionSpec: null }));
+      const results = await resolveDependencies(deps);
+      const atTheEnd = requested.length;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      assert.deepEqual(
+        [...results.values()].map((r) => `${r.name} ${r.version}`),
+        ["b 2.0", "c 2.0", "a 1.0"],
+      );
+      assert.ok(atTheEnd < 40 && requested.some((url) => url.includes("/x0/")));
+      assert.ok(requested.length <= atTheEnd + 1, requested.join(" "));
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+});

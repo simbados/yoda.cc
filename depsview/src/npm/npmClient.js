@@ -5,7 +5,7 @@
  * Implements exponential-backoff retry for 429 responses.
  */
 
-import { fetchWithRetry } from "../util/http.js";
+import { fetchCached } from "../util/http.js";
 
 const REGISTRY = "https://registry.npmjs.org";
 
@@ -24,20 +24,43 @@ function encodePackageName(name) {
 }
 
 /**
- * Fetches the full package document from the npm registry.
- * The document contains all versions, dist-tags, and a `time` object mapping
- * every version string to its ISO publish timestamp.
- * Results are cached by lowercased package name.
+ * Keeps the parts of a registry document that are used here. Documents can have many
+ * megabytes, mostly readme texts and file lists.
+ * @param {object} data - npm registry package document
+ * @returns {object} document with name, dist-tags, time and, per version, dependencies and deprecated
+ */
+function selectUsedParts(data) {
+  if (!data || typeof data !== "object") return data;
+  const versions = Object.entries(data.versions ?? {}).map(([version, entry]) => [
+    version,
+    {
+      ...(entry?.dependencies && { dependencies: entry.dependencies }),
+      ...(entry?.deprecated && { deprecated: true }),
+    },
+  ]);
+  return {
+    name: data.name,
+    "dist-tags": data["dist-tags"],
+    versions: Object.fromEntries(versions),
+    time: data.time,
+  };
+}
+
+/**
+ * Fetches what is known about a package from the npm registry: all versions, dist-tags,
+ * and a `time` object mapping every version string to its ISO publish timestamp.
+ * Results are cached by exact name, because old names can differ only in capitals
+ * (JSONStream and jsonstream are two packages).
  * @param {string} name - package name (scoped or plain)
  * @returns {Promise<object|null>} registry document, or null if not found
  */
 async function fetchPackageInfo(name) {
-  const key = name.toLowerCase();
-  if (cache.has(key)) return cache.get(key);
-  const data = await fetchWithRetry(`${REGISTRY}/${encodePackageName(name)}`, {
+  if (cache.has(name)) return cache.get(name);
+  const data = await fetchCached(`${REGISTRY}/${encodePackageName(name)}`, {
     serviceName: "npm registry",
+    select: selectUsedParts,
   });
-  cache.set(key, data);
+  cache.set(name, data);
   return data;
 }
 

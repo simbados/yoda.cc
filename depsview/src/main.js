@@ -10,7 +10,7 @@
  * Usage:
  *   node src/main.js <path-or-github-url> [--npm] [--python] [--go] [--rust]
  *                    [--json] [--debug] [--include-tests] [--download-stats|--ds]
- *                    [--yes|-y]
+ *                    [--yes|-y] [--no-cache]
  *                    [--deps-dev] [--report[=<file>]]
  *   node src/main.js --package|-p <name> --npm|--python|--go|--rust
  */
@@ -25,8 +25,10 @@ import { formatMulti, formatJson, printNonStandardSources } from "./output/forma
 import { generateReport } from "./output/reportGenerator.js";
 import { countUnchecked, packagesForDepsDev, fetchDepsDevFindings } from "./depsdev/client.js";
 import { setDebug } from "./util/debugging.js";
+import { setResponseStore } from "./util/http.js";
+import { getCacheDir, openResponseCache } from "./responseCache.js";
 import { isGithubUrl, parseGithubUrl } from "./github/url.js";
-import { listDirectory } from "./github/client.js";
+import { listDirectory, rememberListings } from "./github/client.js";
 import { parsePackageInput } from "./packageInput.js";
 
 /**
@@ -42,6 +44,8 @@ import { parsePackageInput } from "./packageInput.js";
  * `--deps-dev` opts in to deps.dev findings (malicious / pulled / vulnerable / …),
  * which sends package names and versions to api.deps.dev.
  *
+ * `--no-cache` asks the registries again instead of reusing answers of earlier runs.
+ *
  * `--yes` / `-y` answers privacy questions with yes, for scripts and CI.
  *
  * @returns {{
@@ -55,6 +59,7 @@ import { parsePackageInput } from "./packageInput.js";
  *   depsDev: boolean,
  *   reportPath: string|null,
  *   yes: boolean,
+ *   useCache: boolean,
  * }}
  */
 function parseArgs() {
@@ -99,7 +104,7 @@ function parseArgs() {
       "Usage: depsview <path-to-project|github-url> [--npm] [--python] [--go] [--rust] [--json] [--debug] [--include-tests] [--yes]",
     );
     console.error(
-      "       [--download-stats|--ds] [--deps-dev] [--report[=<file>]]",
+      "       [--download-stats|--ds] [--deps-dev] [--report[=<file>]] [--no-cache]",
     );
     console.error("       depsview --package|-p <name> --npm|--python|--go|--rust");
     console.error("");
@@ -121,6 +126,7 @@ function parseArgs() {
     packageName,
     json: has("--json"),
     yes: has("--yes", "-y"),
+    useCache: !has("--no-cache"),
     debug: has("--debug"),
     includeTests: has("--include-tests"),
     downloadStats: has("--download-stats", "--ds"),
@@ -176,6 +182,19 @@ async function confirmWarning(warning, yes) {
 }
 
 /**
+ * Waits until everything written to a stream has been passed on, because pipes are slow.
+ * @param {NodeJS.WriteStream} stream
+ * @returns {Promise<void>}
+ */
+function flushStream(stream) {
+  return new Promise((resolve) => {
+    // The reader may have closed the pipe, for example `head`.
+    stream.once("error", resolve);
+    stream.write("", () => resolve());
+  });
+}
+
+/**
  * Main entry point.
  * @returns {Promise<void>}
  */
@@ -191,8 +210,12 @@ async function main() {
     depsDev,
     reportPath,
     yes,
+    useCache,
   } = parseArgs();
   if (debug) setDebug(true);
+  const cache = useCache ? openResponseCache(getCacheDir()) : null;
+  setResponseStore(cache);
+  rememberListings(true);
 
   // ── Package-search mode ───────────────────────────────────────────────────
   let ctx;
@@ -321,6 +344,10 @@ async function main() {
     fs.writeFileSync(resolvedReport, html, "utf8");
     process.stderr.write(`Report written to ${resolvedReport}\n`);
   }
+  await cache?.close();
+  // Packages requested ahead may turn out not to be needed. Nobody should wait for them.
+  await Promise.all([process.stdout, process.stderr].map(flushStream));
+  process.exit();
 }
 
 main();
