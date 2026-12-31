@@ -36,12 +36,13 @@ import {
   fetchModuleVersionList,
   fetchModuleMod,
   getReleaseDate,
+  isModFile,
   isValidModulePath,
 } from "./goClient.js";
 import { parseGoMod, listsAllRequirements } from "./parserCore.js";
 import { Semaphore } from "../util/semaphore.js";
 
-const CONCURRENCY = 10;
+const CONCURRENCY = 48;
 
 /** Failed go.mod downloads in a row after which the links are given up. */
 const MAX_FAILURES_IN_A_ROW = 10;
@@ -131,8 +132,15 @@ export async function resolveDependencies(directDeps, opts = {}) {
         let versions = [];
         await semaphore.acquire();
         try {
+          // Nearly every path is a module itself, so its versions are requested at once.
+          const ownVersions = fetchModuleVersionList(name);
+          ownVersions.catch(() => {});
           resolution = await resolveModuleInfo(name, version);
-          if (resolution) versions = await fetchModuleVersionList(resolution.moduleName);
+          if (resolution) {
+            versions = await (resolution.moduleName === name
+              ? ownVersions
+              : fetchModuleVersionList(resolution.moduleName));
+          }
         } finally {
           semaphore.release();
         }
@@ -185,8 +193,8 @@ export async function resolveDependencies(directDeps, opts = {}) {
           // Every failure is retried for seconds, too long for hundreds of modules.
           if (mayGiveUp && failuresInARow >= MAX_FAILURES_IN_A_ROW) return null;
           const text = await fetchModuleMod(name, version, mayGiveUp ? QUICK_RETRY : {});
-          // Every go.mod names its module; anything else is an error page.
-          if (/^[ \t]*module\b/m.test(text ?? "")) modText = text;
+          // Anything else is an error page.
+          if (isModFile(text)) modText = text;
         } catch {
           // An interrupted download must not fail the other modules.
         } finally {

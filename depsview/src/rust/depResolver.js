@@ -5,7 +5,7 @@
  *
  *   • LOCKFILE MODE (from Cargo.lock):
  *     Each input dep carries an exact `version`. The lockfile already
- *     enumerates the full transitive closure, so we only fetch crate metadata
+ *     enumerates the full transitive closure, so we only fetch the index file
  *     (release date, total release count, first-release date) for each one —
  *     no recursive crawl.
  *
@@ -25,15 +25,18 @@ import { packageId } from "../util/dependencyPaths.js";
 import { normalizeCrateName } from "./parserCore.js";
 import { createCrateRecord, findConflicts, sameRequirements, walkCrates } from "./crateGraph.js";
 import {
-  fetchCrateInfo,
   fetchCrateIndex,
+  fetchRecentDownloads,
   getReleaseDate,
   getFirstReleaseDate,
   getReleaseCount,
-  getRecentDownloads,
 } from "./cratesClient.js";
+import { createBatchLoader } from "../util/batchLoader.js";
 
-const CONCURRENCY = 8;
+const CONCURRENCY = 48;
+
+/** Crates per request for download counts. The API allows 100, but smaller ones are faster. */
+const DOWNLOADS_BATCH = 50;
 
 /** Walks allowed after everything is loaded, in case versions never settle. */
 const MAX_SETTLING_WALKS = 20;
@@ -59,20 +62,19 @@ function createWaitNotice(onProgress) {
 
 /**
  * Builds the result for a crate version that was found.
- * @param {{ crate: object, versions: Array<object> }} crateData - crates.io record
+ * @param {{ name: string, dates: Record<string, string|null> }} index - see fetchCrateIndex
  * @param {string} version
+ * @param {number|null} downloads - of the last 90 days, all versions together
  * @returns {object}
  */
-function buildResult(crateData, version) {
-  const { name } = crateData.crate;
+function buildResult({ name, dates }, version, downloads) {
   return {
     name,
     version,
-    releaseDate: getReleaseDate(crateData.versions, version),
-    firstReleaseDate: getFirstReleaseDate(crateData.versions),
-    releaseCount: getReleaseCount(crateData.versions),
-    // A crate-level figure for the last 90 days that comes with the crate record.
-    downloadsLastMonth: getRecentDownloads(crateData.crate),
+    releaseDate: getReleaseDate(dates, version),
+    firstReleaseDate: getFirstReleaseDate(dates),
+    releaseCount: getReleaseCount(dates),
+    downloadsLastMonth: downloads,
     link: `https://crates.io/crates/${name}/${version}`,
   };
 }
@@ -98,34 +100,21 @@ function buildErrorResult(name, version, error) {
 }
 
 /**
- * Creates a function that loads crate records, each at most once and never rejecting.
- * @param {(waitMs: number) => void} onRetry
- * @returns {(name: string) => Promise<{ data?: object|null, error?: string }>}
+ * Creates a loader for download counts. A count that cannot be loaded is null, and the
+ * user is told once.
+ * @param {(msg: string) => void} [onProgress]
+ * @returns {{ load: (name: string) => Promise<number|null>, flush: () => void }}
  */
-function createInfoLoader(onRetry) {
-  const loading = new Map();
-  const semaphore = new Semaphore(CONCURRENCY);
-
-  const loadCrate = (name) => {
-    const key = normalizeCrateName(name);
-    if (!loading.has(key)) {
-      loading.set(
-        key,
-        (async () => {
-          await semaphore.acquire();
-          try {
-            return { data: await fetchCrateInfo(name, { onRetry }) };
-          } catch (err) {
-            return { error: err.message };
-          } finally {
-            semaphore.release();
-          }
-        })(),
-      );
-    }
-    return loading.get(key);
+function createDownloadsLoader(onProgress) {
+  let isTold = false;
+  const onFailure = (err) => {
+    if (!isTold) onProgress?.(`  [warn] Some download counts could not be loaded: ${err.message}`);
+    isTold = true;
   };
-  return loadCrate;
+  return createBatchLoader((names) => fetchRecentDownloads(names, { onFailure }), {
+    batchSize: DOWNLOADS_BATCH,
+    collectMs: 20,
+  });
 }
 
 /**
@@ -135,32 +124,59 @@ function createInfoLoader(onRetry) {
  * @returns {Promise<Map<string, object>>} keyed by `name@version`
  */
 async function resolveFromLock(packages, onProgress) {
-  const results = new Map();
-  const loadCrate = createInfoLoader(createWaitNotice(onProgress));
+  const onRetry = createWaitNotice(onProgress);
+  const downloads = createDownloadsLoader(onProgress);
+  const semaphore = new Semaphore(CONCURRENCY);
+  const loading = new Map();
 
-  await Promise.all(
+  /** Loads the index file of a crate once, although it can be locked in several versions. */
+  const loadIndex = (name) => {
+    const key = normalizeCrateName(name);
+    if (!loading.has(key)) {
+      const load = async () => {
+        await semaphore.acquire();
+        try {
+          const index = await fetchCrateIndex(name, { onRetry });
+          if (index) downloads.load(index.name);
+          return { index };
+        } catch (err) {
+          return { error: err.message };
+        } finally {
+          semaphore.release();
+        }
+      };
+      loading.set(key, load());
+    }
+    return loading.get(key);
+  };
+
+  const loaded = await Promise.all(
     packages.map(async ({ name, version }) => {
-      const { data, error } = await loadCrate(name);
-      const resultKey = `${normalizeCrateName(name)}@${version}`;
-      if (data) {
-        if (!results.has(resultKey)) onProgress?.(`  ${data.crate.name} ${version}`);
-        results.set(resultKey, buildResult(data, version));
-        return;
-      }
-      if (!error) onProgress?.(`  [warn] Crate not found on crates.io: ${name}`);
-      const message = error ?? "Crate not found on crates.io";
-      results.set(resultKey, buildErrorResult(name, version, message));
+      const { index, error } = await loadIndex(name);
+      if (index) onProgress?.(`  ${index.name} ${version}`);
+      else if (!error) onProgress?.(`  [warn] Crate not found on crates.io: ${name}`);
+      return { name, version, index, error };
     }),
   );
-  return results;
+  downloads.flush();
+  return new Map(
+    await Promise.all(
+      loaded.map(async ({ name, version, index, error = "Crate not found on crates.io" }) => [
+        `${normalizeCrateName(name)}@${version}`,
+        index
+          ? buildResult(index, version, await downloads.load(index.name))
+          : buildErrorResult(name, version, error),
+      ]),
+    ),
+  );
 }
 
 /**
  * Manifest mode: finds all crates that a set of requirements leads to.
  *
  * Loading and walking alternate: a walk names the crates it lacks, and the next walk
- * starts when all of them have been requested and at least one answer is in. Release
- * dates and downloads are loaded alongside; without them a crate is still listed.
+ * starts when all of them have been requested and at least one answer is in. Download
+ * counts are loaded alongside; without them a crate is still listed.
  *
  * @param {Array<{ name: string, versionSpec?: string|null, features?: string[], defaultFeatures?: boolean }>} roots
  * @param {(msg: string) => void} [onProgress]
@@ -170,7 +186,8 @@ async function resolveFromLock(packages, onProgress) {
  */
 async function resolveFromRequirements(roots, onProgress) {
   const onRetry = createWaitNotice(onProgress);
-  const loadInfo = createInfoLoader(onRetry);
+  const downloads = createDownloadsLoader(onProgress);
+  const indexes = new Map();
   const loadErrors = new Map();
   const crates = new Map();
   const running = new Map();
@@ -186,7 +203,8 @@ async function resolveFromRequirements(roots, onProgress) {
     crates.set(key, index && createCrateRecord(index.name, index.releases));
     if (index) {
       onProgress?.(`  ${index.name}`);
-      loadInfo(index.name);
+      indexes.set(key, index);
+      downloads.load(index.name);
     }
   };
 
@@ -227,6 +245,7 @@ async function resolveFromRequirements(roots, onProgress) {
     );
   }
 
+  downloads.flush();
   const results = new Map();
   const packageIds = new Map(); // id in the walk → package id of its result
   /** Stores a result under the crate name, or under `id` when the name is taken. */
@@ -236,9 +255,8 @@ async function resolveFromRequirements(roots, onProgress) {
   };
 
   for (const [id, { key, version, direct, needs }] of walk.nodes) {
-    const { name } = crates.get(key);
-    const { data, error = "Crate not found on crates.io" } = await loadInfo(name);
-    const result = data ? buildResult(data, version) : buildErrorResult(name, version, error);
+    const index = indexes.get(key);
+    const result = buildResult(index, version, await downloads.load(index.name));
     addResult(key, id, { ...result, direct, needs });
   }
   for (const [id, { key, name, requirement, kind, direct }] of walk.problems) {
@@ -247,13 +265,13 @@ async function resolveFromRequirements(roots, onProgress) {
       ? (loadErrors.get(key) ?? "Crate not found on crates.io")
       : `No version matching "${requirement}" found on crates.io`;
     onProgress?.(`  [warn] ${name}: ${error}`);
-    const { data } = isMissing ? {} : await loadInfo(name);
+    const index = isMissing ? null : indexes.get(key);
     addResult(key, id, {
       ...buildErrorResult(name, isMissing ? requirement : "not found", error),
-      ...(data && {
-        firstReleaseDate: getFirstReleaseDate(data.versions),
-        releaseCount: getReleaseCount(data.versions),
-        downloadsLastMonth: getRecentDownloads(data.crate),
+      ...(index && {
+        firstReleaseDate: getFirstReleaseDate(index.dates),
+        releaseCount: getReleaseCount(index.dates),
+        downloadsLastMonth: await downloads.load(index.name),
       }),
       direct,
       needs: [],

@@ -157,6 +157,19 @@ async function fetchContents(owner, repo, safePath, ref) {
   throw new Error(`GitHub API returned HTTP ${response.status} for ${url}`);
 }
 
+/** @type {Map<string, Promise<Array<object>|null>>|null} listings by repository, ref and path */
+let listings = null;
+
+/**
+ * Turns on remembering directory listings, because every ecosystem asks for the same ones.
+ * For the CLI, where each run is a new process. A web page stays open while the repository
+ * can change.
+ * @param {boolean} isOn
+ */
+function rememberListings(isOn) {
+  listings = isOn ? new Map() : null;
+}
+
 /**
  * Lists a directory of a repository.
  * @param {string} owner   - GitHub user or organisation name
@@ -168,9 +181,16 @@ async function fetchContents(owner, repo, safePath, ref) {
  * @throws {Error} see fetchContents
  */
 async function listDirectory(owner, repo, dirPath, ref) {
-  const found = await fetchContents(owner, repo, encodeRepoPath(dirPath), ref);
-  // For a file, the API answers with an object.
-  return Array.isArray(found?.data) ? found.data : null;
+  const safePath = encodeRepoPath(dirPath);
+  const request = async () => {
+    const found = await fetchContents(owner, repo, safePath, ref);
+    // For a file, the API answers with an object.
+    return Array.isArray(found?.data) ? found.data : null;
+  };
+  if (!listings) return request();
+  const key = JSON.stringify([owner, repo, ref, safePath]);
+  if (!listings.has(key)) listings.set(key, request());
+  return listings.get(key);
 }
 
 /**
@@ -204,4 +224,4 @@ async function fetchFileContent(owner, repo, filePath, ref) {
   return decodeBase64(data.content);
 }
 
-export { listDirectory, fetchFileContent, setGithubToken };
+export { listDirectory, fetchFileContent, rememberListings, setGithubToken };

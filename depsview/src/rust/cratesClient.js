@@ -1,25 +1,23 @@
 /**
- * Reads crate data from the crates.io JSON API and from Cargo's index.
+ * Reads crate data from Cargo's index and the crates.io JSON API.
  *
- * Release dates and download counts come from `https://crates.io/api/v1/crates/...`. No
- * authentication is required for read endpoints, but crates.io rejects requests without an identifying User-Agent (the
- * default Node.js agent gets an HTTP 403), so the CLI sets one. The web page must not:
- * Firefox and Safari ask the server for permission before sending that header, and
- * crates.io refuses, so no request would get through.
+ * Versions, release dates, features and dependencies come from Cargo's index, one file per
+ * crate. It is made for many requests, unlike the JSON API, which is slow and limits how
+ * fast one address may ask. Index format:
+ * https://doc.rust-lang.org/cargo/reference/registry-index.html
  *
- * API reference: https://crates.io/data-access
+ * The JSON API (https://crates.io/data-access) is only asked for
  *
- * Endpoints used:
- *   GET /api/v1/crates/{name}                            crate info + all versions
+ *   GET /api/v1/crates?ids[]={name}&ids[]=…   download counts of many crates at once
+ *   GET /api/v1/crates/{name}                 how a crate is really spelled
  *
- * Versions, features and dependencies come from Cargo's own index instead, one file per
- * crate. The JSON API leaves out the local names of renamed dependencies, which features
- * refer to, and it limits how fast one address may ask.
- *
- * Index format: https://doc.rust-lang.org/cargo/reference/registry-index.html
+ * No authentication is required, but crates.io rejects requests without an identifying
+ * User-Agent (the default Node.js agent gets an HTTP 403), so the CLI sets one. The web
+ * page must not: Firefox and Safari ask the server for permission before sending that
+ * header, and crates.io refuses, so no request would get through.
  */
 
-import { fetchWithRetry } from "../util/http.js";
+import { fetchCached, fetchEachCached } from "../util/http.js";
 
 const CRATES_BASE = "https://crates.io/api/v1/crates";
 
@@ -27,6 +25,12 @@ const CRATES_BASE = "https://crates.io/api/v1/crates";
 const INDEX_BASE = "https://index.crates.io";
 const INDEX_BASE_FOR_WEB_PAGES =
   "https://raw.githubusercontent.com/rust-lang/crates.io-index/master";
+
+/** Download counts are a bonus, so a rate limit must not hold back the results for long. */
+const QUICK_RETRY = { maxRetries: 2, maxRetryAfterMs: 2000 };
+
+/** The counts cover 90 days, so they may be a few hours old. */
+const DOWNLOADS_FRESH_MS = 6 * 60 * 60 * 1000;
 
 /** Newest index entry format understood here; Cargo skips newer ones as well. */
 const MAX_INDEX_FORMAT = 2;
@@ -70,23 +74,22 @@ const lastAnswerAt = new Map();
  * unreachable, only the requests already waiting are retried and later ones fail at
  * once, so a scan without a connection does not wait for every single crate.
  * @param {string} url
- * @param {{ onRetry?: (waitMs: number) => void, responseType?: 'json'|'text' }} opts
- *   `onRetry` is called before each wait
+ * @param {object} opts - `onRetry` is called before each wait; others see fetchCached
  * @returns {Promise<object|string|null>} null on 404; other failures throw
  */
-async function request(url, { onRetry, responseType }) {
+async function request(url, { onRetry, ...options }) {
   const { host } = new URL(url);
   const startedAt = Date.now();
   try {
-    const answer = await fetchWithRetry(url, {
+    return await fetchCached(url, {
       serviceName: "crates.io",
       headers: isWebPage() ? {} : { "User-Agent": CRATES_USER_AGENT },
       maxRetries: startedAt < (impatientUntil.get(host) ?? 0) ? 1 : PATIENT_ATTEMPTS,
       onRetry,
-      responseType,
+      // Answers from the cache do not show that the server can be reached.
+      onAnswer: () => lastAnswerAt.set(host, Date.now()),
+      ...options,
     });
-    lastAnswerAt.set(host, Date.now());
-    return answer;
   } catch (err) {
     const isHostSilent = (lastAnswerAt.get(host) ?? 0) < startedAt;
     if (isHostSilent && Date.now() - startedAt > GAVE_UP_AFTER_MS) {
@@ -111,34 +114,44 @@ function encodedCrateName(name) {
 }
 
 /**
- * Fetches the full crate record for `name` from crates.io.
- *
- * The response object has the shape `{ crate: {...}, versions: [...] }` plus
- * other sibling fields (`keywords`, `categories`, etc.) which we ignore. We
- * normalise the response to `{ crate, versions }` for the resolver's
- * convenience and return null on 404 / invalid name. Other failures throw, so a crate
- * that could not be loaded is not reported as one that does not exist.
- *
+ * Finds out how a crate is really spelled. The JSON API treats `-` and `_` alike.
  * @param {string} name
  * @param {{ onRetry?: (waitMs: number) => void }} [opts]
- * @returns {Promise<{
- *   crate: { id: string, name: string, repository?: string, max_stable_version?: string, newest_version?: string, max_version?: string, updated_at?: string, recent_downloads?: number },
- *   versions: Array<{ num: string, created_at?: string, yanked?: boolean }>
- * }|null>}
+ * @returns {Promise<string|null>} null when there is no such crate; other failures throw, so
+ *   a crate that could not be loaded is not reported as one that does not exist
  */
-export async function fetchCrateInfo(name, opts = {}) {
+export async function fetchCrateSpelling(name, opts = {}) {
   const encoded = encodedCrateName(name);
   if (!encoded) return null;
+  const data = await request(`${CRATES_BASE}/${encodeURIComponent(encoded)}`, opts);
+  return typeof data?.crate?.name === "string" ? data.crate.name : null;
+}
 
-  const url = `${CRATES_BASE}/${encodeURIComponent(encoded)}`;
-  const data = await request(url, opts);
-  if (!data || typeof data !== "object") return null;
-
-  const crateField = data.crate ?? {};
-  const versionsField = Array.isArray(data.versions) ? data.versions : [];
-  if (!crateField.name) return null;
-
-  return { crate: crateField, versions: versionsField };
+/**
+ * Fetches the downloads of the last 90 days for many crates at once.
+ * @param {string[]} names - exact names, at most 100
+ * @param {{ onFailure?: (err: Error) => void }} [opts] - called when the request failed
+ * @returns {Promise<Map<string, number|null>>} by name; crates without an answer are left out
+ */
+export async function fetchRecentDownloads(names, { onFailure } = {}) {
+  const known = names.filter(encodedCrateName);
+  if (known.length === 0) return new Map();
+  const urlOf = (list) =>
+    `${CRATES_BASE}?${list.map((name) => `ids[]=${encodeURIComponent(name)}`).join("&")}&per_page=100`;
+  return fetchEachCached(known, {
+    urlOf: (name) => urlOf([name]),
+    freshMs: DOWNLOADS_FRESH_MS,
+    load: async (missing) => {
+      try {
+        const data = await request(urlOf(missing), { ...QUICK_RETRY, isKept: false });
+        const crates = Array.isArray(data?.crates) ? data.crates : [];
+        return new Map(crates.map((crate) => [crate.name, getRecentDownloads(crate)]));
+      } catch (err) {
+        onFailure?.(err);
+        return null;
+      }
+    },
+  });
 }
 
 /**
@@ -187,11 +200,34 @@ function readIndexEntry(entry) {
 }
 
 /**
- * Fetches every published version of a crate, with features and dependencies.
- *
+ * Reads an index file.
+ * @param {string} text - one JSON object per line and version
+ * @returns {{ name: string|undefined, releases: Array<object>, dates: Record<string, string|null> }}
+ *   see fetchCrateIndex
+ */
+function readIndexFile(text) {
+  const entries = text
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => JSON.parse(line));
+  return {
+    name: entries.at(-1)?.name,
+    releases: entries
+      .filter((entry) => !entry.yanked && (entry.v ?? 1) <= MAX_INDEX_FORMAT)
+      .map(readIndexEntry),
+    dates: Object.fromEntries(
+      entries.map(({ vers, pubtime }) => [
+        vers,
+        typeof pubtime === "string" ? pubtime.slice(0, 10) : null,
+      ]),
+    ),
+  };
+}
+
+/**
+ * Fetches every published version of a crate, with dates, features and dependencies.
  * The index needs the exact name. When there is no such file, the JSON API is asked how
- * the crate is really spelled, because it treats `-` and `_` alike.
- *
+ * the crate is really spelled.
  * @param {string} name
  * @param {{ onRetry?: (waitMs: number) => void }} [opts]
  * @returns {Promise<{ name: string, releases: Array<{
@@ -201,73 +237,55 @@ function readIndexEntry(entry) {
  *     name: string, localName: string, requirement: string, kind: 'normal'|'build'|'dev',
  *     optional: boolean, features: string[], defaultFeatures: boolean
  *   }>
- * }> }|null>} `releases` leaves out yanked versions; `localName` is what the crate's own
- *   features call the dependency. Null when there is no such crate; other failures throw.
+ * }>, dates: Record<string, string|null> }|null>} `releases` leaves out yanked versions;
+ *   `dates` has the release date (YYYY-MM-DD) of every version, including yanked ones;
+ *   `localName` is what the crate's own features call the dependency. Null when there is
+ *   no such crate; other failures throw.
  */
 export async function fetchCrateIndex(name, opts = {}) {
   if (!encodedCrateName(name)) return null;
   // index.crates.io does not allow requests from web pages.
   const base = isWebPage() ? INDEX_BASE_FOR_WEB_PAGES : INDEX_BASE;
-  const text = await request(`${base}/${indexPath(name)}`, { ...opts, responseType: "text" });
-  if (text === null) {
-    const published = (await fetchCrateInfo(name, opts))?.crate.name;
+  const index = await request(`${base}/${indexPath(name)}`, {
+    ...opts,
+    responseType: "text",
+    select: readIndexFile,
+  });
+  if (index === null) {
+    const published = await fetchCrateSpelling(name, opts);
     const isRespelled = published && published.toLowerCase() !== name.toLowerCase();
     return isRespelled ? fetchCrateIndex(published, opts) : null;
   }
-  const entries = text
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .map((line) => JSON.parse(line));
-  return {
-    name: entries.at(-1)?.name ?? name,
-    releases: entries
-      .filter((entry) => !entry.yanked && (entry.v ?? 1) <= MAX_INDEX_FORMAT)
-      .map(readIndexEntry),
-  };
+  return { ...index, name: index.name ?? name };
 }
 
 /**
- * Returns the publication date (YYYY-MM-DD) of a given version from the
- * crates.io versions array. Falls back to `"unknown"` when the version is
- * not in the array or has no `created_at` timestamp.
- * @param {Array<{ num: string, created_at?: string }>} versions
+ * Returns the release date of a version.
+ * @param {Record<string, string|null>} dates - from fetchCrateIndex
  * @param {string} version
- * @returns {string}
+ * @returns {string} YYYY-MM-DD or "unknown"
  */
-export function getReleaseDate(versions, version) {
-  if (!Array.isArray(versions)) return "unknown";
-  const entry = versions.find((v) => v.num === version);
-  if (!entry?.created_at) return "unknown";
-  return String(entry.created_at).slice(0, 10);
+export function getReleaseDate(dates, version) {
+  return (Object.hasOwn(dates, version) && dates[version]) || "unknown";
 }
 
 /**
- * Returns the date of the earliest published version of a crate (YYYY-MM-DD).
- * Iterates the `versions` array's `created_at` timestamps so we do not depend
- * on the response being in any particular order.
- * Yanked versions are still considered — the question is "when did the crate
- * first appear on crates.io", not "what is its first non-yanked release".
- * @param {Array<{ created_at?: string }>} versions
- * @returns {string}
+ * Returns the date of the first published version. Yanked versions count, because the
+ * question is when the crate first appeared.
+ * @param {Record<string, string|null>} dates - from fetchCrateIndex
+ * @returns {string} YYYY-MM-DD or "unknown"
  */
-export function getFirstReleaseDate(versions) {
-  if (!Array.isArray(versions) || versions.length === 0) return "unknown";
-  const times = versions
-    .map((v) => v.created_at)
-    .filter(Boolean)
-    .sort();
-  return times.length === 0 ? "unknown" : String(times[0]).slice(0, 10);
+export function getFirstReleaseDate(dates) {
+  return Object.values(dates).filter(Boolean).sort()[0] ?? "unknown";
 }
 
 /**
- * Returns the total number of published versions of a crate. Yanked versions count,
- * as they do for npm and Python.
- * @param {Array<object>} versions
+ * Counts the published versions. Yanked versions count, as they do for npm and Python.
+ * @param {Record<string, string|null>} dates - from fetchCrateIndex
  * @returns {number}
  */
-export function getReleaseCount(versions) {
-  if (!Array.isArray(versions)) return 0;
-  return versions.length;
+export function getReleaseCount(dates) {
+  return Object.keys(dates).length;
 }
 
 /**
@@ -275,18 +293,17 @@ export function getReleaseCount(versions) {
  *
  * crates.io's `recent_downloads` field counts downloads over the **last 90
  * days** (introduced by RFC 1824), which is distinct from the all-time
- * `downloads` field. The value comes free with the crate record fetched by
- * `fetchCrateInfo`, so surfacing it costs no extra request.
+ * `downloads` field.
  *
  * Returns a non-negative integer, or `null` when the field is missing or not a
  * finite non-negative number — e.g. a brand-new crate that has no recent
  * download aggregate yet. Mirrors the `null`-means-unavailable convention used
  * by the Python download-stats path so the shared formatter renders a dash.
  *
- * @param {{ recent_downloads?: number }} crate - the `crate` object from fetchCrateInfo
+ * @param {{ recent_downloads?: number }} crate - a crate of the JSON API
  * @returns {number|null}
  */
-export function getRecentDownloads(crate) {
+function getRecentDownloads(crate) {
   if (!crate || typeof crate !== "object") return null;
   const value = crate.recent_downloads;
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;

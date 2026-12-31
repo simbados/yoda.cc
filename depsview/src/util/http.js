@@ -43,7 +43,7 @@ function sleep(ms) {
 }
 
 /**
- * Fetches a URL with automatic exponential-backoff retry on 429 responses.
+ * Sends a request with automatic exponential-backoff retry on 429 responses.
  *
  * Behaviour on failure:
  *   - 404            → always returns null (resource does not exist)
@@ -54,20 +54,10 @@ function sleep(ms) {
  *   - other non-2xx  → immediately throws if throwOnError, otherwise returns null
  *
  * @param {string} url - full URL to fetch
- * @param {object} [opts]
- * @param {string}  [opts.serviceName='HTTP']        - name used in debug/error messages
- * @param {boolean} [opts.throwOnError=true]         - false makes all failures return null
- * @param {number}  [opts.maxRetries=3]              - total attempts (1 = no retries)
- * @param {number}  [opts.retryBaseMs=1000]          - base delay for exponential backoff
- * @param {object}  [opts.headers={}]                - additional request headers
- * @param {(waitMs: number) => void} [opts.onRetry]  - called before each wait
- * @param {number}  [opts.maxRetryAfterMs=60000]     - longest wait a Retry-After header may ask for
- * @param {string}  [opts.method='GET']              - HTTP method
- * @param {string}  [opts.body]                      - request body (for POST/PUT)
- * @param {'json'|'text'} [opts.responseType='json'] - how to parse a successful response
- * @returns {Promise<object|string|null>} parsed body, or null on 404 / soft failures
+ * @param {object} opts - see fetchWithRetry
+ * @returns {Promise<Response|null>} a successful response, or a 304 when a condition was sent
  */
-async function fetchWithRetry(url, opts = {}) {
+async function requestWithRetry(url, opts) {
   const {
     serviceName = "HTTP",
     throwOnError = true,
@@ -76,8 +66,8 @@ async function fetchWithRetry(url, opts = {}) {
     headers = {},
     method = "GET",
     body,
-    responseType = "json",
     onRetry,
+    onAnswer,
     maxRetryAfterMs,
   } = opts;
 
@@ -97,6 +87,7 @@ async function fetchWithRetry(url, opts = {}) {
       continue;
     }
 
+    if (response.ok || response.status === 304 || response.status === 404) onAnswer?.();
     if (response.status === 404) return null;
 
     if (response.status === 429) {
@@ -116,6 +107,8 @@ async function fetchWithRetry(url, opts = {}) {
       continue;
     }
 
+    if (response.status === 304) return response;
+
     if (!response.ok) {
       debugLog(`${serviceName} HTTP ${response.status} for ${url}`);
       if (throwOnError)
@@ -123,9 +116,153 @@ async function fetchWithRetry(url, opts = {}) {
       return null;
     }
 
-    return responseType === "text" ? response.text() : response.json();
+    return response;
   }
   return null;
 }
 
-export { sleep, fetchWithRetry, parseRetryAfterMs, MAX_RETRY_AFTER_MS };
+/**
+ * Fetches a URL, retrying as described at requestWithRetry.
+ * @param {string} url - full URL to fetch
+ * @param {object} [opts]
+ * @param {string}  [opts.serviceName='HTTP']        - name used in debug/error messages
+ * @param {boolean} [opts.throwOnError=true]         - false makes all failures return null
+ * @param {number}  [opts.maxRetries=3]              - total attempts (1 = no retries)
+ * @param {number}  [opts.retryBaseMs=1000]          - base delay for exponential backoff
+ * @param {object}  [opts.headers={}]                - additional request headers
+ * @param {(waitMs: number) => void} [opts.onRetry]  - called before each wait
+ * @param {() => void} [opts.onAnswer]               - called when the server gave a usable answer
+ * @param {number}  [opts.maxRetryAfterMs=60000]     - longest wait a Retry-After header may ask for
+ * @param {string}  [opts.method='GET']              - HTTP method
+ * @param {string}  [opts.body]                      - request body (for POST/PUT)
+ * @param {'json'|'text'} [opts.responseType='json'] - how to parse a successful response
+ * @returns {Promise<object|string|null>} parsed body, or null on 404 / soft failures
+ */
+async function fetchWithRetry(url, opts = {}) {
+  const response = await requestWithRetry(url, opts);
+  if (!response) return null;
+  return opts.responseType === "text" ? response.text() : response.json();
+}
+
+/** How long an answer that can never change is kept without asking again. */
+const IMMUTABLE_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * Answers are reused for at least this long. A CDN may have kept an answer for most of the
+ * time the server allows, and asking again within minutes would rarely tell anything new.
+ */
+const MIN_FRESH_MS = 10 * 60 * 1000;
+
+/** @type {{ read: (url: string) => object|null, write: (url: string, entry: object) => void }|null} */
+let responseStore = null;
+
+/**
+ * Sets where fetchCached keeps answers between runs. The CLI uses files; web pages set
+ * nothing, because the browser has its own cache.
+ * @param {{ read: (url: string) => object|null, write: (url: string, entry: object) => void }|null} store
+ */
+function setResponseStore(store) {
+  responseStore = store;
+}
+
+/**
+ * Works out how long the server allows an answer to be reused.
+ * @param {Response} response
+ * @returns {number} milliseconds, 0 when it must be checked every time
+ */
+function getFreshMs(response) {
+  const control = response.headers.get("cache-control") ?? "";
+  if (/no-cache|no-store/i.test(control)) return 0;
+  const maxAge = Number(/max-age=(\d+)/i.exec(control)?.[1] ?? 0);
+  const age = Number(response.headers.get("age")) || 0;
+  return Math.max(0, maxAge - age) * 1000;
+}
+
+/**
+ * Fetches public registry data like fetchWithRetry, but reuses the answer of an earlier run
+ * for ten minutes, or longer when the server allows it. After that, the server is asked whether it changed.
+ * Failures and missing packages are never kept.
+ *
+ * @param {string} url
+ * @param {object} [opts] - see fetchWithRetry, plus:
+ * @param {(body: any) => any} [opts.select] - keeps only the needed parts of the body
+ * @param {boolean} [opts.isImmutable=false] - the answer can never change
+ * @param {(value: any) => boolean} [opts.isUsable] - false for an answer that must not be kept,
+ *   such as an error page sent as a success
+ * @param {boolean} [opts.isKept=true] - false asks the server every time
+ * @param {number} [opts.minFreshMs=600000] - reuse for at least this long
+ * @returns {Promise<any>} the selected body, or null on 404 / soft failures
+ */
+async function fetchCached(url, opts = {}) {
+  const {
+    select = (body) => body,
+    isImmutable = false,
+    isKept = true,
+    isUsable = () => true,
+    minFreshMs = MIN_FRESH_MS,
+    ...request
+  } = opts;
+  if (!responseStore || !isKept) {
+    const body = await fetchWithRetry(url, request);
+    return body === null ? null : select(body);
+  }
+  const known = responseStore.read(url);
+  if (known && Date.now() < known.freshUntil) return known.value;
+
+  const condition = known?.etag ? { "If-None-Match": known.etag } : {};
+  const response = await requestWithRetry(url, {
+    ...request,
+    headers: { ...request.headers, ...condition },
+  });
+  if (!response) return null;
+  const isUnchanged = response.status === 304;
+  const value = isUnchanged
+    ? known.value
+    : select(await (request.responseType === "text" ? response.text() : response.json()));
+  const etag = isUnchanged ? known.etag : response.headers.get("etag");
+  const freshMs = isImmutable ? IMMUTABLE_MS : Math.max(minFreshMs, getFreshMs(response));
+  if (isUsable(value) && (freshMs > 0 || etag)) {
+    responseStore.write(url, { etag, freshUntil: Date.now() + freshMs, value });
+  }
+  return value;
+}
+
+/**
+ * Like fetchCached, for a request that answers many names at once. Each name is remembered
+ * on its own, because the next run may ask for another combination.
+ * @template T
+ * @param {string[]} names
+ * @param {object} opts
+ * @param {(name: string) => string} opts.urlOf - names the answer for one name in the store
+ * @param {number} opts.freshMs - how long an answer is reused
+ * @param {(names: string[]) => Promise<Map<string, T>|null>} opts.load - asks for the names that
+ *   are not known yet; null when the request failed
+ * @returns {Promise<Map<string, T>>} names without an answer are left out
+ */
+async function fetchEachCached(names, { urlOf, freshMs, load }) {
+  const answers = new Map();
+  const missing = [];
+  for (const name of names) {
+    const known = responseStore?.read(urlOf(name));
+    if (known && Date.now() < known.freshUntil) answers.set(name, known.value);
+    else missing.push(name);
+  }
+  if (missing.length === 0) return answers;
+  for (const [name, value] of (await load(missing)) ?? []) {
+    answers.set(name, value);
+    // The registry may not know the name, which then has no place in the cache.
+    if (value === null) continue;
+    responseStore?.write(urlOf(name), { etag: null, freshUntil: Date.now() + freshMs, value });
+  }
+  return answers;
+}
+
+export {
+  sleep,
+  fetchEachCached,
+  fetchWithRetry,
+  fetchCached,
+  setResponseStore,
+  parseRetryAfterMs,
+  MAX_RETRY_AFTER_MS,
+};

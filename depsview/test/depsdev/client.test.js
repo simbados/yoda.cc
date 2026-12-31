@@ -9,7 +9,7 @@ import {
   parseFindingsResponse,
   sanitizeFinding,
   cleanText,
-  MAX_BATCH_SIZE,
+  BATCH_SIZE,
 } from "../../src/depsdev/client.js";
 
 const FIXTURE = JSON.parse(
@@ -55,9 +55,9 @@ function entry(system, name, version, findings = {}) {
   return { request: { versionKey: { system, name, version } }, findings };
 }
 
-describe("MAX_BATCH_SIZE", () => {
-  it("equals the deps.dev hard limit of 5000 requests", () => {
-    assert.equal(MAX_BATCH_SIZE, 5000);
+describe("BATCH_SIZE", () => {
+  it("stays within the deps.dev limit of 5000 packages per request", () => {
+    assert.ok(BATCH_SIZE <= 5000);
   });
 });
 
@@ -338,8 +338,8 @@ describe("buildFindingsRequests", () => {
       );
     });
 
-    it("puts up to MAX_BATCH_SIZE requests in one chunk by default", () => {
-      const pkgs = Array.from({ length: MAX_BATCH_SIZE + 1 }, (_, i) => ({
+    it("puts up to BATCH_SIZE requests in one chunk by default", () => {
+      const pkgs = Array.from({ length: BATCH_SIZE + 1 }, (_, i) => ({
         name: `p${i}`,
         version: "1.0.0",
         ecosystem: "npm",
@@ -347,7 +347,7 @@ describe("buildFindingsRequests", () => {
       const chunks = buildFindingsRequests(pkgs);
       assert.deepEqual(
         chunks.map((c) => c.length),
-        [MAX_BATCH_SIZE, 1],
+        [BATCH_SIZE, 1],
       );
     });
   });
@@ -540,21 +540,59 @@ describe("fetchDepsDevFindings", () => {
       assert.equal(calls[0].url, "https://proxy.example.invalid/findings");
     });
 
-    it("sends one POST per MAX_BATCH_SIZE chunk", async () => {
+    it("sends one POST per BATCH_SIZE chunk", async () => {
       mockFetch(jsonResponse({ responses: [] }));
-      const pkgs = Array.from({ length: MAX_BATCH_SIZE + 1 }, (_, i) => ({
+      const pkgs = Array.from({ length: BATCH_SIZE + 1 }, (_, i) => ({
         name: `p${i}`,
         version: "1.0.0",
         ecosystem: "npm",
       }));
       await fetchDepsDevFindings(pkgs);
       assert.equal(calls.length, 2);
-      assert.equal(JSON.parse(calls[0].opts.body).requests.length, MAX_BATCH_SIZE);
+      assert.equal(JSON.parse(calls[0].opts.body).requests.length, BATCH_SIZE);
       assert.equal(JSON.parse(calls[1].opts.body).requests.length, 1);
     });
   });
 
   describe("real API fixture", () => {
+    it("keeps the answers of the other batches when one fails, and asks for a few at a time", async () => {
+      let running = 0;
+      let most = 0;
+      globalThis.fetch = async (url, { body }) => {
+        most = Math.max(most, ++running);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        running--;
+        const { requests } = JSON.parse(body);
+        if (requests[0].versionKey.name === "p0") return jsonResponse({}, 500);
+        return jsonResponse({ responses: requests.map((request) => ({ request, findings: {} })) });
+      };
+      const pkgs = Array.from({ length: BATCH_SIZE * 40 }, (_, i) => ({
+        name: `p${i}`,
+        version: "1.0.0",
+        ecosystem: "npm",
+      }));
+      const findings = await fetchDepsDevFindings(pkgs);
+      assert.equal(findings.size, BATCH_SIZE * 39);
+      assert.equal(countUnchecked(pkgs, findings), BATCH_SIZE);
+      assert.ok(most > 1 && most <= 32, `${most} at once`);
+    });
+
+    it("gives up when deps.dev keeps failing", async () => {
+      let requests = 0;
+      globalThis.fetch = async () => {
+        requests++;
+        return jsonResponse({}, 500);
+      };
+      const pkgs = Array.from({ length: BATCH_SIZE * 200 }, (_, i) => ({
+        name: `p${i}`,
+        version: "1.0.0",
+        ecosystem: "npm",
+      }));
+      const findings = await fetchDepsDevFindings(pkgs);
+      assert.equal(countUnchecked(pkgs, findings), pkgs.length);
+      assert.ok(requests < 70, `${requests} requests`);
+    });
+
     it("maps every versionKey response to its echoed request key", async () => {
       mockFetch(jsonResponse(FIXTURE));
       const result = await fetchDepsDevFindings([

@@ -28,6 +28,8 @@ function run(lock, flags, otherFiles = {}) {
     }
     return spawnSync(process.execPath, ["--import", FAKE_FETCH, MAIN, dir, ...flags], {
       encoding: "utf8",
+      // Made-up answers must never end up in the real cache.
+      env: { ...process.env, XDG_CACHE_HOME: path.join(dir, "cache") },
     });
   } finally {
     fs.rmSync(dir, { recursive: true });
@@ -116,4 +118,52 @@ describe("command line — packages that may be private", () => {
       assert.equal(status, 0);
     });
   }
+});
+
+describe("command line — packages requested ahead", () => {
+  /**
+   * Runs the tool with a made-up registry in which "slow" never answers.
+   * @param {string} registry - source of a function (url) => answer or null for 404
+   * @param {string[]} args
+   * @returns {{ stdout: string, stderr: string, status: number, signal: string|null }}
+   */
+  function runWith(registry, args) {
+    const fake = `data:text/javascript,${encodeURIComponent(
+      `const find=${registry};globalThis.fetch=async(url)=>{console.error('REQUEST '+url);` +
+        "if(url.includes('slow'))return new Promise(()=>setInterval(()=>{},1000));" +
+        "const a=find(url);return new Response(JSON.stringify(a),{status:a?200:404})}",
+    )}`;
+    const cacheHome = fs.mkdtempSync(path.join(os.tmpdir(), "depsview-"));
+    try {
+      return spawnSync(process.execPath, ["--import", fake, MAIN, ...args, "--json"], {
+        encoding: "utf8",
+        env: { ...process.env, XDG_CACHE_HOME: cacheHome },
+        timeout: 10_000,
+      });
+    } finally {
+      fs.rmSync(cacheHome, { recursive: true });
+    }
+  }
+
+  it("do not keep npm scans running when they turn out not to be needed", () => {
+    // "b" asks for a newer "c" than the one in use, but "a" and the project agree on 1.0.0.
+    const registry = `(url)=>{const n=url.split('/').pop();
+      const v=(d)=>({dependencies:d});
+      const docs={app:{'1.0.0':v({b:'^1',c:'1.0.0'})},b:{'1.0.0':v({c:'^1'})},c:{'1.0.0':v({}),'1.1.0':v({slow:'^1'})}};
+      return docs[n]?{name:n,versions:docs[n],time:{}}:null}`;
+    const { stdout, stderr, status, signal } = runWith(registry, ["-p", "app", "--npm"]);
+    assert.equal(signal, null, stderr);
+    assert.equal(status, 0);
+    assert.ok(JSON.parse(stdout).npm.length >= 3);
+  });
+
+  it("are not requested for Python when the project rules out the latest version", () => {
+    const registry = `(url)=>{const file=[{upload_time:'2020-01-01T00:00:00'}];
+      if(url.endsWith('/a/json'))return{info:{name:'a',version:'2.0',requires_dist:['slow']},releases:{'1.0':file,'2.0':file}};
+      return url.endsWith('/a/1.0/json')?{info:{requires_dist:[]}}:null}`;
+    const { stdout, stderr, status } = runWith(registry, ["-p", "a==1.0", "--python"]);
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(JSON.parse(stdout).python.map((p) => p.version), ["1.0"]);
+    assert.doesNotMatch(stderr, /slow/);
+  });
 });

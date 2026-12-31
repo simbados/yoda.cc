@@ -36,7 +36,10 @@ import { parseRequiresDist } from "./parserCore.js";
 import { packageId } from "../util/dependencyPaths.js";
 import { Semaphore } from "../util/semaphore.js";
 
-const CONCURRENCY = 5;
+const CONCURRENCY = 48;
+
+/** pypistats.org limits how fast one address may ask. */
+const STATS_CONCURRENCY = 5;
 
 /** How many older versions are tried to solve contradictions. */
 const MAX_RETRIES = 60;
@@ -127,11 +130,12 @@ function chooseVersion(rules, pick) {
  * @returns {Promise<Map<string, object>>} normalised name → result
  */
 async function resolveRules(directDeps, heldBack, semaphore, onProgress) {
-  /** Runs a request when there is room for it. */
+  let isDone = false;
+  /** Runs a request when there is room for it, unless the result is already complete. */
   const limited = async (request) => {
     await semaphore.acquire();
     try {
-      return await request();
+      return isDone ? null : await request();
     } finally {
       semaphore.release();
     }
@@ -139,13 +143,21 @@ async function resolveRules(directDeps, heldBack, semaphore, onProgress) {
 
   /** @type {Map<string, Promise<object>>} normalised name → what PyPI says about it */
   const packages = new Map();
-  /** Loads a package once. Failures are part of the answer. */
-  const loadPackage = (key, name) => {
+  /**
+   * Loads a package once. Failures are part of the answer. What its latest version needs is
+   * requested as soon as it arrives, so that the walk does not wait for one level after the
+   * other. Another version may be chosen later, so a few packages are requested in vain, but
+   * not when the rule known so far already forbids the latest version.
+   */
+  const loadPackage = (key, { name, versionSpec, extras = [] }) => {
     if (!packages.has(key)) {
       const load = async () => {
         try {
           const data = await limited(() => fetchPackageInfo(name));
           if (!data) return { failure: ["not found", "Package not found on PyPI"] };
+          if (!versionSpec || matchesSpec(data.info.version, versionSpec)) {
+            loadAhead(data.info.requires_dist ?? [], new Set(extras));
+          }
           return { data, versions: getVersionList(data), yanked: getYankedVersions(data) };
         } catch (err) {
           return { failure: ["error", err.message] };
@@ -154,6 +166,16 @@ async function resolveRules(directDeps, heldBack, semaphore, onProgress) {
       packages.set(key, load());
     }
     return packages.get(key);
+  };
+
+  /** Requests the packages that some requirements name, unless they must not be looked up. */
+  const loadAhead = (requirements, extras) => {
+    if (isDone) return;
+    for (const text of requirements) {
+      const dep = parseRequiresDist(text, extras);
+      const key = dep && normalizePackageName(dep.name);
+      if (key && !heldBack.has(key)) loadPackage(key, dep);
+    }
   };
 
   /** @type {Map<string, Promise<string[]>>} package id → its requirements as text */
@@ -221,7 +243,11 @@ async function resolveRules(directDeps, heldBack, semaphore, onProgress) {
     while (layer.size > 0) {
       const steps = await Promise.all(
         [...layer].map(async (entry) => {
-          const info = await loadPackage(entry.key, entry.name);
+          const info = await loadPackage(entry.key, {
+            name: entry.name,
+            versionSpec: combineSpecs([...entry.rules.values()].map((rule) => rule.spec)),
+            extras: [...entry.extras],
+          });
           if (info.failure) return { entry, info };
           const rules = [...(previous.get(entry.key) ?? entry).rules.values()];
           // What a package for old Pythons needs is only for old Pythons, too.
@@ -358,6 +384,7 @@ async function resolveRules(directDeps, heldBack, semaphore, onProgress) {
       break;
     }
   }
+  isDone = true;
   if (!isSettled) {
     onProgress?.("  [warn] The version rules could not be settled. Some versions may be wrong.");
   }
@@ -478,7 +505,7 @@ async function resolveDependencies(directDeps, opts = {}) {
   }
   // pypistats.org is only asked when the caller opts in. It runs after resolution, so the
   // requests do not compete with it.
-  const statsSemaphore = new Semaphore(CONCURRENCY);
+  const statsSemaphore = new Semaphore(STATS_CONCURRENCY);
   const entries = await Promise.all(
     [...results].map(async ([key, result]) => {
       if (!downloadStats || result.error) return [key, { ...result, downloadsLastMonth: null }];

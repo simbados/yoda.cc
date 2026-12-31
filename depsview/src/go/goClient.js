@@ -7,9 +7,22 @@
  * API reference: https://proxy.golang.org/ — implements the GOPROXY protocol.
  */
 
-import { fetchWithRetry } from "../util/http.js";
+import { fetchCached } from "../util/http.js";
 
 const PROXY_BASE = "https://proxy.golang.org";
+
+/** How old the list of versions may be. It is only used to count releases. */
+const LIST_FRESH_MS = 60 * 60 * 1000;
+
+/**
+ * Tells whether a version is exact. What the proxy says about it can then never change,
+ * unlike for "latest" or the name of a branch.
+ * @param {string} version
+ * @returns {boolean}
+ */
+function isExactVersion(version) {
+  return /^v\d+\.\d+\.\d+/.test(version);
+}
 
 /**
  * Encodes a Go module path for use in a proxy URL.
@@ -49,6 +62,31 @@ function encodedModulePath(name) {
 }
 
 /**
+ * Reads the answer about one module version.
+ * @param {string} text
+ * @returns {{ Version: string|null, Time: string|null }|null} null when it is something else,
+ *   such as an error page
+ */
+function readModuleInfo(text) {
+  try {
+    const raw = JSON.parse(text);
+    if (typeof raw?.Version !== "string" && typeof raw?.Time !== "string") return null;
+    return { Version: raw.Version ?? null, Time: raw.Time ?? null };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tells whether a text is a go.mod file. Every go.mod names its module.
+ * @param {string|null} text
+ * @returns {boolean}
+ */
+export function isModFile(text) {
+  return /^[ \t]*module\b/m.test(text ?? "");
+}
+
+/**
  * Fetches version metadata for a specific module version from the Go proxy.
  * Returns null on 404, network error, unparseable response, or invalid module path.
  * The returned object has at minimum `{ Version, Time }` where `Time` is the
@@ -68,19 +106,14 @@ export async function fetchModuleInfo(name, version) {
     version === "latest"
       ? `${PROXY_BASE}/${encoded}/@latest`
       : `${PROXY_BASE}/${encoded}/@v/${encodeURIComponent(version)}.info`;
-  const text = await fetchWithRetry(url, {
+  return fetchCached(url, {
     serviceName: "proxy.golang.org",
     throwOnError: false,
     responseType: "text",
+    isImmutable: isExactVersion(version),
+    select: readModuleInfo,
+    isUsable: (info) => info !== null,
   });
-  if (!text) return null;
-  try {
-    const raw = JSON.parse(text);
-    if (typeof raw?.Version !== "string" && typeof raw?.Time !== "string") return null;
-    return { Version: raw.Version ?? null, Time: raw.Time ?? null };
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -95,10 +128,11 @@ export async function fetchModuleVersionList(name) {
   const encoded = encodedModulePath(name);
   if (!encoded) return [];
   const url = `${PROXY_BASE}/${encoded}/@v/list`;
-  const text = await fetchWithRetry(url, {
+  const text = await fetchCached(url, {
     serviceName: "proxy.golang.org",
     throwOnError: false,
     responseType: "text",
+    minFreshMs: LIST_FRESH_MS,
   });
   if (!text) return [];
   return text
@@ -121,9 +155,11 @@ export async function fetchModuleMod(name, version, retry = {}) {
   const encoded = encodedModulePath(name);
   if (!encoded) return null;
   const url = `${PROXY_BASE}/${encoded}/@v/${encodeURIComponent(version)}.mod`;
-  return fetchWithRetry(url, {
+  return fetchCached(url, {
     ...retry,
     serviceName: "proxy.golang.org",
+    isUsable: isModFile,
+    isImmutable: isExactVersion(version),
     throwOnError: false,
     responseType: "text",
   });

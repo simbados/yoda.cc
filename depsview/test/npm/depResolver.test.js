@@ -217,6 +217,16 @@ describe("resolveDependencies — download counts", () => {
     }
   });
 
+  it("finds the count of a package that npm spells differently than the lock file", async () => {
+    const restore = mockFetchWithDownloads({ JSONStream: makeDoc("jsonstream", "1.0.0") }, { jsonstream: 7 });
+    try {
+      const results = await resolveDependencies([{ name: "JSONStream", version: "1.0.0" }]);
+      assert.equal(results.get("jsonstream@1.0.0").downloadsLastMonth, 7);
+    } finally {
+      restore();
+    }
+  });
+
   it("leaves downloadsLastMonth null for not-found packages", async () => {
     const orig = globalThis.fetch;
     globalThis.fetch = async (url) => {
@@ -406,5 +416,143 @@ describe("resolveDependencies — npm's rules for ranges", () => {
     };
     const deps = ["a", "b"].map((name) => ({ name, versionSpec: "^1.0.0" }));
     assert.deepEqual([...(await resolveWith(docs, deps)).keys()], ["a", "b", "one", "two"]);
+  });
+});
+
+describe("resolveDependencies — early requests", () => {
+  /** Serves npm documents with a delay and returns the names requested so far. */
+  function serveSlowly(docs) {
+    const requested = [];
+    globalThis.fetch = async (url) => {
+      const name = url.split("/").pop();
+      requested.push(name);
+      await new Promise((resolve) => setTimeout(resolve, 3));
+      return docs[name]
+        ? { ok: true, status: 200, json: async () => docs[name] }
+        : { ok: false, status: 404 };
+    };
+    return requested;
+  }
+
+  it("stop once the result is complete", async () => {
+    const orig = globalThis.fetch;
+    // "b" would like c 1.1.0, which starts a long chain, but the project uses c 1.0.0.
+    const c = makeDoc("c", "1.0.0");
+    c.versions["1.1.0"] = { name: "c", version: "1.1.0", dependencies: { x0: "*" } };
+    const chain = Array.from({ length: 50 }, (_, i) => [
+      `x${i}`,
+      makeDoc(`x${i}`, "1.0.0", { [`x${i + 1}`]: "*" }),
+    ]);
+    const docs = { b: makeDoc("b", "1.0.0", { c: "^1.0.0" }), c, ...Object.fromEntries(chain) };
+    const requested = serveSlowly({ ...docs, a: makeDoc("a", "1.0.0", { b: "*", c: "1.0.0" }) });
+    try {
+      const deps = [{ name: "a", versionSpec: "*" }];
+      const results = await resolveDependencies(deps, { downloads: false });
+      const names = [...results.values()].map((r) => r.name);
+      const atTheEnd = requested.length;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      assert.ok(names.includes("b") && names.includes("c"));
+      assert.ok(requested.length <= atTheEnd + 1, requested.join(" "));
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("tell names apart that differ only in capitals", async () => {
+    const orig = globalThis.fetch;
+    // c 1.1.0 is only looked at ahead, and asks for the other package first.
+    const c = makeDoc("c", "1.0.0");
+    c.versions["1.1.0"] = { name: "c", version: "1.1.0", dependencies: { jsonstream: "*" } };
+    serveSlowly({
+      a: makeDoc("a", "1.0.0", { z: "*" }),
+      z: makeDoc("z", "1.0.0", { JSONStream: "^1.0.0" }),
+      b: makeDoc("b", "1.0.0", { c: "^1.0.0" }),
+      c,
+      JSONStream: makeDoc("JSONStream", "1.3.5"),
+      jsonstream: makeDoc("jsonstream", "0.0.1"),
+    });
+    try {
+      const deps = [
+        { name: "a", versionSpec: "*" },
+        { name: "b", versionSpec: "*" },
+        { name: "c", versionSpec: "1.0.0" },
+      ];
+      const results = [...(await resolveDependencies(deps, { downloads: false })).values()];
+      const found = results.find((r) => r.name === "JSONStream");
+      assert.equal(found?.version, "1.3.5");
+      assert.ok(results.every((r) => !r.error));
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("requests what a package needs without waiting for slower packages before it", async () => {
+    const docs = {
+      slow: makeDoc("slow", "1.0.0"),
+      top: makeDoc("top", "1.0.0", { middle: "^1.0.0" }),
+      middle: makeDoc("middle", "1.0.0", { bottom: "^1.0.0" }),
+      bottom: makeDoc("bottom", "1.0.0"),
+    };
+    const orig = globalThis.fetch;
+    let answerSlow;
+    const requested = [];
+    globalThis.fetch = async (url) => {
+      const name = url.split("/").pop();
+      requested.push(name);
+      // "slow" comes first in npm's order and only answers after the deepest package was requested.
+      if (name === "slow") await new Promise((resolve) => (answerSlow = resolve));
+      if (name === "bottom") answerSlow();
+      return { ok: true, status: 200, json: async () => docs[name] };
+    };
+    try {
+      const deps = ["slow", "top"].map((name) => ({ name, versionSpec: "^1.0.0" }));
+      const results = await resolveDependencies(deps, { downloads: false });
+      assert.deepEqual([...results.keys()], ["slow", "top", "middle", "bottom"]);
+      assert.deepEqual(requested, ["slow", "top", "middle", "bottom"]);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+});
+
+describe("resolveDependencies — download counts and unknown names", () => {
+  it("does not send names that npm does not know to the count service", async () => {
+    const orig = globalThis.fetch;
+    const counted = [];
+    globalThis.fetch = async (url) => {
+      if (url.includes("api.npmjs.org")) {
+        counted.push(url);
+        return { ok: true, status: 200, json: async () => ({ downloads: 1 }) };
+      }
+      const name = url.split("/").pop();
+      if (name === "acme-secret") return { ok: false, status: 404 };
+      return { ok: true, status: 200, json: async () => makeDoc(name, "1.0.0") };
+    };
+    try {
+      await resolveDependencies(
+        ["lodash", "acme-secret"].map((name) => ({ name, version: "1.0.0" })),
+      );
+      assert.deepEqual(counted, ["https://api.npmjs.org/downloads/point/last-month/lodash"]);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("says so when the counts could not be loaded", async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = async (url) =>
+      url.includes("api.npmjs.org")
+        ? { ok: false, status: 500 }
+        : { ok: true, status: 200, json: async () => makeDoc("lodash", "1.0.0") };
+    const messages = [];
+    try {
+      const results = await resolveDependencies([{ name: "lodash", version: "1.0.0" }], {
+        onProgress: (message) => messages.push(message),
+      });
+      assert.equal(results.get("lodash@1.0.0").downloadsLastMonth, null);
+      assert.ok(messages.some((m) => m.includes("download counts are missing")));
+    } finally {
+      globalThis.fetch = orig;
+    }
   });
 });

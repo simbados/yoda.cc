@@ -8,7 +8,7 @@
  * Browser-safe — no Node.js imports.
  */
 
-import { fetchWithRetry } from "../util/http.js";
+import { fetchEachCached, fetchWithRetry } from "../util/http.js";
 import { Semaphore } from "../util/semaphore.js";
 
 /** Base URL of the npm downloads API. */
@@ -16,6 +16,12 @@ const STATS_BASE = "https://api.npmjs.org/downloads/point/last-month";
 
 /** Max package names the bulk endpoint accepts in a single request. */
 const BULK_CHUNK = 128;
+
+/** npm updates the counts once a day, so they may be a few hours old. */
+const FRESH_MS = 6 * 60 * 60 * 1000;
+
+/** The counts are not worth a long wait when npm limits requests. */
+const MAX_WAIT_MS = 2000;
 
 /** Concurrency limit for stats requests, matching the registry client. */
 const CONCURRENCY = 10;
@@ -51,10 +57,11 @@ function chunk(arr, size) {
 /**
  * Fetches last-month download counts. Counts are cached for the whole run.
  * @param {string[]} names - npm package names, in any case, duplicates allowed
- * @param {{ baseUrl?: string }} [opts] - baseUrl is for tests only
+ * @param {{ baseUrl?: string, onFailure?: () => void }} [opts] - baseUrl is for tests only;
+ *   onFailure is called when npm does not answer a request
  * @returns {Promise<Map<string, number|null>>} lowercased name → count or null
  */
-async function fetchDownloadCounts(names, { baseUrl = STATS_BASE } = {}) {
+async function fetchDownloadCounts(names, { baseUrl = STATS_BASE, onFailure } = {}) {
   if (!baseUrl.startsWith("https://")) {
     throw new Error(`fetchDownloadCounts: baseUrl must use https, got: ${baseUrl}`);
   }
@@ -100,25 +107,34 @@ async function fetchDownloadCounts(names, { baseUrl = STATS_BASE } = {}) {
   for (const batch of chunk(unscoped, BULK_CHUNK)) {
     tasks.push(
       (async () => {
-        const path = batch.map(([, original]) => encodeURIComponent(original)).join(",");
-        await semaphore.acquire();
-        let data;
-        try {
-          data = await fetchWithRetry(`${baseUrl}/${path}`, {
-            serviceName: "npm downloads",
-            throwOnError: false,
-          });
-        } finally {
-          semaphore.release();
-        }
-
-        // A single-element batch returns the flat point shape ({ downloads,
-        // package }) rather than a keyed object; handle both.
-        const single = batch.length === 1;
-        for (const [key, original] of batch) {
-          const entry = single ? data : data?.[original];
-          record(key, getDownloadCount(entry));
-        }
+        const load = async (missing) => {
+          await semaphore.acquire();
+          try {
+            const path = missing.map(encodeURIComponent).join(",");
+            let isAnswered = false;
+            const data = await fetchWithRetry(`${baseUrl}/${path}`, {
+              onAnswer: () => (isAnswered = true),
+              serviceName: "npm downloads",
+              throwOnError: false,
+              maxRetryAfterMs: MAX_WAIT_MS,
+            });
+            if (!data) {
+              // npm answers with 404 for a single package without counts.
+              if (!isAnswered) onFailure?.();
+              return null;
+            }
+            // One name returns the flat point shape ({ downloads, package }), several a keyed object.
+            const entryOf = (name) => (missing.length === 1 ? data : data[name]);
+            return new Map(missing.map((name) => [name, getDownloadCount(entryOf(name))]));
+          } finally {
+            semaphore.release();
+          }
+        };
+        const counts = await fetchEachCached(
+          batch.map(([, original]) => original),
+          { urlOf: (name) => `${baseUrl}/${encodeURIComponent(name)}`, freshMs: FRESH_MS, load },
+        );
+        for (const [key, original] of batch) record(key, counts.get(original) ?? null);
       })(),
     );
   }

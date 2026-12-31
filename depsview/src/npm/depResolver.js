@@ -22,12 +22,16 @@ import {
   getReleaseCount,
 } from "./npmClient.js";
 import { fetchDownloadCounts } from "./npmStatsClient.js";
+import { createBatchLoader } from "../util/batchLoader.js";
 import { resolveVersion, canReuseVersion } from "./versionResolver.js";
 import { isNonRegistrySpec, resolveAlias } from "./parserCore.js";
 import { packageId } from "../util/dependencyPaths.js";
 import { Semaphore } from "../util/semaphore.js";
 
-const CONCURRENCY = 10;
+const CONCURRENCY = 48;
+
+/** Names per request for download counts; the API allows 128. */
+const COUNTS_BATCH = 128;
 const nameOrder = new Intl.Collator("en");
 
 /**
@@ -93,7 +97,9 @@ async function resolveFromLock(packages, opts) {
         }
 
         onProgress?.(`  ${packageData.name ?? name} ${version}`);
-        results.set(key, buildResult(packageData, name, version));
+        const result = buildResult(packageData, name, version);
+        opts.loadCount?.(result.name);
+        results.set(key, result);
       } catch (err) {
         // A network error on one package must not abort the entire batch —
         // store it as an error entry and continue resolving the rest.
@@ -194,17 +200,22 @@ async function resolveFromRanges(directDeps, opts) {
   const mainVersions = new Map();
   const chosenVersions = new Map();
   const listedVersions = new Set();
+  const requestedAhead = new Set();
+  let isDone = false;
   const semaphore = new Semaphore(CONCURRENCY);
 
-  /** Requests a registry document once. Never rejects, so it can be awaited later. */
+  /**
+   * Requests a registry document once. Never rejects, so it can be awaited later. Old names
+   * can differ only in capitals, so they are told apart.
+   */
   function loadDocument(name) {
-    const key = normalizePackageName(name);
-    if (!documents.has(key)) {
+    if (!documents.has(name)) {
       documents.set(
-        key,
+        name,
         (async () => {
           await semaphore.acquire();
           try {
+            if (isDone) return {};
             return { data: await fetchPackageInfo(name) };
           } catch (err) {
             return { error: err.message };
@@ -214,14 +225,14 @@ async function resolveFromRanges(directDeps, opts) {
         })(),
       );
     }
-    return documents.get(key);
+    return documents.get(name);
   }
 
   const idOf = (result) => packageId(result.name, result.version);
 
   /** Picks a version for a range, remembering the answer because ranges repeat a lot. */
-  function chooseVersion(key, versionSpec, data) {
-    const cacheKey = `${key}@${versionSpec ?? ""}`;
+  function chooseVersion(name, versionSpec, data) {
+    const cacheKey = `${name}@${versionSpec ?? ""}`;
     if (!chosenVersions.has(cacheKey)) {
       const { version } = resolveVersion(versionSpec, getVersionList(data), {
         distTags: getDistTags(data),
@@ -230,6 +241,24 @@ async function resolveFromRanges(directDeps, opts) {
       chosenVersions.set(cacheKey, version);
     }
     return chosenVersions.get(cacheKey);
+  }
+
+  /**
+   * Requests a package and, as soon as it arrives, everything it needs. Packages are
+   * placed in a fixed order, so without this each level would wait for the one before.
+   * A version may turn out not to be used, so a few packages are requested in vain.
+   */
+  async function loadAhead({ name, versionSpec, installName }) {
+    const key = normalizePackageName(name);
+    const id = `${name}@${versionSpec ?? ""}`;
+    if (requestedAhead.has(id) || isDone) return;
+    const main = mainVersions.get(normalizePackageName(installName));
+    if (main?.key === key && canReuseVersion(main.version, versionSpec)) return;
+    requestedAhead.add(id);
+    const { data } = await loadDocument(name);
+    const version = data && chooseVersion(name, versionSpec, data);
+    if (!version) return;
+    for (const dep of dependenciesOf(data, version)) loadAhead(dep);
   }
 
   /**
@@ -255,7 +284,7 @@ async function resolveFromRanges(directDeps, opts) {
       return { id: idOf(results.get(key)) };
     }
 
-    const version = chooseVersion(key, versionSpec, data);
+    const version = chooseVersion(name, versionSpec, data);
     if (version === null) {
       const errorKey = `${key}@${versionSpec}`;
       if (results.has(errorKey)) return { id: idOf(results.get(errorKey)) };
@@ -280,10 +309,11 @@ async function resolveFromRanges(directDeps, opts) {
     const resultKey = results.has(key) ? versionKey : key;
     listedVersions.add(versionKey);
     onProgress?.(`  ${data.name ?? name} ${version}`);
+    opts.loadCount?.(result.name);
     results.set(resultKey, { ...result, direct });
 
     const deps = dependenciesOf(data, version);
-    for (const dep of deps) loadDocument(dep.name);
+    for (const dep of deps) loadAhead(dep);
     return { id, next: { resultKey, sortKey: installKey, isExtra: Boolean(main), deps } };
   }
 
@@ -293,7 +323,7 @@ async function resolveFromRanges(directDeps, opts) {
       installName: alias ?? name,
     }))
     .sort((a, b) => nameOrder.compare(a.installName, b.installName));
-  for (const root of roots) loadDocument(root.name);
+  for (const root of roots) loadAhead(root);
 
   // Sorted from last to first, so that taking the next package is a cheap pop().
   const queue = [];
@@ -314,35 +344,8 @@ async function resolveFromRanges(directDeps, opts) {
     results.set(resultKey, { ...results.get(resultKey), dependencies });
   }
 
+  isDone = true;
   return results;
-}
-
-/**
- * Post-resolution pass: fills in `downloadsLastMonth` for every successfully
- * resolved package from api.npmjs.org.
- *
- * Runs after resolution so all package names are known upfront and can be
- * batched into the downloads API's bulk endpoint (unscoped packages, 128 per
- * request) with scoped names fetched individually. Download counts live on a
- * separate endpoint from the registry document, so this is always an extra pass;
- * it is cheap enough (a handful of requests for a whole tree) to run by default.
- * Packages that failed to resolve (they carry an `error`) are skipped, since a
- * missing package has no meaningful download figure.
- *
- * @param {Map<string, object>} results - resolved packages, mutated in place
- * @param {{ onProgress?: (msg: string) => void }} opts
- * @returns {Promise<void>}
- */
-async function fillDownloadCounts(results, opts) {
-  const { onProgress } = opts;
-  const resolved = [...results.values()].filter((r) => !r.error);
-  if (resolved.length === 0) return;
-
-  onProgress?.("\nFetching download counts...");
-  const counts = await fetchDownloadCounts(resolved.map((r) => r.name));
-  for (const result of resolved) {
-    result.downloadsLastMonth = counts.get(result.name.toLowerCase()) ?? null;
-  }
 }
 
 /**
@@ -350,8 +353,9 @@ async function fillDownloadCounts(results, opts) {
  * Automatically selects the resolution path based on the input shape:
  *   - Items with a `version` property  → lock file path (metadata-only)
  *   - Items with a `versionSpec` property → package.json path (recursive)
- * After resolution, download counts are fetched from api.npmjs.org and attached
- * to each result unless `downloads` is disabled.
+ * Download counts come from another service, api.npmjs.org. They are requested in batches
+ * while packages are still being resolved, and attached to each result unless `downloads`
+ * is disabled. Packages that could not be resolved have no count.
  * @param {Array<{ name: string, version: string }|{ name: string, versionSpec: string|null }>} deps
  * @param {{ onProgress?: (msg: string) => void, downloads?: boolean }} [opts]
  * @param {boolean} [opts.downloads=true] - when false, skips the api.npmjs.org
@@ -361,12 +365,28 @@ async function fillDownloadCounts(results, opts) {
  */
 async function resolveDependencies(deps, opts = {}) {
   if (deps.length === 0) return new Map();
-  const { downloads = true } = opts;
-  const results =
-    "version" in deps[0] ? await resolveFromLock(deps, opts) : await resolveFromRanges(deps, opts);
+  const { downloads = true, onProgress } = opts;
+  const resolve = "version" in deps[0] ? resolveFromLock : resolveFromRanges;
+  if (!downloads) return resolve(deps, { onProgress });
 
-  if (downloads) await fillDownloadCounts(results, opts);
-  return results;
+  const counts = createBatchLoader(async (names) => {
+    const onFailure = () =>
+      onProgress?.("  [warn] npm did not answer in time, so some download counts are missing.");
+    const found = await fetchDownloadCounts(names, { onFailure });
+    return new Map(names.map((name) => [name, found.get(name.toLowerCase())]));
+  }, { batchSize: COUNTS_BATCH });
+  // Without a handler a failure would count as unhandled until it is awaited below.
+  const loadCount = (name) => counts.load(name).catch(() => null);
+  const results = await resolve(deps, { onProgress, loadCount });
+  counts.flush();
+  return new Map(
+    await Promise.all(
+      [...results].map(async ([key, result]) => [
+        key,
+        result.error ? result : { ...result, downloadsLastMonth: await loadCount(result.name) },
+      ]),
+    ),
+  );
 }
 
 export { resolveDependencies };

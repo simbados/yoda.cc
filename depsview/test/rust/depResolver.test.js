@@ -42,55 +42,55 @@ describe("rust resolveDependencies", () => {
     assert.equal(results.size, 0);
   });
 
-  it("returns lockfile-mode metadata for a crate with an exact version", async () => {
-    globalThis.fetch = async () =>
-      mockResponse(200, {
-        crate: { id: "serde", name: "serde" },
-        versions: [
-          { num: "1.0.197", created_at: "2024-02-01T00:00:00Z", yanked: false },
-          { num: "1.0.0", created_at: "2017-04-20T00:00:00Z", yanked: false },
-        ],
-      });
+  /** Serves one crate, with its index file and download count. */
+  function serveSerde() {
+    globalThis.fetch = async (url) =>
+      String(url).startsWith("https://index.")
+        ? indexResponse("serde", {
+            "1.0.0": { pubtime: "2017-04-20T00:00:00Z", yanked: true },
+            "1.0.197": { pubtime: "2024-02-01T00:00:00Z" },
+          })
+        : mockResponse(200, { crates: [{ name: "serde", recent_downloads: 42 }] });
+  }
 
+  it("returns lockfile-mode metadata for a crate with an exact version", async () => {
+    serveSerde();
     const results = await resolveDependencies([{ name: "serde", version: "1.0.197" }]);
-    const r = results.get("serde@1.0.197");
-    assert.equal(r.name, "serde");
-    assert.equal(r.version, "1.0.197");
-    assert.equal(r.releaseDate, "2024-02-01");
-    assert.equal(r.firstReleaseDate, "2017-04-20");
-    assert.equal(r.releaseCount, 2);
-    assert.equal(r.downloadsLastMonth, null);
-    assert.equal(r.link, "https://crates.io/crates/serde/1.0.197");
-    assert.equal(r.error, undefined);
+    assert.deepEqual(results.get("serde@1.0.197"), {
+      name: "serde",
+      version: "1.0.197",
+      releaseDate: "2024-02-01",
+      firstReleaseDate: "2017-04-20",
+      releaseCount: 2,
+      downloadsLastMonth: 42,
+      link: "https://crates.io/crates/serde/1.0.197",
+    });
   });
 
-  it("populates downloadsLastMonth from the crate recent_downloads on the success path", async () => {
-    globalThis.fetch = async () =>
-      mockResponse(200, {
-        crate: { id: "serde", name: "serde", recent_downloads: 233815725 },
-        versions: [{ num: "1.0.197", created_at: "2024-02-01T00:00:00Z", yanked: false }],
-      });
-
-    const results = await resolveDependencies([{ name: "serde", version: "1.0.197" }]);
-    const r = results.get("serde@1.0.197");
-    assert.equal(r.downloadsLastMonth, 233815725);
-    assert.equal(r.error, undefined);
+  it("reads the index file of a crate once for all its locked versions", async () => {
+    serveSerde();
+    const serve = globalThis.fetch;
+    const requested = [];
+    globalThis.fetch = async (url) => {
+      requested.push(String(url));
+      return serve(url);
+    };
+    const results = await resolveDependencies([
+      { name: "serde", version: "1.0.197" },
+      { name: "serde", version: "1.0.0" },
+    ]);
+    assert.equal(results.get("serde@1.0.0").releaseDate, "2017-04-20");
+    assert.equal(requested.length, 2);
   });
 
   it("populates downloadsLastMonth on the no-version-match path", async () => {
-    globalThis.fetch = async (url) => {
-      if (String(url).startsWith("https://index.")) return indexResponse("serde", { "1.0.0": {} });
-      return mockResponse(200, {
-        crate: { id: "serde", name: "serde", recent_downloads: 42 },
-        versions: [{ num: "1.0.0", created_at: "2017-04-20T00:00:00Z", yanked: false }],
-      });
-    };
-
+    serveSerde();
     const results = await resolveDependencies([{ name: "serde", versionSpec: "99.0.0" }]);
     const r = results.get("serde");
     assert.equal(r.version, "not found");
     assert.ok(r.error.includes("No version matching"));
     assert.equal(r.downloadsLastMonth, 42);
+    assert.equal(r.releaseCount, 2);
   });
 
   it("records an error entry when the crate is not found", async () => {
@@ -114,6 +114,7 @@ function serveRegistry(registry) {
   const requested = [];
   globalThis.fetch = async (url) => {
     requested.push(String(url));
+    if (String(url).includes("?ids[]=")) return mockResponse(200, { crates: [] });
     const name = String(url).split("/").at(-1);
     const releases = Object.hasOwn(registry, name) ? registry[name] : null;
     if (!releases) return mockResponse(404, {});
@@ -244,19 +245,26 @@ describe("rust resolveDependencies from requirements", () => {
       { name: "b", versionSpec: "1" },
     ]);
     assert.equal(new Set(requested).size, requested.length);
-    assert.equal(requested.length, 6);
     assert.equal(requested.filter((url) => url.startsWith("https://index.crates.io/1/")).length, 3);
+    const counted = requested.flatMap((url) => new URL(url).searchParams.getAll("ids[]"));
+    assert.deepEqual(counted.sort(), ["a", "b", "c"]);
   });
 
-  it("still lists a crate when only its release dates could not be loaded", async () => {
+  it("lists all crates and says so once when download counts could not be loaded", async () => {
     serveRegistry({ a: { "1.0.0": { deps: [dep("b")] } }, b: { "1.0.0": {} } });
     const serve = globalThis.fetch;
     globalThis.fetch = async (url) =>
-      String(url).endsWith("/crates/a") ? mockResponse(500, {}) : serve(url);
-    const results = await resolveDependencies([{ name: "a", versionSpec: "1" }]);
-    assert.equal(results.get("a").version, "1.0.0");
-    assert.match(results.get("a").error, /HTTP 500/);
-    assert.equal(results.get("b").error, undefined);
+      String(url).includes("?ids[]=") ? mockResponse(500, {}) : serve(url);
+    const messages = [];
+    const results = await resolveDependencies([{ name: "a", versionSpec: "1" }], {
+      onProgress: (message) => messages.push(message),
+    });
+    for (const name of ["a", "b"]) {
+      assert.equal(results.get(name).version, "1.0.0");
+      assert.equal(results.get(name).error, undefined);
+      assert.equal(results.get(name).downloadsLastMonth, null);
+    }
+    assert.equal(messages.filter((m) => /download counts.*HTTP 500/.test(m)).length, 1);
   });
 
   it("finds a crate that is spelled with - instead of _", async () => {
@@ -323,6 +331,7 @@ describe("rust resolveDependencies from requirements", () => {
       rand: { "0.7.3": {}, "0.9.0": {} },
     };
     globalThis.fetch = async (url) => {
+      if (String(url).includes("?ids[]=")) return mockResponse(200, { crates: [] });
       const name = String(url).split("/").pop();
       if (!index[name]) return mockResponse(404, {});
       if (String(url).includes("index")) return indexResponse(name, index[name]);
