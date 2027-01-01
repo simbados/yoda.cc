@@ -7,6 +7,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { hideCredentials } from "../../src/util/credentials.js";
 import {
   parseDependencyString,
   parseRequirementsTxtLines,
@@ -15,7 +16,6 @@ import {
   normalizePoetrySpec,
   readPipfile,
   readPyprojectToml,
-  hideCredentials,
   readManifestJson,
   readSetupCfg,
 } from "../../src/python/parserCore.js";
@@ -138,7 +138,7 @@ describe("parseRequirementsTxtLines", () => {
 
   it("returns empty arrays for empty content", () => {
     const result = parseRequirementsTxtLines("");
-    assert.deepEqual(result, { deps: [], dangerousDeps: [], skippedIncludes: [] });
+    assert.deepEqual(result, { deps: [], dangerousDeps: [], skippedIncludes: [], sources: [] });
   });
 
   it("joins lines that end with a backslash", () => {
@@ -374,11 +374,11 @@ name = "corp"
 url = "https://user:pw@pypi.corp.invalid/simple"
 `);
     assert.deepEqual(mergePythonDeps(result.deps), [
-      { name: "d", versionSpec: ">=1,<2", extras: ["x"] },
-      { name: "e", versionSpec: "==2.0" },
+      { name: "d", versionSpec: ">=1,<2", extras: ["x"], isFromPypi: true },
     ]);
     assert.deepEqual(result.dangerousDeps.map((d) => d.name), ["a", "b"]);
-    assert.deepEqual(result.privatePkgs, [{ name: "c", url: "https://pypi.corp.invalid/simple" }]);
+    const url = "https://pypi.corp.invalid/simple";
+    assert.deepEqual(result.privatePkgs, [{ name: "c", url }, { name: "e", url }]);
   });
 
   it("applies uv sources to [project] dependencies", () => {
@@ -392,6 +392,7 @@ web = { workspace = true }
 [[tool.uv.index]]
 name = "corp"
 url = "https://pypi.corp.invalid/simple"
+explicit = true
 `);
     assert.deepEqual(result.deps.map((d) => d.name), ["requests"]);
     assert.deepEqual(result.dangerousDeps.map((d) => d.name), ["secret-tool", "web"]);
@@ -408,9 +409,9 @@ a = { git = "https://host.invalid/a.git", ref = "main" }
 b = { version = "*", index = "corp" }
 c = "==1.0"
 `);
-    assert.deepEqual(result.deps, [{ name: "c", versionSpec: "==1.0" }]);
+    assert.deepEqual(result.deps, []);
     assert.deepEqual(result.dangerousDeps.map((d) => d.spec), ["https://host.invalid/a.git@main"]);
-    assert.deepEqual(result.privatePkgs.map((d) => d.name), ["b"]);
+    assert.deepEqual(result.privatePkgs.map((d) => d.name), ["b", "c"]);
   });
 });
 

@@ -5,13 +5,15 @@
  */
 
 import { normalizeExtra } from "./python/markers.js";
-import { hideCredentials } from "./python/parserCore.js";
+import { isRegistrySpec } from "./npm/parserCore.js";
+import { hideCredentials } from "./util/credentials.js";
 
 /**
  * Parses a raw npm package identifier into { name, version }.
  * Also reads Rust crates, which are written the same way (e.g. "clap@^4.5"). The leading
  * "@" of a scoped package (e.g. "@babel/core") does not start a version.
- * Returns version 'latest' when no version is specified.
+ * Returns version 'latest' when no version is specified. Addresses and paths are returned
+ * whole, without passwords; the registry clients do not look such names up.
  * @param {string} input - trimmed user input, e.g. "eslint", "eslint@8", "@babel/core@7.24"
  * @returns {{ name: string, version: string }}
  */
@@ -20,6 +22,7 @@ function parseNpmOrRust(input) {
   const atIdx = input.indexOf("@", searchFrom);
   if (atIdx === -1) return { name: input, version: "latest" };
   const version = input.slice(atIdx + 1);
+  if (input.includes("://") || !isRegistrySpec(version)) return { name: hideCredentials(input), version: "latest" };
   return { name: input.slice(0, atIdx), version: version || "latest" };
 }
 
@@ -68,6 +71,8 @@ function parseGo(input) {
   if (goModLine) return { name: goModLine[1], version: goModLine[2] };
 
   const atIdx = spec.indexOf("@");
+  // An address. It is shown, but never looked up.
+  if (spec.includes(":")) return { name: hideCredentials(spec), version: "latest" };
   if (atIdx === -1) return { name: spec, version: "latest" };
   const version = spec.slice(atIdx + 1);
   return { name: spec.slice(0, atIdx), version: version || "latest" };

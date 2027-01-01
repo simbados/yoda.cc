@@ -13,6 +13,7 @@ import { PYTHON_LOCK_FILENAMES } from "./ecosystems.js";
 import { readPythonLock } from "./python/lockParser.js";
 import {
   settleSources,
+  withPrivacyNote,
   parseNonRegistryRequirement,
   parseRequirementsTxtLines,
   parseDependencyString,
@@ -293,7 +294,7 @@ function parsePastedPython(content, format, includeTests) {
   return {
     deps,
     source: format,
-    note: includeNote ?? note,
+    note: withPrivacyNote(includeNote ?? note, deps),
     warning: null,
     privateCount: privatePkgs.length,
     privatePkgs,

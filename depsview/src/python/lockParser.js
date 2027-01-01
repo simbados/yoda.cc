@@ -14,11 +14,12 @@
  * Browser-safe: no Node.js imports.
  */
 
+import { hideCredentials } from "../util/credentials.js";
 import { packageId } from "../util/dependencyPaths.js";
 import { isTable, parseToml } from "../util/toml.js";
 import { markerCanApply, normalizeExtra } from "./markers.js";
 import {
-  hideCredentials,
+  indexSource,
   isPypiUrl,
   mergePythonDeps,
   nonRegistryDep,
@@ -290,8 +291,7 @@ function readPoetryLock(content, includeTests, manifest) {
   const { entries, byName } = indexPackages(parseToml(content));
   const needsOf = (entry, extra) => poetryNeeds(entry, extra, byName);
   const project = manifest === null ? null : readPyprojectToml(manifest, includeTests);
-  const wanted = project && [...project.deps, ...project.dangerousDeps, ...project.privatePkgs];
-  const starts = (wanted ?? []).flatMap(({ name, extras = [] }) =>
+  const starts = (project?.declared ?? []).flatMap(({ name, extras = [] }) =>
     (byName.get(normalizePackageName(name)) ?? []).map((entry) => ({ entry, extras })),
   );
 
@@ -340,9 +340,12 @@ function readPoetryLock(content, includeTests, manifest) {
 function readPipfileLock(content, includeTests, manifest) {
   const data = JSON.parse(content);
   const project = manifest === null ? null : readPipfile(manifest, includeTests);
-  const directNames = project && new Set(project.deps.map((d) => normalizePackageName(d.name)));
+  const directNames = project && new Set(project.declared.map((d) => normalizePackageName(d.name)));
   const indexUrls = readIndexUrls(data._meta?.sources);
-  const [defaultName = "pypi"] = indexUrls.keys();
+  // Pipenv does not always record the index, and older versions searched all of them. An entry
+  // without one may then come from a private index.
+  const isPrivate = ([, url]) => indexSource(url).length > 0;
+  const [defaultName = "pypi"] = [...indexUrls].find(isPrivate) ?? indexUrls.keys();
 
   const isEntry = ([, entry]) => isTable(entry);
   const wanted = entriesOf(data.default).filter(isEntry);

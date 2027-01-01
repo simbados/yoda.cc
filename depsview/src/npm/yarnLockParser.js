@@ -5,21 +5,21 @@
  *   lodash@^4.17.0, lodash@^4.0.0:  ← unquoted/quoted header, no protocol prefix
  *     version "4.17.21"              ← space-separated, value quoted
  *     resolved "https://registry.yarnpkg.com/..."
- *   Private packages detectable via non-public resolved URLs.
+ *   Packages from elsewhere are recognised by their address, or by the header for folders.
  *
  * Berry (v2+): identified by "__metadata:". Standard YAML syntax:
  *   "lodash@npm:^4.17.0":            ← quoted, explicit @npm: protocol
  *     version: 4.17.21               ← YAML colon-separated
  *     resolution: "lodash@npm:4.17.21"  ← identifier only, NO tarball URL
  *     linkType: hard                  ← hard = installed, soft = workspace symlink
- *   Registry config lives in .yarnrc.yml — NOT in the lockfile. Private packages
- *   cannot be detected; see lockRegistry.js getNote for the privacy warning.
+ *   Registry config lives in .yarnrc.yml — NOT in the lockfile. Packages of a private
+ *   registry usually cannot be recognised; see getWarning in lockRegistry.js.
  *
  * Neither format flags packages as dev-only. includeTests is accepted for interface
  * consistency but has no effect — all installed packages are returned.
  */
 
-import { resolveAlias } from "./parserCore.js";
+import { isRegistrySpec, resolveAlias } from "./parserCore.js";
 
 /**
  * Returns 1 for Yarn Classic or 2 for Yarn Berry.
@@ -47,123 +47,107 @@ function parseClassicSpecifier(spec) {
 }
 
 /**
- * Extracts the package name from a Berry specifier like `"@scope/name@npm:^1.0.0"`.
- * Only handles the @npm: protocol; returns null for @workspace:, @file:, @patch:, etc.
+ * Splits "@scope/name@range" into name and range. Surrounding quotes are removed.
  * @param {string} spec
- * @returns {string|null}
+ * @returns {{ name: string, range: string }|null} null when there is no range
  */
-function parseBerrySpecifier(spec) {
+function splitSpecifier(spec) {
   const s = spec.replace(/^["']|["']$/g, "").trim();
-  const i = s.indexOf("@npm:");
-  return i > 0 ? s.slice(0, i) : null;
+  const at = s.indexOf("@", 1);
+  return at > 0 ? { name: s.slice(0, at), range: s.slice(at + 1) } : null;
+}
+
+/**
+ * Reads an address from Yarn Classic. The part after "#" is only a checksum or commit.
+ * @param {string} value - e.g. "https://registry.yarnpkg.com/a/-/a-1.0.0.tgz#abc"
+ * @returns {string}
+ */
+function readClassicAddress(value) {
+  return value.split("#")[0].replace("https://registry.yarnpkg.com/", "https://registry.npmjs.org/");
+}
+
+/**
+ * Turns a Yarn Classic entry into a package.
+ * @param {string[]} specs - header, e.g. ["lodash@^4.17.0", "lodash@^4.0.0"]
+ * @param {Map<string, string>} fields
+ * @returns {{ name: string, version: string, resolved: string|null }|null}
+ */
+function readClassicEntry(specs, fields) {
+  const name = parseClassicSpecifier(specs[0]);
+  const version = fields.get("version");
+  if (!name || !version) return null;
+  if (fields.get("resolved")) return { name, version, resolved: readClassicAddress(fields.get("resolved")) };
+  // Yarn records no address for a folder; only the header tells that it is one.
+  const elsewhere = specs.map((spec) => splitSpecifier(spec)?.range).find((r) => r && !isRegistrySpec(r));
+  return { name, version, resolved: elsewhere ?? null };
+}
+
+/**
+ * Turns a Yarn Berry entry into a package. `resolution` says what was installed, e.g.
+ * "lodash@npm:4.17.21", "tool@https://host.invalid/tool.git#commit=…" or, for a registry
+ * with unusual addresses, "a@npm:1.0.0::__archiveUrl=https%3A%2F%2Fhost.invalid%2Fa.tgz".
+ * @param {string[]} specs
+ * @param {Map<string, string>} fields
+ * @returns {{ name: string, version: string, resolved: string|null }|null} null for parts of
+ *   the project, and for patches, whose original package has an entry of its own
+ */
+function readBerryEntry(specs, fields) {
+  const installed = splitSpecifier(fields.get("resolution") ?? specs[0]);
+  const version = fields.get("version");
+  if (!installed || !version || fields.get("linkType") !== "hard") return null;
+  const { name, range } = installed;
+  if (/^(?:workspace|patch):/.test(range)) return null;
+  if (!range.startsWith("npm:")) return { name, version, resolved: range };
+  const archive = range.match(/[:&]__archiveUrl=([^&]+)/)?.[1];
+  if (!archive) return { name, version, resolved: null };
+  try {
+    return { name, version, resolved: decodeURIComponent(archive) };
+  } catch {
+    return { name, version, resolved: archive };
+  }
 }
 
 /**
  * Parses a yarn.lock file (Classic v1 or Berry v2+) and returns a flat, deduplicated
  * list of installed packages.
  *
- * Uses a single line-by-line state machine for both formats. Format-specific
- * differences are handled inline via the `isBerry` flag:
- *   - Header parsing: Classic uses parseClassicSpecifier, Berry uses parseBerrySpecifier
- *     and skips the __metadata: block.
- *   - Field syntax: Classic uses `key "value"`, Berry uses `key: value`.
- *   - Berry skips linkType: soft entries (workspace symlinks, local packages).
- *   - Berry has no tarball URL; resolved is always null.
- *
- * flushEntry() is called both on each new header and after the loop ends — the final
- * entry has no subsequent header to trigger it otherwise.
+ * Classic writes fields as `key "value"`, Berry as `key: value`.
  *
  * @param {string}  content              - raw yarn.lock file content
  * @param {boolean} [includeTests=false] - accepted for interface consistency; has no effect
- * @returns {Array<{ name: string, version: string, resolved: string|null }>}
+ * @returns {Array<{ name: string, version: string, resolved: string|null }>} `resolved` is the
+ *   address as written in the file, also for Git and folders; null when there is none
  */
 function parseYarnLock(content, includeTests = false) {
   const isBerry = getYarnMajorVersion(content) === 2;
-  const lines = content.split("\n");
+  const packages = new Map();
+  let specs = null;
+  let fields = new Map();
 
-  /** @type {Map<string, { name: string, version: string, resolved: string|null }>} */
-  const pkgMap = new Map();
+  const finishEntry = () => {
+    const pkg = specs && (isBerry ? readBerryEntry : readClassicEntry)(specs, fields);
+    // The same version can come from two places, of which only one is public.
+    if (pkg) packages.set(`${pkg.name}@${pkg.version} ${pkg.resolved}`, pkg);
+    specs = null;
+    fields = new Map();
+  };
 
-  let currentName = null;
-  let currentVersion = null;
-  let currentResolved = null; // Classic only; Berry always null
-  let currentLinkType = null; // Berry only
-
-  function flushEntry() {
-    if (currentName && currentVersion) {
-      if (!isBerry || currentLinkType === "hard") {
-        const key = `${currentName}@${currentVersion}`;
-        if (!pkgMap.has(key)) {
-          pkgMap.set(key, {
-            name: currentName,
-            version: currentVersion,
-            resolved: currentResolved,
-          });
-        }
-      }
-    }
-    currentName = currentVersion = currentResolved = currentLinkType = null;
-  }
-
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
+  for (const line of content.split("\n")) {
+    const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
-
-    const indent = rawLine.length - rawLine.trimStart().length;
-
+    const indent = line.length - line.trimStart().length;
     if (indent === 0) {
-      flushEntry();
-      if (trimmed.endsWith(":")) {
-        const header = trimmed.slice(0, -1);
-        const firstSpec = header.split(", ")[0];
-        currentName = isBerry
-          ? trimmed !== "__metadata:"
-            ? parseBerrySpecifier(firstSpec)
-            : null
-          : parseClassicSpecifier(firstSpec);
+      finishEntry();
+      if (trimmed.endsWith(":") && trimmed !== "__metadata:") {
+        specs = trimmed.slice(0, -1).split(/"?, "?/);
       }
-    } else if (indent === 2 && currentName) {
-      if (isBerry) {
-        const mVer = trimmed.match(/^version:\s+(\S+)/);
-        if (mVer) {
-          currentVersion = mVer[1].replace(/^["']|["']$/g, "");
-          continue;
-        }
-        // The resolution carries the real name when the header is an alias.
-        const mName = trimmed.match(/^resolution:\s+"?([^\s"]+?)@npm:/);
-        if (mName) {
-          currentName = mName[1];
-          continue;
-        }
-        const mLink = trimmed.match(/^linkType:\s+(\S+)/);
-        if (mLink) {
-          currentLinkType = mLink[1];
-        }
-      } else {
-        const mVer = trimmed.match(/^version "([^"]+)"/);
-        if (mVer) {
-          currentVersion = mVer[1];
-          continue;
-        }
-        const mRes = trimmed.match(/^resolved "([^"]+)"/);
-        if (mRes) {
-          const url = mRes[1];
-          const hashIdx = url.indexOf("#");
-          const stripped = hashIdx === -1 ? url : url.slice(0, hashIdx);
-          // Only accept https:// URLs — rejects file:, git+, and other schemes.
-          // Normalise registry.yarnpkg.com → registry.npmjs.org: the two are
-          // equivalent (yarnpkg.com is a CDN alias). Custom private registries
-          // would require parsing .yarnrc.yml which is not yet supported.
-          currentResolved = stripped.startsWith("https://")
-            ? stripped.replace("https://registry.yarnpkg.com/", "https://registry.npmjs.org/")
-            : null;
-        }
-      }
+    } else if (indent === 2 && specs) {
+      const field = trimmed.match(isBerry ? /^(\w+):\s+(\S.*)$/ : /^(\w+)\s+(\S.*)$/);
+      if (field) fields.set(field[1], field[2].replace(/^["']|["']$/g, ""));
     }
   }
-
-  flushEntry();
-  return Array.from(pkgMap.values());
+  finishEntry();
+  return [...packages.values()];
 }
 
-export { parseYarnLock, getYarnMajorVersion, parseClassicSpecifier, parseBerrySpecifier };
+export { parseYarnLock, getYarnMajorVersion, parseClassicSpecifier };

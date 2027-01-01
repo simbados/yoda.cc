@@ -15,7 +15,7 @@ import { randomBytes } from "node:crypto";
 import { ECOSYSTEM_ORDER, downloadsLabel } from "../ecosystems.js";
 import { countDirect, skippedNote, summaryText } from "../util/summary.js";
 import { sortedResults } from "./formatter.js";
-import { groupByDomain } from "./nonStandardSources.js";
+import { ELSEWHERE_HEADING, PRIVATE_HEADING, groupByDomain } from "./nonStandardSources.js";
 import {
   DEPSDEV_CLASS,
   depsDevCellText,
@@ -388,7 +388,7 @@ function renderNonstd(slot,danger,priv){
   var body=document.createElement('div');body.className='nonstd-body';
   if(danger.length){
     var h=document.createElement('p');h.className='nonstd-warn';
-    h.textContent='⚠ Non-registry dependency specs (declared in manifest):';
+    h.textContent='⚠ ${ELSEWHERE_HEADING}';
     body.appendChild(h);
     danger.forEach(function(d){
       var p=document.createElement('p');p.className='nonstd-warn nonstd-indent';
@@ -400,7 +400,7 @@ function renderNonstd(slot,danger,priv){
   }
   if(priv.length){
     var h2=document.createElement('p');h2.className='nonstd-info';
-    h2.textContent='ℹ Non-public registry packages (skipped from resolution):';
+    h2.textContent='ℹ ${PRIVATE_HEADING}';
     body.appendChild(h2);
     priv.forEach(function(g){
       var p=document.createElement('p');p.className='nonstd-info nonstd-indent';

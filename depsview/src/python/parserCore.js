@@ -9,16 +9,20 @@
  *   name         {string}
  *   versionSpec  {string|null} PEP 440 specifier, alternatives separated by "||"
  *   extras       {string[]}    wanted extras, only present when there are any
+ *   isFromPypi   {true}        only present when the file names PyPI as its source
  *   inactive     {true}        only present when the marker does not apply to the newest
  *                              Python on 64-bit Linux (see markers.js)
  *
  * The read* functions return `{ deps, dangerousDeps, privatePkgs, sources? }`: packages to look
  * up on PyPI, packages from Git, folders or URLs, and packages from another package index. The
  * last two are never looked up, because their names may be private. `sources` are all places the
- * file names, also for packages it does not list. After reading all files, settleSources
- * applies them to every file.
+ * file names, also for packages it does not list, and `{ index }` for a private index that
+ * serves all packages. After reading all files, settleSources
+ * applies them to every file. `declared` are all packages a pyproject.toml or Pipfile lists,
+ * wherever they come from.
  */
 
+import { hideCredentials } from "../util/credentials.js";
 import { isTable, parseToml } from "../util/toml.js";
 import { markerApplies, markerCanApply, normalizeExtra } from "./markers.js";
 import { normalizePackageName } from "./pypiClient.js";
@@ -40,16 +44,44 @@ export function isPypiUrl(url) {
   }
 }
 
+/** Copies of PyPI and other public package indexes, which hold no private packages. */
+const PUBLIC_INDEX_HOSTS = new Set([
+  "data.pyg.org",
+  "download.pytorch.org",
+  "mirrors.aliyun.com",
+  "pypi.nvidia.com",
+  "pypi.tuna.tsinghua.edu.cn",
+  "test.pypi.org",
+]);
+
 /**
- * Removes user names, passwords and tokens from an address before it is shown.
- * Example: "https://me:secret@corp.invalid/a.git?token=x" → "https://corp.invalid/a.git?…"
- * @param {string} url
- * @returns {string}
+ * Turns the address of an index that applies to all packages into a source, which settleSources
+ * uses to hold back every package without a source of its own.
+ * @param {unknown} url
+ * @returns {Array<{ index: string }>} empty when the index is public
  */
-export function hideCredentials(url) {
-  return url
-    .replace(/:\/\/[^/\s]*@/g, "://")
-    .replace(/([?&])(?!(?:rev|tag|branch|subdirectory|egg)=)[^&#\s]+/g, "$1…");
+export function indexSource(url) {
+  if (typeof url !== "string" || isPypiUrl(url)) return [];
+  try {
+    if (PUBLIC_INDEX_HOSTS.has(new URL(url).hostname)) return [];
+  } catch {
+    // Not a complete address, e.g. one with a variable: who knows where it leads.
+  }
+  return [{ index: hideCredentials(url) }];
+}
+
+/**
+ * Adds that names may be private to the note, when packages come from a file without exact
+ * versions. Such a file cannot tell, because the index can be set up outside the project.
+ * @param {string|null} note
+ * @param {Array<{ version?: string }>} deps - packages that will be looked up
+ * @returns {string|null}
+ */
+export function withPrivacyNote(note, deps) {
+  const privacyNote =
+    deps.some((dep) => !dep.version) &&
+    "These files do not always say which package index is used, for example when pip's own settings name a private one. Packages without a stated source were looked up on PyPI.";
+  return [note, privacyNote].filter(Boolean).join(" ") || null;
 }
 
 /**
@@ -266,10 +298,37 @@ function readRequirements(requirements) {
 }
 
 /**
+ * Options of pip that matter here. One line can hold several. Long ones can be shortened, as
+ * in "--extra-index"; no other option of a requirements file starts with these letters.
+ */
+const PIP_OPTION =
+  /(?:^|\s)(?:(-r|--requirem[a-z]*)|(-c|--c[a-z]+)|-i|-f|--(?:ex|in|py|f)[a-z-]*)(?:\s+|=)("[^"]*"|'[^']*'|\S+)/g;
+
+/**
+ * Reads the files and package indexes named in a line of options.
+ * Example: "--index-url https://a.invalid --extra-index-url=https://b.invalid" → two entries
+ * @param {string} line
+ * @returns {Array<{ kind: "include"|"constraint"|"index", value: string }>}
+ */
+function readPipOptions(line) {
+  if (!line.startsWith("-")) return [];
+  // A file name may contain spaces when nothing else is in the line.
+  const file = line.match(/^(?:(-r|--requirement)|-c|--constraint)(?:\s+|=)?([^\s"'-].*)$/);
+  if (file && !/\s-/.test(file[2])) return [{ kind: file[1] ? "include" : "constraint", value: file[2].trim() }];
+  // "-ihttps://…" and "-rfile.txt" need no space.
+  const spaced = line.replace(/(^|\s)(-[rcif])(?=[^\s=-])/g, "$1$2 ");
+  return [...spaced.matchAll(PIP_OPTION)].map(([, include, constraint, value]) => ({
+    kind: include ? "include" : constraint ? "constraint" : "index",
+    value: value.replace(/^["']|["']$/g, ""),
+  }));
+}
+
+/**
  * Splits requirements.txt content into its entries. Comments are removed, lines that end
  * with a backslash are joined, and options such as `--hash` after a requirement are cut off.
  * @param {string} content
- * @returns {Array<{ kind: "include"|"constraint"|"requirement", value: string }>} other options are left out
+ * @returns {Array<{ kind: "include"|"constraint"|"index"|"requirement", value: string }>}
+ *   "index" is a place to take all packages from; other options are left out
  */
 function readRequirementsLines(content) {
   const lines = [];
@@ -287,18 +346,15 @@ function readRequirementsLines(content) {
     const padded = ` ${rawLine}`;
     const comment = padded.search(/\s#/);
     const line = (comment === -1 ? padded : padded.slice(0, comment)).trim();
-    const include = line.match(/^(?:-r|--requirement)(?:\s+|=)?(\S.*)$/);
-    if (include) return [{ kind: "include", value: include[1].trim() }];
-    const constraint = line.match(/^(?:-c|--constraint)(?:\s+|=)?(\S.*)$/);
-    if (constraint) return [{ kind: "constraint", value: constraint[1].trim() }];
+    const options = readPipOptions(line);
     const editable = line.match(/^(?:-e|--editable)(?:\s+|=)(\S.*)$/);
     if (editable) {
       // "-e" always takes an address or a folder, also when it looks like a package name.
-      const place = editable[1].trim();
+      const place = editable[1].split(/\s--?[a-zA-Z]/)[0].trim();
       const isPlain = !LOCATION.test(place) && !splitRequirement(place)?.url;
-      return [{ kind: "requirement", value: isPlain ? `./${place}` : place }];
+      return [...options, { kind: "requirement", value: isPlain ? `./${place}` : place }];
     }
-    if (!line || line.startsWith("-")) return [];
+    if (!line || line.startsWith("-")) return options;
     const option = line.search(/\s--?[a-zA-Z]/);
     return [{ kind: "requirement", value: option === -1 ? line : line.slice(0, option) }];
   });
@@ -316,14 +372,16 @@ function readRequirementsLines(content) {
  * @returns {{
  *   deps: Array<{ name: string, versionSpec: string|null }>,
  *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>,
- *   skippedIncludes: string[]
+ *   skippedIncludes: string[],
+ *   sources: Array<{ index: string }>
  * }}
  */
 function parseRequirementsTxtLines(content) {
   const lines = readRequirementsLines(content);
   const valuesOf = (kind) => lines.filter((l) => l.kind === kind).map((l) => l.value);
   const { deps, dangerousDeps } = readRequirements(valuesOf("requirement"));
-  return { deps, dangerousDeps, skippedIncludes: valuesOf("include") };
+  const sources = valuesOf("index").flatMap(indexSource);
+  return { deps, dangerousDeps, skippedIncludes: valuesOf("include"), sources };
 }
 
 /**
@@ -377,7 +435,10 @@ function mergePythonDeps(allDeps) {
         ? null
         : inactiveSpecs.join("||");
     const extras = [...new Set(group.flatMap((d) => d.extras ?? []))];
-    return createDep(group[0].name, spec, extras, active.length > 0);
+    return {
+      ...createDep(group[0].name, spec, extras, active.length > 0),
+      ...(group.some((d) => d.isFromPypi) && { isFromPypi: true }),
+    };
   });
 }
 
@@ -457,20 +518,32 @@ function sourcesOf({ dangerousDeps = [], privatePkgs = [], sources = [] }) {
   ];
 }
 
+/** Tables whose `url` is a package index, and single settings that name one. */
+const INDEX_TABLE = /^\s*\[\[?\s*(?:source|package\.source|tool\.(?:uv\.index|(?:poetry|pdm)\.source|rye\.sources))\s*\]/;
+const INDEX_SETTING =
+  /(?:^\s*(?:extra-)?index-url\s*=\s*\[?|^\s*"url"\s*:|[{,]\s*registry\s*=)\s*["']([^"']+)["']/;
+
 /**
  * Finds sources in a damaged file, so that its private names are still not looked up.
- * Only looks at single lines such as `tool = { git = "…" }` and `"tool @ git+https://…"`.
+ * Only looks at single lines such as `tool = { git = "…" }`, `"tool @ git+https://…"` and the
+ * address of a package index.
  * @param {string} content
- * @returns {Array<{ dangerous: object }>}
+ * @returns {Array<{ dangerous: object }|{ index: string }>}
  */
 function guessSources(content) {
-  return content.split(/\r?\n/).flatMap((line) => {
-    if (line.length > 500) return [];
+  let isIndexTable = false;
+  return content.split(/\r?\n/).flatMap((rawLine) => {
+    if (rawLine.length > 500) return [];
+    // Long runs of spaces would make the searches below slow.
+    const line = rawLine.replace(/\s+/g, " ");
+    if (/^\s*\[/.test(line)) isIndexTable = INDEX_TABLE.test(line);
+    const index = (isIndexTable && line.match(/^\s*url\s*=\s*["']([^"']+)/)) || line.match(INDEX_SETTING);
+    if (index) return indexSource(index[1]);
     const table = line.match(/^\s*["']?([A-Za-z0-9][\w.-]*)["']?\s*=\s*\[?\s*\{/);
     const isElsewhere =
       table && /[{,\s](?:git|hg|svn|bzr|path|url|file|index|source|workspace)\s*=/.test(line);
-    const address = line.match(/^[\s"'\w=[-]*?([A-Za-z0-9][\w.-]{0,100})\s*(?:\[[^\]]*\])?\s*@\s*[a-z][a-z+]*:/i);
-    const name = isElsewhere ? table[1] : address?.[1];
+    const address = line.includes("@") && line.match(/^[\s"'\w=[-]*?([A-Za-z0-9][\w.-]{0,100})\s*(?:\[[^\]]*\])?\s*@\s*[a-z][a-z+]*:/i);
+    const name = isElsewhere ? table[1] : address && address[1];
     return name ? [{ dangerous: nonRegistryDep(name, "unknown", "from a file that could not be read") }] : [];
   });
 }
@@ -479,6 +552,8 @@ function guessSources(content) {
  * Holds packages back that any of the files takes from Git, a folder, a URL or a private index,
  * so that a file naming only the package does not lead to a lookup on PyPI. Packages from a
  * lock file are kept, because it says itself where each one comes from.
+ * When a file names a private index for all packages, nobody can tell which of them come from
+ * there, so all are held back.
  * @param {Array<{ deps: object[], dangerousDeps?: object[], privatePkgs?: object[], sources?: object[] }>} parts
  * @returns {{ deps: object[], dangerousDeps: object[], privatePkgs: object[] }}
  */
@@ -487,19 +562,35 @@ function settleSources(parts) {
   const keyOf = (dep) => normalizePackageName(dep.name);
   const listed = new Set([...dangerousDeps, ...privatePkgs].map(keyOf));
   const sources = new Map();
-  for (const source of parts.flatMap((part) => part.sources ?? [])) {
+  const allSources = parts.flatMap((part) => part.sources ?? []);
+  const index = allSources.find((source) => source.index)?.index;
+  for (const source of allSources) {
+    if (source.index) continue;
     const key = keyOf(source.dangerous ?? source.privatePkg);
     if (!sources.has(key)) sources.set(key, source);
   }
-  const isHeldBack = (dep) => !dep.version && (listed.has(keyOf(dep)) || sources.has(keyOf(dep)));
-  const added = [...new Set(deps.filter(isHeldBack).map(keyOf))]
-    .filter((key) => !listed.has(key))
-    .map((key) => sources.get(key));
+  const fromPypi = new Set(deps.filter((dep) => dep.isFromPypi).map(keyOf));
+  const isHeldBack = (dep) =>
+    !dep.version && ((index && !fromPypi.has(keyOf(dep))) || listed.has(keyOf(dep)) || sources.has(keyOf(dep)));
+  const heldBack = new Map(deps.filter(isHeldBack).map((dep) => [keyOf(dep), dep.name]));
+  const added = [...heldBack]
+    .filter(([key]) => !listed.has(key))
+    .map(([key, name]) => sources.get(key) ?? { privatePkg: { name, url: index } });
   return {
     deps: mergePythonDeps(deps.filter((dep) => !isHeldBack(dep))),
     dangerousDeps: [...dangerousDeps, ...added.flatMap((s) => s.dangerous ?? [])],
     privatePkgs: [...privatePkgs, ...added.flatMap((s) => s.privatePkg ?? [])],
   };
+}
+
+/**
+ * Lists every package a manifest declares, wherever it comes from. A lock file says that itself.
+ * @param {Array<{ deps: object[], dangerousDeps: object[], privatePkgs: object[] }>} parts
+ * @returns {Array<{ name: string, extras?: string[] }>}
+ */
+function declaredIn(parts) {
+  const { deps, dangerousDeps, privatePkgs } = joinParts(parts);
+  return [...deps, ...dangerousDeps, ...privatePkgs];
 }
 
 /**
@@ -526,7 +617,9 @@ function readPackageTable(table, indexUrls) {
             matchesSpec("3.99", normalizePoetrySpec(options.python)));
         const spec = typeof options.version === "string" ? normalizePoetrySpec(options.version) : null;
         const extras = Array.isArray(options.extras) ? options.extras.map((e) => normalizeExtra(String(e))) : [];
-        deps.push(createDep(name, spec, extras, isActive));
+        // "source" and "index" name PyPI here, or readSource would have found another place.
+        const isFromPypi = Boolean(options.source ?? options.index);
+        deps.push({ ...createDep(name, spec, extras, isActive), ...(isFromPypi && { isFromPypi }) });
       }
     }
   }
@@ -574,19 +667,46 @@ function readPyprojectToml(content, includeTests = false) {
   ];
   const poetryTables = [poetryDeps, ...(includeTests ? devTables : [])];
   const poetryIndexes = readIndexUrls(poetry.source);
+  const uvIndexes = readIndexUrls(uv.index);
+  // Packages that `[tool.uv.sources]` assigns to PyPI, also when other indexes are set up.
+  const fromPypi = new Set(
+    Object.entries(isTable(uv.sources) ? uv.sources : {})
+      .filter(([name, value]) =>
+        [value].flat().every((options) => isTable(options) && options.index && !readSource(name, options, uvIndexes)),
+      )
+      .map(([name]) => normalizePackageName(name)),
+  );
+  const listed = readRequirements(requirements);
   const parts = [
-    readRequirements(requirements),
+    {
+      ...listed,
+      deps: listed.deps.map((dep) =>
+        fromPypi.has(normalizePackageName(dep.name)) ? { ...dep, isFromPypi: true } : dep,
+      ),
+    },
     ...poetryTables.map((table) => readPackageTable(table, poetryIndexes)),
   ];
 
   // A source given for a package also applies where another table or file only names it.
-  const unread = [...tables(project?.["optional-dependencies"]), ...tables(groups), uv["dev-dependencies"]];
+  const unread = [
+    ...tables(project?.["optional-dependencies"]),
+    ...tables(groups),
+    uv["dev-dependencies"],
+    uv["override-dependencies"],
+    uv["constraint-dependencies"],
+  ];
   const sources = [
-    ...readTableSources(uv.sources, readIndexUrls(uv.index)),
+    ...readTableSources(uv.sources, uvIndexes),
+    // Indexes marked "explicit" only serve packages that name them.
+    ...list(uv.index).filter((entry) => entry?.explicit !== true).flatMap((entry) => indexSource(entry?.url)),
+    ...[uv["index-url"], ...list(uv["extra-index-url"]), ...list(uv["find-links"])].flatMap(indexSource),
+    ...[uv.pip?.["index-url"], ...list(uv.pip?.["extra-index-url"]), ...list(uv.pip?.["find-links"])].flatMap(indexSource),
+    ...list(poetry.source).filter((entry) => entry?.priority !== "explicit").flatMap((entry) => indexSource(entry?.url)),
+    ...[...list(tool?.pdm?.source), ...list(tool?.rye?.sources)].flatMap((entry) => indexSource(entry?.url)),
     ...sourcesOf(readRequirements(unread.flatMap(list))),
     ...[poetryDeps, ...devTables].flatMap((table) => readTableSources(table, poetryIndexes)),
   ];
-  return { ...settleSources([...parts, { deps: [], sources }]), sources };
+  return { ...settleSources([...parts, { deps: [], sources }]), sources, declared: declaredIn(parts) };
 }
 
 /**
@@ -622,7 +742,10 @@ function readSetupCfg(content) {
   const isPointer = (text) => /^\s*(?:file|attr):/.test(text);
   return {
     ...readRequirements(requirements.filter((text) => !isPointer(text))),
-    sources: sourcesOf(readRequirements(addresses)),
+    sources: [
+      ...sourcesOf(readRequirements(addresses)),
+      ...[...content.matchAll(/^(?:index_url|find_links)[ \t]*=[ \t]*(\S+)/gm)].flatMap((match) => indexSource(match[1])),
+    ],
     note: requirements.some(isPointer)
       ? "setup.cfg takes its dependencies from another file, which was not read."
       : null,
@@ -642,10 +765,11 @@ function readPipfile(content, includeTests = false) {
   const parts = [data.packages, includeTests ? data["dev-packages"] : null].map((table) =>
     readPackageTable(table, indexUrls),
   );
-  const sources = [data.packages, data["dev-packages"]].flatMap((table) =>
-    readTableSources(table, indexUrls),
-  );
-  return { ...settleSources([...parts, { deps: [], sources }]), sources };
+  const sources = [
+    ...[data.packages, data["dev-packages"]].flatMap((table) => readTableSources(table, indexUrls)),
+    ...[...indexUrls.values()].flatMap(indexSource),
+  ];
+  return { ...settleSources([...parts, { deps: [], sources }]), sources, declared: declaredIn(parts) };
 }
 
 /**

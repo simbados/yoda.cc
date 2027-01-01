@@ -23,10 +23,12 @@ import { readNpmFile } from "../npm/lockRegistry.js";
 import { readPythonFile, readPythonLock } from "../python/lockParser.js";
 import {
   guessSources,
+  indexSource,
   settleSources,
   readRequirements,
   readRequirementsLines,
   sourcesOf,
+  withPrivacyNote,
 } from "../python/parserCore.js";
 import { isTestDirectory, isTestRequirementsFile } from "../python/testFilter.js";
 import { readGoFile } from "../go/moduleFilter.js";
@@ -96,6 +98,10 @@ async function parseRequirementsTxtAsync(
   const sources = [];
 
   for (const { kind, value } of readRequirementsLines(content)) {
+    if (kind === "index") {
+      sources.push(...indexSource(value));
+      continue;
+    }
     if (kind !== "requirement") {
       const includePath = value;
 
@@ -349,7 +355,7 @@ async function parseGithubDependencies({ owner, repo, ref, subpath }, options = 
   ].filter(Boolean);
   return {
     deps,
-    note: notes.length > 0 ? notes.join(" ") : null,
+    note: withPrivacyNote(notes.join(" "), deps),
     privateCount: privatePkgs.length,
     privatePkgs,
     dangerousDeps,
@@ -403,16 +409,16 @@ function markFromGoMod(modules, modContent) {
  */
 async function parseGithubGoDependencies(githubRef) {
   const { filename, content, fileNames } = await fetchFirstFile(githubRef, "Go", GO_FILENAMES);
-  const result = readGoFile(filename, content);
-  if (filename === "go.mod" || !fileNames.has("go.mod")) return result;
+  if (filename === "go.mod" || !fileNames.has("go.mod")) return readGoFile(filename, content);
 
   const { owner, repo, ref, subpath } = githubRef;
   const modPath = resolvePath(subpath, "go.mod");
   const modContent = await fetchFileContent(owner, repo, modPath, ref).catch(() => null);
+  const result = readGoFile(filename, content, modContent);
   if (modContent) return { ...result, deps: markFromGoMod(result.deps, modContent) };
   const note =
     "The go.mod next to this go.sum could not be read, so direct dependencies are unknown.";
-  return { ...result, note };
+  return { ...result, note: [note, result.note].filter(Boolean).join(" ") };
 }
 
 /**

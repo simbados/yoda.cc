@@ -16,6 +16,7 @@
  *   - source omitted  — workspace member or the project itself; not resolvable
  */
 
+import { hideCredentials } from "../util/credentials.js";
 import { cargoLockGraph } from "./lockGraph.js";
 import { isCratesIoSource, parseCargoLock, parseCargoToml } from "./parserCore.js";
 
@@ -37,7 +38,7 @@ export function partitionCargoPackages(packages) {
     if (isCratesIoSource(pkg.source)) {
       publicPkgs.push(pkg);
     } else if (pkg.source) {
-      privatePkgs.push({ name: pkg.name, url: pkg.source });
+      privatePkgs.push({ name: pkg.name, url: hideCredentials(pkg.source) });
     }
   }
 

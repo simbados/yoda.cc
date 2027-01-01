@@ -55,6 +55,9 @@
 
 import { resolveAlias } from "./parserCore.js";
 
+/** What an empty address in bun.lock stands for. */
+const DEFAULT_REGISTRY = "https://registry.npmjs.org/";
+
 /**
  * Finds the position of the '@' that separates the package name from the
  * version/spec in a canonical "name@spec" string. Skips past a leading "@" and
@@ -78,15 +81,14 @@ function findVersionDelimiter(canonical) {
 
 /**
  * Categorises a canonical "name@<spec>" string into one of Bun's resolution
- * kinds by inspecting the spec prefix. npm semver versions never start with
- * any of these reserved prefixes ("workspace:", "file:", "https://", etc.),
- * so prefix matching is unambiguous.
+ * kinds by inspecting the spec prefix. Only an exact version counts as an npm
+ * package; anything unknown is "other" and never looked up.
  *
  * Returns null when the canonical cannot be split at all (no '@' delimiter,
  * empty name, or empty spec).
  *
  * @param {string} canonical - canonical "name@<spec>" string from value[0]
- * @returns {{ name: string, kind: 'npm'|'workspace'|'root'|'alias'|'file'|'link'|'git'|'github'|'tarball', version?: string, spec?: string }|null}
+ * @returns {{ name: string, kind: 'npm'|'workspace'|'root'|'alias'|'file'|'link'|'git'|'github'|'tarball'|'other', version?: string, spec?: string }|null}
  */
 function detectBunResolution(canonical) {
   const atIdx = findVersionDelimiter(canonical);
@@ -106,7 +108,9 @@ function detectBunResolution(canonical) {
     return { name, kind: "tarball", spec };
   }
 
-  return { name, kind: "npm", version: spec };
+  if (/^v?\d+\.\d+\.\d+/.test(spec)) return { name, kind: "npm", version: spec };
+  const isGit = /^(?:git|ssh|gitlab|bitbucket|gist)\b|^[\w.-]+@[\w.-]+:/.test(spec);
+  return { name, kind: isGit ? "git" : "other", spec };
 }
 
 /**
@@ -177,11 +181,10 @@ function stripTrailingCommas(str) {
  *      filtered out here — workspace/root entries are silently dropped,
  *      and file/link/git/github/tarball entries are surfaced separately via
  *      parseBunDangerousDeps so they appear in the non-standard sources block.
- *   4. Extract the resolved tarball URL from value[1] (strings only — value[1]
- *      is an info object for non-npm variants and is treated as no URL).
+ *   4. Extract the address from value[1]. Empty means the public registry.
  *   5. When includeTests is false, derive the set of dev-only direct dep
  *      names from the `workspaces` section and exclude matching packages.
- *   6. Deduplicate by "name@version".
+ *   6. Deduplicate by name, version and address.
  *
  * @param {string}  content              - raw bun.lock file content
  * @param {boolean} [includeTests=false] - when true, dev-only packages are included
@@ -213,14 +216,10 @@ function parseBunLock(content, includeTests = false) {
         : { name: res.name, versionSpec: res.version };
     if (!version) continue;
 
-    const dedupeKey = `${name}@${version}`;
-    if (pkgMap.has(dedupeKey)) continue;
-
-    const rawUrl = Array.isArray(value) && typeof value[1] === "string" ? value[1] : null;
-    // Only accept https:// URLs — rejects file:, javascript:, and internal-network schemes.
-    const resolved = rawUrl && rawUrl.startsWith("https://") ? stripUrlHash(rawUrl) : null;
-
-    pkgMap.set(dedupeKey, { name, version, resolved });
+    // Bun leaves the address empty for the public registry, and only then.
+    const address = typeof value[1] === "string" ? stripUrlHash(value[1]) || DEFAULT_REGISTRY : null;
+    const dedupeKey = `${name}@${version} ${address}`;
+    if (!pkgMap.has(dedupeKey)) pkgMap.set(dedupeKey, { name, version, resolved: address });
   }
 
   return Array.from(pkgMap.values());
@@ -259,6 +258,7 @@ function parseBunDangerousDeps(content) {
     git: "git source (git+)",
     github: "github shorthand (github:)",
     tarball: "direct tarball URL",
+    other: "local file or other source",
   };
 
   const seen = new Set();

@@ -5,7 +5,7 @@
 import { parseFirstFile, readLocalFile } from "../localFiles.js";
 import { CARGO_FILENAMES } from "../ecosystems.js";
 import { readCargoFile } from "./crateFilter.js";
-import { normalizeCrateName, parseCargoToml } from "./parserCore.js";
+import { directCrateNames, normalizeCrateName, parseCargoToml } from "./parserCore.js";
 
 /**
  * Reads the Cargo.lock or, without one, the Cargo.toml. Dependencies from outside a
@@ -20,7 +20,12 @@ export function parseDependencyFile(projectPath, { includeTests = false } = {}) 
   const result = parseFirstFile(projectPath, "Rust", CARGO_FILENAMES, (filename, content) =>
     readCargoFile(filename, content, includeTests),
   );
-  return { ...result, dangerousDeps: readCargoToml(projectPath, includeTests).dangerousDeps };
+  const { dangerousDeps } = readCargoToml(projectPath, includeTests);
+  if (result.source === "Cargo.toml") return { ...result, dangerousDeps };
+  // The Cargo.lock says itself whether a patch is in use.
+  const locked = new Set([...result.deps, ...result.privatePkgs].map((dep) => normalizeCrateName(dep.name)));
+  const isLocked = (dep) => dep.isPatched && locked.has(normalizeCrateName(dep.name));
+  return { ...result, dangerousDeps: dangerousDeps.filter((dep) => !isLocked(dep)) };
 }
 
 /**
@@ -30,7 +35,7 @@ export function parseDependencyFile(projectPath, { includeTests = false } = {}) 
  * @returns {Set<string>} normalised names, empty when there is no readable Cargo.toml
  */
 export function readDirectNamesFromCargoToml(dirPath, includeTests = false) {
-  return new Set(readCargoToml(dirPath, includeTests).deps.map((d) => normalizeCrateName(d.name)));
+  return new Set(directCrateNames(readCargoToml(dirPath, includeTests)).map(normalizeCrateName));
 }
 
 /**

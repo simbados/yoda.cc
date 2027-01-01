@@ -19,7 +19,9 @@ import {
   readManifestJson,
   readPipfile,
   readPyprojectToml,
+  indexSource,
   readRequirements,
+  withPrivacyNote,
   readRequirementsLines,
   readSetupCfg,
 } from "./parserCore.js";
@@ -81,9 +83,14 @@ function parseRequirementsTxt(
   visited.add(realFilePath);
   const deps = [];
   const dangerousDeps = [];
+  const sources = [];
   const dir = path.dirname(filePath);
 
   for (const { kind, value } of readRequirementsLines(content)) {
+    if (kind === "index") {
+      sources.push(...indexSource(value));
+      continue;
+    }
     if (kind !== "requirement") {
       const includePath = value;
 
@@ -125,6 +132,7 @@ function parseRequirementsTxt(
         );
         if (kind === "include") deps.push(...sub.deps);
         dangerousDeps.push(...sub.dangerousDeps);
+        sources.push(...sub.sources);
       } catch {
         /* unreadable include — skip silently */
       }
@@ -136,7 +144,7 @@ function parseRequirementsTxt(
     dangerousDeps.push(...entry.dangerousDeps);
   }
 
-  return { deps, dangerousDeps };
+  return { deps, dangerousDeps, sources };
 }
 
 /**
@@ -158,6 +166,7 @@ function parseRequirementsFiles(projectPath, includeTests) {
   const visited = new Set();
   const allDeps = [];
   const allDangerousDeps = [];
+  const packageSources = [];
   const sources = [];
 
   for (const file of REQUIREMENTS_FILES) {
@@ -174,15 +183,16 @@ function parseRequirementsFiles(projectPath, includeTests) {
     if (visited.has(realFullPath)) continue;
     try {
       const content = fs.readFileSync(fullPath, "utf8");
-      const { deps, dangerousDeps } = parseRequirementsTxt(
+      const result = parseRequirementsTxt(
         content,
         fullPath,
         projectPath,
         visited,
         includeTests,
       );
-      allDeps.push(...deps);
-      allDangerousDeps.push(...dangerousDeps);
+      allDeps.push(...result.deps);
+      allDangerousDeps.push(...result.dangerousDeps);
+      packageSources.push(...result.sources);
       sources.push(file);
     } catch (err) {
       throw new Error(`Failed to parse ${file}: ${err.message}`);
@@ -193,6 +203,7 @@ function parseRequirementsFiles(projectPath, includeTests) {
   return {
     deps: mergePythonDeps(allDeps),
     dangerousDeps: allDangerousDeps,
+    sources: packageSources,
     source: sources.join(", "),
   };
 }
@@ -281,7 +292,7 @@ function parseDependencyFile(projectPath, options = {}) {
     // The other files can say that a package does not come from PyPI.
     const sources = PYTHON_FILENAMES.flatMap((file) => readSourcesOnly(projectPath, file));
     const { deps, privatePkgs, dangerousDeps } = settleSources([result, { deps: [], sources }]);
-    return { deps, source, note, privateCount: privatePkgs.length, privatePkgs, dangerousDeps };
+    return { deps, source, note: withPrivacyNote(note, deps), privateCount: privatePkgs.length, privatePkgs, dangerousDeps };
   }
 
   throw new Error(

@@ -9,6 +9,9 @@ import { fetchCached } from "../util/http.js";
 
 const REGISTRY = "https://registry.npmjs.org";
 
+/** A name as opposed to an address or a path. Old names can contain unusual characters. */
+const PACKAGE_NAME = /^(?:@[^/@\s:?#%]+\/)?[^./@\s:?#%][^/@\s:?#%]*$/;
+
 /** @type {Map<string, object|null>} */
 const cache = new Map();
 
@@ -52,9 +55,11 @@ function selectUsedParts(data) {
  * Results are cached by exact name, because old names can differ only in capitals
  * (JSONStream and jsonstream are two packages).
  * @param {string} name - package name (scoped or plain)
- * @returns {Promise<object|null>} registry document, or null if not found
+ * @returns {Promise<object|null>} registry document, or null if not found. Addresses and
+ *   paths are not looked up
  */
 async function fetchPackageInfo(name) {
+  if (!PACKAGE_NAME.test(name)) return null;
   if (cache.has(name)) return cache.get(name);
   const data = await fetchCached(`${REGISTRY}/${encodePackageName(name)}`, {
     serviceName: "npm registry",

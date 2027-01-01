@@ -24,7 +24,7 @@ import * as go from "./go/parser.js";
 import { resolveDependencies as resolveGo } from "./go/depResolver.js";
 import * as rust from "./rust/parser.js";
 import { resolveDependencies as resolveRust } from "./rust/depResolver.js";
-import { parseCargoToml } from "./rust/parserCore.js";
+import { directCrateNames, parseCargoToml } from "./rust/parserCore.js";
 import {
   parseGithubNpmDependencies,
   parseGithubGoDependencies,
@@ -69,7 +69,7 @@ async function readDirectRustNamesFromGithub({ owner, repo, ref, subpath }) {
   const content = await fetchFileContent(owner, repo, filePath, ref);
   if (!content) return [];
   try {
-    return parseCargoToml(content).deps.map((d) => d.name);
+    return directCrateNames(parseCargoToml(content));
   } catch {
     return [];
   }

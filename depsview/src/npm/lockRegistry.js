@@ -9,6 +9,7 @@
  * browser (web UI).
  */
 
+import { hideCredentials } from "../util/credentials.js";
 import { parsePackageJson } from "./parserCore.js";
 import { partitionNpmPackages } from "./registryFilter.js";
 import { parsePackageLock } from "./lockParser.js";
@@ -45,12 +46,14 @@ import {
  *                                  Non-registry dependency entries surfaced in the
  *                                  "non-standard sources" block (file:/link:/git:/
  *                                  github:/tarball entries from a lock file).
+ *   recordsAddresses {Function} - recordsAddresses(content) → boolean, false when the format leaves out where packages come from
  *   getGraph    {Function} - getGraph(content, includeTests) → dependency graph
  *                            (see util/dependencyPaths.js) used for dependency paths.
  */
 export const NPM_LOCK_FILES = [
   {
     filename: "package-lock.json",
+    recordsAddresses: () => true,
     getGraph: readPackageLockGraph,
     parse: parsePackageLock,
     getNote: () => null,
@@ -59,6 +62,7 @@ export const NPM_LOCK_FILES = [
   },
   {
     filename: "pnpm-lock.yaml",
+    recordsAddresses: () => false,
     getGraph: readPnpmLockGraph,
     parse: parsePnpmLock,
     getNote: getPnpmNote,
@@ -67,6 +71,7 @@ export const NPM_LOCK_FILES = [
   },
   {
     filename: "bun.lock",
+    recordsAddresses: () => true,
     getGraph: readBunLockGraph,
     parse: parseBunLock,
     getNote: () => null,
@@ -75,6 +80,7 @@ export const NPM_LOCK_FILES = [
   },
   {
     filename: "yarn.lock",
+    recordsAddresses: (content) => getYarnMajorVersion(content) === 1,
     getGraph: readYarnLockGraph,
     parse: parseYarnLock,
     getNote: () =>
@@ -87,6 +93,23 @@ export const NPM_LOCK_FILES = [
   },
 ];
 
+/** Shown with the results of a package.json, which cannot tell private names from public ones. */
+const MANIFEST_NOTE =
+  "package.json does not say which registry a package comes from, so all packages with a version or range were looked up on the public npm registry.";
+
+/**
+ * Returns the question for a lock file that could say where packages come from, but does not.
+ * npm writes such files with the setting "omit-lockfile-registry-resolved".
+ * @param {string} filename
+ * @returns {string}
+ */
+function noAddressWarning(filename) {
+  return `This ${filename} does not say where its packages come from. If this project uses a private registry, depsview cannot tell its packages apart from public ones and will look them up on the public npm registry. This can reveal internal package names to npm. If the project only uses public packages, you can safely continue.`;
+}
+
+/** Removes passwords and tokens from a dependency that comes from elsewhere. */
+const withoutCredentials = (dep) => ({ ...dep, spec: hideCredentials(String(dep.spec)) });
+
 /**
  * Reads the content of an npm dependency file.
  * @param {string} filename - one of NPM_FILENAMES
@@ -98,7 +121,7 @@ export const NPM_LOCK_FILES = [
  *   note: string|null,
  *   warning: string|null,
  *   privateCount: number,
- *   privatePkgs: Array<{ name: string, url: string }>,
+ *   privatePkgs: Array<{ name: string, url: string, reason?: string }>,
  *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>,
  *   graph?: object|null
  * }} `graph` only for lock files, see readLockGraph
@@ -107,20 +130,21 @@ export function readNpmFile(filename, content, includeTests) {
   const lock = NPM_LOCK_FILES.find((entry) => entry.filename === filename);
   if (!lock) {
     const { deps, dangerousDeps } = parsePackageJson(content, includeTests);
-    const nothingSkipped = { note: null, warning: null, privateCount: 0, privatePkgs: [] };
-    return { deps, source: filename, ...nothingSkipped, dangerousDeps };
+    const nothingSkipped = { note: MANIFEST_NOTE, warning: null, privateCount: 0, privatePkgs: [] };
+    return { deps, source: filename, ...nothingSkipped, dangerousDeps: dangerousDeps.map(withoutCredentials) };
   }
-  const { publicPkgs, privateCount, privatePkgs } = partitionNpmPackages(
+  const { publicPkgs, privateCount, privatePkgs, isGuess } = partitionNpmPackages(
     lock.parse(content, includeTests),
+    { recordsAddresses: lock.recordsAddresses(content) },
   );
   return {
     deps: publicPkgs,
     source: filename,
     note: lock.getNote(content),
-    warning: lock.getWarning(content, includeTests),
+    warning: lock.getWarning(content, includeTests) ?? (isGuess ? noAddressWarning(filename) : null),
     privateCount,
-    privatePkgs,
-    dangerousDeps: lock.getDangerousDeps(content, includeTests),
+    privatePkgs: privatePkgs.map((pkg) => ({ ...pkg, url: hideCredentials(pkg.url) })),
+    dangerousDeps: lock.getDangerousDeps(content, includeTests).map(withoutCredentials),
     graph: readLockGraph(filename, content, includeTests),
   };
 }

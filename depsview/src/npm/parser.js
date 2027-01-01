@@ -28,8 +28,8 @@ function parseDependencyFile(projectPath, { includeTests = false } = {}) {
  */
 function readDirectNamesFromPackageJson(dirPath, includeTests) {
   try {
-    const { deps } = parsePackageJson(readLocalFile(dirPath, "package.json"), includeTests);
-    return new Set(deps.map((d) => d.name.toLowerCase()));
+    const { deps, dangerousDeps } = parsePackageJson(readLocalFile(dirPath, "package.json"), includeTests);
+    return new Set([...deps, ...dangerousDeps].map((d) => d.name.toLowerCase()));
   } catch {
     return new Set();
   }

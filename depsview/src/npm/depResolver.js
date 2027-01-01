@@ -24,7 +24,7 @@ import {
 import { fetchDownloadCounts } from "./npmStatsClient.js";
 import { createBatchLoader } from "../util/batchLoader.js";
 import { resolveVersion, canReuseVersion } from "./versionResolver.js";
-import { isNonRegistrySpec, resolveAlias } from "./parserCore.js";
+import { isRegistrySpec, resolveAlias } from "./parserCore.js";
 import { packageId } from "../util/dependencyPaths.js";
 import { Semaphore } from "../util/semaphore.js";
 
@@ -140,7 +140,7 @@ function buildErrorResult(name, version, error, releaseCount = 0) {
  */
 function dependenciesOf(packageData, version) {
   return Object.entries(packageData.versions?.[version]?.dependencies ?? {})
-    .filter(([, spec]) => !isNonRegistrySpec(spec))
+    .filter(([, spec]) => isRegistrySpec(spec))
     .sort(([a], [b]) => nameOrder.compare(a, b))
     .map(([name, spec]) => ({ ...resolveAlias(name, spec), installName: name }));
 }

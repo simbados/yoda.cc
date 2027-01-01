@@ -1,20 +1,32 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parsePackageJson, isNonRegistrySpec } from "../../src/npm/parserCore.js";
+import { parsePackageJson, isRegistrySpec } from "../../src/npm/parserCore.js";
 
-describe("isNonRegistrySpec", () => {
-  it("returns true for file: prefix", () => assert.ok(isNonRegistrySpec("file:../local")));
-  it("returns true for link: prefix", () => assert.ok(isNonRegistrySpec("link:../pkg")));
-  it("returns true for workspace: prefix", () => assert.ok(isNonRegistrySpec("workspace:*")));
-  it("returns true for git+ prefix", () =>
-    assert.ok(isNonRegistrySpec("git+https://github.com/x/y")));
-  it("returns true for https: prefix", () =>
-    assert.ok(isNonRegistrySpec("https://example.invalid/pkg.tgz")));
-  it("returns true for relative path ./", () => assert.ok(isNonRegistrySpec("./local")));
-  it("returns true for non-string", () => assert.ok(isNonRegistrySpec(null)));
-  it("returns false for plain semver range", () => assert.ok(!isNonRegistrySpec("^1.2.3")));
-  it("returns false for exact version", () => assert.ok(!isNonRegistrySpec("4.17.21")));
-  it("returns false for *", () => assert.ok(!isNonRegistrySpec("*")));
+describe("isRegistrySpec", () => {
+  it("returns false for file: prefix", () => assert.ok(!isRegistrySpec("file:../local")));
+  it("returns false for link: prefix", () => assert.ok(!isRegistrySpec("link:../pkg")));
+  it("returns false for workspace: prefix", () => assert.ok(!isRegistrySpec("workspace:*")));
+  it("returns false for git+ prefix", () =>
+    assert.ok(!isRegistrySpec("git+https://github.com/x/y")));
+  it("returns false for https: prefix", () =>
+    assert.ok(!isRegistrySpec("https://example.invalid/pkg.tgz")));
+  it("returns false for relative path ./", () => assert.ok(!isRegistrySpec("./local")));
+  it("returns false for non-string", () => assert.ok(!isRegistrySpec(null)));
+  it("returns true for plain semver range", () => assert.ok(isRegistrySpec("^1.2.3")));
+  it("returns true for exact version", () => assert.ok(isRegistrySpec("4.17.21")));
+  it("returns true for *", () => assert.ok(isRegistrySpec("*")));
+
+  for (const spec of ["", "^1.2.3 || >=2 <3", "1.0.0 - 2.0.0", "v1.0.0-rc.1+build", "latest", "npm:lodash@^4", "npm:@a/b", "npm:^1"]) {
+    it(`takes "${spec}" for the registry`, () => assert.ok(isRegistrySpec(spec)));
+  }
+  for (const spec of [
+    "example-invalid/tool", "example-invalid/tool#main", "gitlab:example-invalid/tool", "gist:abc",
+    "git@host.invalid:a/tool.git", "ssh://git@host.invalid/tool.git", "http://host.invalid/tool.tgz",
+    "portal:../tool", "patch:x", "catalog:", "jsr:^1", "corp:^1", "~/tool", "..", "tool-1.0.0.tgz",
+    "npm:example-invalid/tool@1", "npm:tool@example-invalid/tool",
+  ]) {
+    it(`takes "${spec}" for something else`, () => assert.ok(!isRegistrySpec(spec)));
+  }
 });
 
 describe("parsePackageJson — dependencies only", () => {
@@ -116,5 +128,19 @@ describe("parsePackageJson — empty sections", () => {
     const content = JSON.stringify({ dependencies: { lodash: "" } });
     const { deps } = parsePackageJson(content);
     assert.equal(deps[0].versionSpec, null);
+  });
+});
+
+describe("parsePackageJson — overrides", () => {
+  it("does not list a package that an override takes from elsewhere", () => {
+    const { deps, dangerousDeps } = parsePackageJson(
+      JSON.stringify({
+        dependencies: { a: "^1", "@example-invalid/b": "^1", c: "^1", d: "^1", e: "^1" },
+        overrides: { "a@^1": "example-invalid/a", x: { d: "file:../d" }, c: { ".": "file:../c" }, d: "^2", e: "$e" },
+        resolutions: { "**/@example-invalid/b": "git@host.invalid:b.git", "x/d": "file:../d" },
+      }),
+    );
+    assert.deepEqual(deps.map((dep) => dep.name), ["d", "e"]);
+    assert.deepEqual(dangerousDeps.map((dep) => dep.reason), ["git reference", "git reference", "local path"]);
   });
 });

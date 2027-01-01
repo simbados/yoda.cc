@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readNpmFile } from "../../src/npm/lockRegistry.js";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -496,8 +497,9 @@ describe("parseBunLock", () => {
           "@parent/pkg/@child/dep": ["@child/dep@2.0.0", "", {}, "sha512-x"],
         },
       });
-      const deps = parseBunLock(content);
+      const { deps, privateCount } = readNpmFile("bun.lock", content, false);
       assert.equal(deps.filter((d) => d.name === "@child/dep").length, 1);
+      assert.equal(privateCount, 0);
     });
 
     it("keeps the resolved URL from the canonical direct entry, not the empty nested path entry", () => {

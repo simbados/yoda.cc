@@ -37,11 +37,11 @@ export function summaryText(total, direct) {
 }
 
 /**
- * Says how many private packages were left out.
+ * Says how many packages were not looked up, because their names may be private.
  * @param {number} count
  * @returns {string|null} null when there are none
  */
 export function skippedNote(count) {
   if (!count) return null;
-  return `${count} private package${count === 1 ? "" : "s"} skipped (not on public registry).`;
+  return `${count} package${count === 1 ? "" : "s"} not checked (source is not the public registry, or not known).`;
 }

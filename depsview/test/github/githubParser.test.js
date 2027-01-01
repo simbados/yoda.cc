@@ -699,7 +699,7 @@ describe("parseGithubGoDependencies", () => {
       deps.filter((d) => !d.indirect).map((d) => `${d.name}@${d.version}`),
       ["github.com/x/d@v1.0.1", "github.com/x/fork@v1.0.0", "github.com/x/fork@v2.0.0"],
     );
-    assert.equal(note, null);
+    assert.match(note, /^Go files do not say which modules are private/);
   });
 
   it("falls back to go.mod when go.sum is absent", async () => {
@@ -764,8 +764,8 @@ describe("parseGithubGoDependencies", () => {
       return parseGithubGoDependencies({ owner: "owner", repo: "repo", ref: "HEAD", subpath: "" });
     }
 
-    it("is null for a Go 1.17+ go.mod", async () => {
-      assert.equal((await parseSingleFile("go.mod", GO_MOD)).note, null);
+    it("only tells about private modules for a Go 1.17+ go.mod", async () => {
+      assert.match((await parseSingleFile("go.mod", GO_MOD)).note, /^Go files do not say which modules are private/);
     });
 
     it("names the Go version for a pre-1.17 go.mod", async () => {
@@ -773,8 +773,8 @@ describe("parseGithubGoDependencies", () => {
       assert.match(note, /targets Go 1\.16\./);
     });
 
-    it("is null for go.sum", async () => {
-      assert.equal((await parseSingleFile("go.sum", GO_SUM)).note, null);
+    it("only tells about private modules for go.sum", async () => {
+      assert.match((await parseSingleFile("go.sum", GO_SUM)).note, /^Go files do not say which modules are private/);
     });
   });
 });
@@ -837,7 +837,7 @@ describe("parseGithubDependencies — lock files and private packages", () => {
   it("returns private packages apart from the others", async () => {
     serve({
       "pyproject.toml":
-        '[project]\ndependencies = ["corp-lib", "flask"]\n[tool.uv.sources]\ncorp-lib = { index = "corp" }\n[[tool.uv.index]]\nname = "corp"\nurl = "https://pypi.corp.invalid/simple"',
+        '[project]\ndependencies = ["corp-lib", "flask"]\n[tool.uv.sources]\ncorp-lib = { index = "corp" }\n[[tool.uv.index]]\nname = "corp"\nurl = "https://pypi.corp.invalid/simple"\nexplicit = true',
     });
     const { deps, privateCount, privatePkgs } = await parseGithubDependencies(REF);
     assert.deepEqual(deps.map((d) => d.name), ["flask"]);
