@@ -11,8 +11,9 @@
 
 import { hideCredentials } from "../util/credentials.js";
 import { parsePackageJson } from "./parserCore.js";
-import { partitionNpmPackages } from "./registryFilter.js";
-import { parsePackageLock } from "./lockParser.js";
+import { findUndeclaredAliases } from "./aliasCheck.js";
+import { findSwappedPackages, partitionNpmPackages } from "./registryFilter.js";
+import { parseAllSections, parsePackageLock } from "./lockParser.js";
 import {
   getPnpmNote,
   getPnpmWarning,
@@ -35,6 +36,7 @@ import {
  * Each descriptor has:
  *   filename    {string}   - file name (e.g. 'package-lock.json')
  *   parse       {Function} - parse(content, includeTests) → Array<{name, version, resolved}>
+ *   parseAll    {Function} - optional; parseAll(content) → like parse, with entries that parse leaves out
  *   getNote     {Function} - getNote(content) → string|null
  *                            Informational message shown after results (ⓘ icon).
  *   getWarning  {Function} - getWarning(content, includeTests) → string|null
@@ -56,6 +58,7 @@ export const NPM_LOCK_FILES = [
     recordsAddresses: () => true,
     getGraph: readPackageLockGraph,
     parse: parsePackageLock,
+    parseAll: parseAllSections,
     getNote: () => null,
     getWarning: () => null,
     getDangerousDeps: () => [],
@@ -122,7 +125,7 @@ const withoutCredentials = (dep) => ({ ...dep, spec: hideCredentials(String(dep.
  *   warning: string|null,
  *   privateCount: number,
  *   privatePkgs: Array<{ name: string, url: string, reason?: string }>,
- *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>,
+ *   dangerousDeps: Array<{ name: string, spec: string, reason: string, isSwapped?: true }>,
  *   graph?: object|null
  * }} `graph` only for lock files, see readLockGraph
  */
@@ -137,6 +140,11 @@ export function readNpmFile(filename, content, includeTests) {
     lock.parse(content, includeTests),
     { recordsAddresses: lock.recordsAddresses(content) },
   );
+  // Also development packages that are not listed: they are installed all the same.
+  const swapped = [
+    ...findSwappedPackages(lock.parseAll?.(content) ?? lock.parse(content, true)),
+    ...findUndeclaredAliases(filename, content),
+  ];
   return {
     deps: publicPkgs,
     source: filename,
@@ -144,7 +152,7 @@ export function readNpmFile(filename, content, includeTests) {
     warning: lock.getWarning(content, includeTests) ?? (isGuess ? noAddressWarning(filename) : null),
     privateCount,
     privatePkgs: privatePkgs.map((pkg) => ({ ...pkg, url: hideCredentials(pkg.url) })),
-    dangerousDeps: lock.getDangerousDeps(content, includeTests).map(withoutCredentials),
+    dangerousDeps: [...swapped, ...lock.getDangerousDeps(content, includeTests)].map(withoutCredentials),
     graph: readLockGraph(filename, content, includeTests),
   };
 }

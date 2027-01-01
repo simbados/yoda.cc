@@ -8,9 +8,9 @@ import {
   buildFindingsRequests,
   parseFindingsResponse,
   sanitizeFinding,
-  cleanText,
   BATCH_SIZE,
 } from "../../src/depsdev/client.js";
+import { cleanText } from "../../src/util/text.js";
 
 const FIXTURE = JSON.parse(
   readFileSync(new URL("../fixtures/depsdev/findingsbatch-response.json", import.meta.url), "utf8"),

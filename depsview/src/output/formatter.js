@@ -17,9 +17,10 @@
  * ecosystems are present.
  */
 
+import { print } from "./terminal.js";
 import { ECOSYSTEM_ORDER, PURL_TYPE, downloadsLabel as labelForDownloads } from "../ecosystems.js";
 import { countDirect, skippedNote } from "../util/summary.js";
-import { ELSEWHERE_HEADING, PRIVATE_HEADING, groupByDomain } from "./nonStandardSources.js";
+import { ELSEWHERE_HEADING, PRIVATE_HEADING, SWAPPED_HEADING, groupByDomain } from "./nonStandardSources.js";
 import { scoreKey } from "../util/scoreKey.js";
 import { classifyFindings, depsDevCellText, depsDevBannerLines } from "../depsdev/signals.js";
 
@@ -153,27 +154,38 @@ function formatDownloads(count) {
  * - `dangerousDeps` (⚠) — explicitly declared non-registry specs in manifests.
  * - `privatePkgs`   (ℹ) — packages resolved from non-public registries; grouped by domain.
  * Emits nothing when both arrays are empty.
- * @param {(line: string) => void} [print] - where the lines go
+ * @param {(line: string) => void} [printLine] - where the lines go
  * @param {Array<{ name: string, spec: string, reason: string }>} dangerousDeps
  * @param {Array<{ name: string, url: string }>}                  privatePkgs
  */
-function printNonStandardSources(dangerousDeps, privatePkgs, print = console.log) {
+function printNonStandardSources(dangerousDeps, privatePkgs, printLine = print) {
   if (!dangerousDeps.length && !privatePkgs.length) return;
+  const swapped = dangerousDeps.filter((dep) => dep.isSwapped);
+  const elsewhere = dangerousDeps.filter((dep) => !dep.isSwapped);
+  // applyColor only knows whether stdout is a terminal.
+  const color = printLine === print ? ANSI_RED : null;
 
-  print("");
-  print("Non-standard sources:");
+  printLine("");
+  printLine("Non-standard sources:");
 
-  if (dangerousDeps.length) {
-    print(`  ⚠ ${ELSEWHERE_HEADING}`);
-    for (const { name, spec, reason } of dangerousDeps) {
-      print(`    ${name}  ${spec}  [${reason}]`);
+  if (swapped.length) {
+    printLine(applyColor(`  ⚠ ${SWAPPED_HEADING}`, color));
+    for (const { name, spec, reason } of swapped) {
+      printLine(applyColor(`    ${name}  ${spec}  [${reason}]`, color));
+    }
+  }
+
+  if (elsewhere.length) {
+    printLine(`  ⚠ ${ELSEWHERE_HEADING}`);
+    for (const { name, spec, reason } of elsewhere) {
+      printLine(`    ${name}  ${spec}  [${reason}]`);
     }
   }
 
   if (privatePkgs.length) {
-    print(`  ℹ ${PRIVATE_HEADING}`);
+    printLine(`  ℹ ${PRIVATE_HEADING}`);
     for (const [domain, names] of groupByDomain(privatePkgs)) {
-      print(`    ${domain}: ${names.join(", ")}`);
+      printLine(`    ${domain}: ${names.join(", ")}`);
     }
   }
 }
@@ -220,24 +232,24 @@ function formatTable(results, directNames, opts = {}) {
   } = opts;
 
   if (printHeader && ecosystem) {
-    console.log(`=== ${ecosystem} ===`);
+    print(`=== ${ecosystem} ===`);
   }
-  if (note) console.log(`[note] ${note}`);
-  if (privateCount > 0) console.log(`[note] ${skippedNote(privateCount)}`);
+  if (note) print(`[note] ${note}`);
+  if (privateCount > 0) print(`[note] ${skippedNote(privateCount)}`);
 
   const rows = sortedResults(results, { ecosystem, depsDevFindings });
   if (rows.length === 0) {
-    console.log("No dependencies found.");
-    if (source) console.log(`Files: ${source}`);
+    print("No dependencies found.");
+    if (source) print(`Files: ${source}`);
     printNonStandardSources(dangerousDeps, privatePkgs);
-    if (printHeader) console.log("");
+    if (printHeader) print("");
     return;
   }
 
   const showDepsDev = depsDevFindings != null && ecosystem != null;
 
   if (showDepsDev) {
-    for (const line of depsDevBannerLines(rows)) console.log(applyColor(line, ANSI_RED));
+    for (const line of depsDevBannerLines(rows)) print(applyColor(line, ANSI_RED));
   }
 
   // Compute column widths based on the widest value in each column
@@ -262,7 +274,7 @@ function formatTable(results, directNames, opts = {}) {
     colName + colVer + colRel + colFirst + colPop + colDl + colDepsDev + colLink,
   );
 
-  console.log(
+  print(
     pad("Package", colName) +
       pad("Version", colVer) +
       pad("Released", colRel) +
@@ -272,7 +284,7 @@ function formatTable(results, directNames, opts = {}) {
       (showDepsDev ? pad("deps.dev", colDepsDev) : "") +
       pad("Link", colLink),
   );
-  console.log(divider);
+  print(divider);
 
   const now = new Date();
   for (const row of rows) {
@@ -299,22 +311,22 @@ function formatTable(results, directNames, opts = {}) {
       depsDevCell +
       pad(row.link, colLink);
     if (row.error) line += `  [${row.error}]`;
-    console.log(line);
+    print(line);
   }
 
-  console.log(divider);
+  print(divider);
   if (directNames.size > 0) {
     const directCount = countDirect(results.values(), directNames);
     const transitiveCount = rows.length - directCount;
-    console.log(
+    print(
       `${rows.length} packages total  (${directCount} direct, ${transitiveCount} transitive)`,
     );
   } else {
-    console.log(`${rows.length} packages total`);
+    print(`${rows.length} packages total`);
   }
-  if (source) console.log(`Files: ${source}`);
+  if (source) print(`Files: ${source}`);
   printNonStandardSources(dangerousDeps, privatePkgs);
-  if (printHeader) console.log("");
+  if (printHeader) print("");
 }
 
 /**
@@ -335,8 +347,8 @@ function formatMulti(sections, opts = {}) {
   for (const ecosystem of present) {
     const { error } = sections.get(ecosystem);
     if (error) {
-      if (printHeader) console.log(`=== ${ecosystem} ===`);
-      console.log(`Not checked: ${error}\n`);
+      if (printHeader) print(`=== ${ecosystem} ===`);
+      print(`Not checked: ${error}\n`);
       continue;
     }
     const { results, directNames, source, note, privateCount, privatePkgs, dangerousDeps } =
@@ -423,7 +435,7 @@ function formatJson(sections, opts = {}) {
     });
   }
 
-  console.log(JSON.stringify(out, null, 2));
+  print(JSON.stringify(out, null, 2));
 }
 
 export {

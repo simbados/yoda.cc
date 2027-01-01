@@ -15,7 +15,7 @@ import { randomBytes } from "node:crypto";
 import { ECOSYSTEM_ORDER, downloadsLabel } from "../ecosystems.js";
 import { countDirect, skippedNote, summaryText } from "../util/summary.js";
 import { sortedResults } from "./formatter.js";
-import { ELSEWHERE_HEADING, PRIVATE_HEADING, groupByDomain } from "./nonStandardSources.js";
+import { ELSEWHERE_HEADING, PRIVATE_HEADING, SWAPPED_HEADING, groupByDomain } from "./nonStandardSources.js";
 import {
   DEPSDEV_CLASS,
   depsDevCellText,
@@ -173,6 +173,7 @@ details.nonstd[open] > summary::before { content: '▾'; }
 details.nonstd > summary:hover { color: var(--text); }
 .nonstd-body { padding: 0.5rem 0.85rem 0.75rem; border-top: 1px solid var(--border); }
 .nonstd-warn { color: #fbbf24; font-size: 0.82rem; margin: 0.2rem 0; }
+.nonstd-swapped { color: #f87171; font-size: 0.82rem; font-weight: 600; margin: 0.2rem 0; }
 .nonstd-info { color: var(--muted); font-size: 0.82rem; margin: 0.2rem 0; }
 .nonstd-indent { padding-left: 1.25rem; }
 `.trim();
@@ -386,18 +387,23 @@ function renderNonstd(slot,danger,priv){
   sum.textContent=total+' non-standard source'+(total!==1?'s':'');
   det.appendChild(sum);
   var body=document.createElement('div');body.className='nonstd-body';
-  if(danger.length){
-    var h=document.createElement('p');h.className='nonstd-warn';
-    h.textContent='⚠ ${ELSEWHERE_HEADING}';
+  function list(deps,heading,cls){
+    if(!deps.length)return;
+    var h=document.createElement('p');h.className=cls;
+    h.textContent='⚠ '+heading;
     body.appendChild(h);
-    danger.forEach(function(d){
-      var p=document.createElement('p');p.className='nonstd-warn nonstd-indent';
+    deps.forEach(function(d){
+      var p=document.createElement('p');p.className=cls+' nonstd-indent';
       p.appendChild(document.createTextNode(d.name+' — '));
       var code=document.createElement('code');code.textContent=d.spec;p.appendChild(code);
       p.appendChild(document.createTextNode(' ('+d.reason+')'));
       body.appendChild(p);
     });
   }
+  var swapped=danger.filter(function(d){return d.isSwapped;});
+  det.open=swapped.length>0;
+  list(swapped,'${SWAPPED_HEADING}','nonstd-swapped');
+  list(danger.filter(function(d){return !d.isSwapped;}),'${ELSEWHERE_HEADING}','nonstd-warn');
   if(priv.length){
     var h2=document.createElement('p');h2.className='nonstd-info';
     h2.textContent='ℹ ${PRIVATE_HEADING}';

@@ -25,6 +25,24 @@ export function isPublicNpmAddress(address) {
 }
 
 /**
+ * Reads which package an address of the public registry belongs to.
+ * Example: "https://registry.npmjs.org/@a%2fb/-/b-1.0.0.tgz" → "@a/b"
+ * @param {string} address
+ * @returns {string|null} "" when it cannot be told, null when the address names no package
+ */
+export function packageOfAddress(address) {
+  let path = new URL(address).pathname;
+  if (path === "/") return null;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    return "";
+  }
+  if (/\/\.{0,2}\//.test(path)) return "";
+  return path.match(/^\/((?:@[^/]+\/)?[^/@]+)(?:\/|$)/)?.[1] ?? "";
+}
+
+/**
  * Explains in a few words where a package comes from.
  * @param {string} address - as written in the lock file
  * @returns {string|undefined} undefined for a web address, whose host says enough
@@ -36,14 +54,45 @@ function describeAddress(address) {
 }
 
 /**
- * Splits the packages of a lock file into those to look up and those to leave alone.
+ * Names the package at an entry's address when it is not the one in `name`.
+ * @param {{ name: string, version: string, resolved: string|null, isBundled?: boolean }} pkg
+ * @returns {string|null} null when the address fits or says nothing
+ */
+function otherPackage({ name, version, resolved, isBundled }) {
+  // A bundled package arrives inside the package at this address. Without an exact version
+  // the entry is an address itself, which is listed as not checked.
+  if (isBundled || !isPublicNpmAddress(resolved) || !EXACT_VERSION.test(version)) return null;
+  const actual = packageOfAddress(resolved);
+  return actual === null || actual === name ? null : actual || "unknown";
+}
+
+/**
+ * Lists the entries whose public address belongs to another package.
+ * @param {Array<{ name: string, version: string, resolved: string|null, isBundled?: boolean }>} packages
+ * @returns {Array<{ name: string, spec: string, reason: string, isSwapped: true }>}
+ */
+export function findSwappedPackages(packages) {
+  const swapped = new Map();
+  for (const pkg of packages) {
+    const actual = otherPackage(pkg);
+    if (actual === null) continue;
+    const { name, resolved } = pkg;
+    const reason = `address belongs to another package: ${actual}`;
+    swapped.set(JSON.stringify([name, resolved]), { name, spec: resolved, reason, isSwapped: true });
+  }
+  return [...swapped.values()];
+}
+
+/**
+ * Splits the packages of a lock file into those to look up and those to leave alone. An entry
+ * whose public address belongs to another package is in neither list, see findSwappedPackages.
  *
  * Only an address of the public registry makes a package public. Without an address, the
  * name is looked up when it appears with a public address elsewhere in the file, or when the
  * file records no addresses at all. In the second case `isGuess` is true, and the user has to
  * agree before anything is sent.
  *
- * @param {Array<{ name: string, version: string, resolved: string|null }>} packages
+ * @param {Array<{ name: string, version: string, resolved: string|null, isBundled?: boolean }>} packages
  *   `resolved` is the address as written in the file, also when it is a path or a Git address
  * @param {{ recordsAddresses?: boolean }} [options] - false for formats that leave addresses
  *   out on purpose (pnpm, Yarn Berry) and ask for themselves
@@ -56,24 +105,36 @@ function describeAddress(address) {
  */
 export function partitionNpmPackages(packages, { recordsAddresses = true } = {}) {
   const publicNames = new Set(
-    packages.filter((pkg) => isPublicNpmAddress(pkg.resolved)).map((pkg) => pkg.name),
+    packages
+      .filter((pkg) => isPublicNpmAddress(pkg.resolved) && otherPackage(pkg) === null)
+      .map((pkg) => pkg.name),
+  );
+  // pnpm can list one version several times. One private address is enough to not send it.
+  const privateIds = new Set(
+    packages
+      .filter((pkg) => pkg.resolved && !isPublicNpmAddress(pkg.resolved))
+      .map((pkg) => `${pkg.name}@${pkg.version}`),
   );
   const hasAddresses = packages.some((pkg) => /^https?:/.test(pkg.resolved ?? ""));
   const publicPkgs = new Map();
   const privatePkgs = new Map();
   let isGuess = false;
 
-  for (const { name, version, resolved } of packages) {
+  for (const pkg of packages) {
+    if (otherPackage(pkg) !== null) continue;
+    const { name, version, resolved } = pkg;
     const address = resolved || (EXACT_VERSION.test(version) ? null : version);
     const isKnown = publicNames.has(name);
     const isPublic = address
       ? isPublicNpmAddress(address) && EXACT_VERSION.test(version)
-      : isKnown || !recordsAddresses || !hasAddresses;
+      : isKnown || (!privateIds.has(`${name}@${version}`) && (!recordsAddresses || !hasAddresses));
     if (isPublic) {
       if (!address && !isKnown) isGuess = true;
       publicPkgs.set(`${name}@${version}`, { name, version });
       continue;
     }
+    // Already listed with its address.
+    if (!address && privateIds.has(`${name}@${version}`)) continue;
     const reason = !address
       ? "no address in the lock file"
       : isPublicNpmAddress(address)

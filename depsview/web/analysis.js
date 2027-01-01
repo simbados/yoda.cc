@@ -1,7 +1,7 @@
 /** Lazy-loaded dependency analysis and results renderer for depsview. */
 
 import { createPathFinder, graphFromResults, packageId } from "./src/util/dependencyPaths.js";
-import { ELSEWHERE_HEADING, PRIVATE_HEADING, groupByDomain } from "./src/output/nonStandardSources.js";
+import { ELSEWHERE_HEADING, PRIVATE_HEADING, SWAPPED_HEADING, groupByDomain } from "./src/output/nonStandardSources.js";
 import {
   ECOSYSTEM_ORDER,
   NPM_LOCK_FILENAMES,
@@ -369,10 +369,15 @@ function appendNonStandardSources(sectionEl, dangerousDeps, privatePkgs) {
   const total = dangerousDeps.length + privatePkgs.length;
   if (!total) return;
   const rows = [];
-  if (dangerousDeps.length) {
-    rows.push(el("p", { className: "nonstd-warn", textContent: `⚠ ${ELSEWHERE_HEADING}` }));
-    for (const { name, spec, reason } of dangerousDeps) {
-      rows.push(el("p", { className: "nonstd-warn nonstd-indent", textContent: `${name} — ${spec}  (${reason})` }));
+  const swapped = dangerousDeps.filter((dep) => dep.isSwapped);
+  for (const [deps, heading, className] of [
+    [swapped, SWAPPED_HEADING, "nonstd-swapped"],
+    [dangerousDeps.filter((dep) => !dep.isSwapped), ELSEWHERE_HEADING, "nonstd-warn"],
+  ]) {
+    if (deps.length === 0) continue;
+    rows.push(el("p", { className, textContent: `⚠ ${heading}` }));
+    for (const { name, spec, reason } of deps) {
+      rows.push(el("p", { className: `${className} nonstd-indent`, textContent: `${name} — ${spec}  (${reason})` }));
     }
   }
   if (privatePkgs.length) {
@@ -382,7 +387,7 @@ function appendNonStandardSources(sectionEl, dangerousDeps, privatePkgs) {
     }
   }
   sectionEl.append(
-    el("details", { className: "nonstd" },
+    el("details", { className: "nonstd", open: swapped.length > 0 },
       el("summary", { textContent: `${total} non-standard source${total !== 1 ? "s" : ""}` }),
       el("div", { className: "nonstd-body" }, ...rows)),
   );

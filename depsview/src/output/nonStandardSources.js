@@ -20,7 +20,8 @@ export function domainOf(str) {
   }
 }
 
-/** Headings of the two lists. */
+/** Headings of the lists. Swapped packages have `isSwapped` set. */
+export const SWAPPED_HEADING = "SWAPPED PACKAGES: the lock file installs another package than the name says. Check this before you install:";
 export const ELSEWHERE_HEADING = "Not checked, because they do not clearly come from a registry:";
 export const PRIVATE_HEADING = "Not checked, because the source is not the public registry or not known:";
 

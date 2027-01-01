@@ -159,6 +159,59 @@ function indexPackages(data) {
   return { entries, byName };
 }
 
+/** Decodes "%2B" and the like; text that is not encoded properly stays as it is. */
+function safeDecode(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/** Real file names are far shorter. */
+const MAX_FILE_NAME = 300;
+
+/** What follows the name in a source archive: a version such as "1.0", "2!1.0rc1" or "1.0.post2". */
+const ARCHIVE_VERSION =
+  /^v?(?:\d+!)?\d+(?:\.\d+)*(?:[-_.]?(?:alpha|beta|preview|pre|rc|a|b|c)[-_.]?\d*)?(?:-\d+|[-_.]?(?:post|rev|r)[-_.]?\d*)?(?:[-_.]?dev[-_.]?\d*)?(?:\+[a-z0-9._-]+)?$/;
+
+/**
+ * Reads the package name from a file name on PyPI.
+ * Examples: "a_b-1.0-py3-none-any.whl" → "a-b", "A.b-1.0.tar.gz" → "a-b"
+ * @param {string} file
+ * @param {{ name: string, version?: string }} entry - its own name and version are tried
+ *   first, because "a-2-1.tar.gz" can be version 1 of "a-2" or version 2-1 of "a"
+ * @returns {string|null} normalised name, null when it cannot be told
+ */
+function packageOfFile(file, { name, version }) {
+  if (file.length > MAX_FILE_NAME) return null;
+  if (file.endsWith(".whl")) return normalizePackageName(file.split("-")[0]);
+  const base = file.toLowerCase().replace(/\.(?:tar(?:\.\w+)?|t[bgx]z2?|zip|egg)$/, "");
+  if (normalizePackageName(base) === normalizePackageName(`${name}-${version}`)) return normalizePackageName(name);
+  for (let at = base.indexOf("-"); at > 0; at = base.indexOf("-", at + 1)) {
+    if (ARCHIVE_VERSION.test(base.slice(at + 1))) return normalizePackageName(base.slice(0, at));
+  }
+  return null;
+}
+
+/**
+ * Checks that the files of a uv.lock entry belong to the package. Their names start with it:
+ * "a_b-1.0-py3-none-any.whl" or "a-b-1.0.tar.gz".
+ * @param {{ name: string, sdist?: object, wheels?: object[] }} entry
+ * @returns {{ dangerous: object }|null} null when they do
+ */
+function findSwappedFile(entry) {
+  const expected = normalizePackageName(entry.name);
+  for (const { url } of [entry.sdist, ...listOf(entry.wheels)].filter(isTable)) {
+    if (typeof url !== "string" || !url) continue;
+    const actual = packageOfFile(safeDecode(url.split(/[?#]/)[0].split("/").at(-1)), entry);
+    if (actual === expected) continue;
+    const reason = `address belongs to another package: ${actual ?? "unknown"}`;
+    return { dangerous: { ...nonRegistryDep(entry.name, url, reason), isSwapped: true } };
+  }
+  return null;
+}
+
 /**
  * Reads a uv.lock.
  * @param {string} content
@@ -208,9 +261,10 @@ function readUvLock(content, includeTests) {
   const thirdParty = new Map([...links].filter(([entry]) => !isMember(entry)));
 
   /** Tells where an entry comes from, or null for PyPI. */
-  const sourceOf = ({ name, source = {} }) => {
+  const sourceOf = (entry) => {
+    const { name, source = {} } = entry;
     if (typeof source.registry === "string") {
-      if (isPypiUrl(source.registry)) return null;
+      if (isPypiUrl(source.registry)) return findSwappedFile(entry);
       return { privatePkg: { name, url: hideCredentials(source.registry) } };
     }
     if (typeof source.git === "string") return { dangerous: nonRegistryDep(name, source.git, "git source") };
@@ -220,9 +274,13 @@ function readUvLock(content, includeTests) {
   };
 
   const thirdPartyCount = entries.length - members.length;
+  const collected = collectPackages(thirdParty, direct, sourceOf);
+  // Swapped packages are reported even when only a group or extra that is left out needs them.
+  const leftOut = entries.filter((entry) => !isMember(entry) && !links.has(entry));
+  const swapped = leftOut.map((entry) => sourceOf(entry)?.dangerous).filter((dep) => dep?.isSwapped);
   return {
     ...withNotes(
-      collectPackages(thirdParty, direct, sourceOf),
+      { ...collected, dangerousDeps: [...collected.dangerousDeps, ...swapped] },
       leftOutNote(thirdPartyCount - thirdParty.size),
     ),
     sources: entries.flatMap((entry) => sourceOf(entry) ?? []),

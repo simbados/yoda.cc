@@ -67,10 +67,11 @@ function parseV2(data, includeTests) {
     const name = typeof pkg.name === "string" && pkg.name ? pkg.name : installedAs;
     const resolved = findAddress(packages, key);
     // The same version can come from two places, of which only one is public.
-    const dedupeKey = `${name}@${pkg.version} ${resolved}`;
+    const isBundled = resolved !== null && !addressOf(pkg);
+    const dedupeKey = `${name}@${pkg.version} ${resolved} ${isBundled}`;
     if (!seen.has(dedupeKey)) {
       seen.add(dedupeKey);
-      results.push({ name, version: pkg.version, resolved });
+      results.push({ name, version: pkg.version, resolved, ...(isBundled && { isBundled }) });
     }
   }
 
@@ -78,31 +79,37 @@ function parseV2(data, includeTests) {
 }
 
 /**
- * Recursively collects all packages from a v1 `dependencies` object.
- * Each entry may have its own nested `dependencies` for version conflicts.
- * Deduplicates by name@version — different versions of the same name are each included.
- * @param {object} deps
+ * Collects the packages of a v1 `dependencies` section with all nested copies. Uses a list
+ * instead of recursion, so deeply nested files are no problem. Entries that are not
+ * packages are skipped.
+ * @param {object} dependencies
  * @param {boolean} includeTests
- * @param {Set<string>} seen - packages already added
- * @param {Array<{ name: string, version: string, resolved: string|null }>} results - accumulator
- * @param {string|null} [parentAddress] - address of the package that contains `deps`, which
- *   counts for bundled packages
+ * @returns {Array<{ name: string, version: string, resolved: string|null, isBundled?: boolean }>}
  */
-function collectV1(deps, includeTests, seen, results, parentAddress = null) {
-  for (const [installedAs, pkg] of Object.entries(deps)) {
-    if (!includeTests && pkg.dev === true) continue;
-    const resolved = addressOf(pkg) ?? (pkg.bundled === true ? parentAddress : null);
-    if (pkg.version) {
+function collectV1(dependencies, includeTests) {
+  const results = new Map();
+  const open = [{ entries: Object.entries(dependencies), at: 0, parentAddress: null }];
+  while (open.length > 0) {
+    const level = open.at(-1);
+    if (level.at === level.entries.length) {
+      open.pop();
+      continue;
+    }
+    const [installedAs, pkg] = level.entries[level.at++];
+    if (!pkg || typeof pkg !== "object" || (!includeTests && pkg.dev === true)) continue;
+    const resolved = addressOf(pkg) ?? (pkg.bundled === true ? level.parentAddress : null);
+    if (pkg.version && typeof pkg.version === "string") {
       // An alias is recorded as version "npm:real-name@1.2.3".
       const { name, versionSpec: version } = resolveAlias(installedAs, pkg.version);
-      const dedupeKey = `${name}@${version} ${resolved}`;
-      if (!seen.has(dedupeKey)) {
-        seen.add(dedupeKey);
-        results.push({ name, version, resolved });
-      }
+      const isBundled = resolved !== null && !addressOf(pkg);
+      const key = `${name}@${version} ${resolved} ${isBundled}`;
+      if (!results.has(key)) results.set(key, { name, version, resolved, ...(isBundled && { isBundled }) });
     }
-    if (pkg.dependencies) collectV1(pkg.dependencies, includeTests, seen, results, resolved);
+    if (pkg.dependencies && typeof pkg.dependencies === "object") {
+      open.push({ entries: Object.entries(pkg.dependencies), at: 0, parentAddress: resolved });
+    }
   }
+  return [...results.values()];
 }
 
 /**
@@ -112,10 +119,17 @@ function collectV1(deps, includeTests, seen, results, parentAddress = null) {
  * @returns {Array<{ name: string, version: string }>}
  */
 function parseV1(data, includeTests) {
-  const seen = new Set();
-  const results = [];
-  collectV1(data.dependencies ?? {}, includeTests, seen, results);
-  return results;
+  return collectV1(data.dependencies ?? {}, includeTests);
+}
+
+/**
+ * Tells which section of a package-lock.json counts. npm reads "packages" when it is there,
+ * whatever the version of the file says.
+ * @param {object} data - parsed JSON
+ * @returns {boolean} true for "packages", false for the "dependencies" of old files
+ */
+function usesPackages(data) {
+  return Object.keys(data.packages ?? {}).length > 0 || !data.dependencies;
 }
 
 /**
@@ -129,9 +143,20 @@ function parseV1(data, includeTests) {
  */
 function parsePackageLock(content, includeTests = false) {
   const data = JSON.parse(content);
-  return (data.lockfileVersion ?? 1) >= 2
+  return usesPackages(data)
     ? parseV2(data, includeTests)
     : parseV1(data, includeTests);
 }
 
-export { parsePackageLock };
+/**
+ * Lists the packages of both sections. Files of version 2 have "dependencies" for old
+ * versions of npm, next to "packages". Either one can point to a wrong package.
+ * @param {string} content
+ * @returns {Array<{ name: string, version: string, resolved: string|null, isBundled?: boolean }>}
+ */
+function parseAllSections(content) {
+  const data = JSON.parse(content);
+  return [...parseV2(data, true), ...parseV1(data, true)];
+}
+
+export { parsePackageLock, parseAllSections, usesPackages };
