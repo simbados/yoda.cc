@@ -473,7 +473,9 @@ describe("parsePastedDependencies", () => {
     it("parses go.mod content and returns its deps with the canonical source name", async () => {
       const result = await parsePastedDependencies(GO_MOD, "go");
       assert.equal(result.source, "go.mod");
-      assert.ok(result.deps.some((d) => d.name === "github.com/gin-gonic/gin"));
+      const replaced = result.dangerousDeps.map((d) => d.name);
+      assert.ok(result.deps.length > 0);
+      assert.ok(result.deps.every((d) => !replaced.includes(d.name)));
     });
 
     it("surfaces a local-path go.mod replace directive as a dangerous dep", async () => {
@@ -520,8 +522,8 @@ describe("parsePastedDependencies", () => {
       assert.deepEqual(deps, [{ name: "go.uber.org/zap", version: "v1.28.0", indirect: true }]);
     });
 
-    it("returns a null note for a Go 1.17+ go.mod", async () => {
-      assert.equal((await parsePastedDependencies(GO_MOD, "go")).note, null);
+    it("only tells about private modules for a Go 1.17+ go.mod", async () => {
+      assert.match((await parsePastedDependencies(GO_MOD, "go")).note, /^Go files do not say which modules are private/);
     });
 
     it("returns a note naming the Go version for a pre-1.17 go.mod", async () => {
@@ -529,8 +531,8 @@ describe("parsePastedDependencies", () => {
       assert.match(note, /targets Go 1\.16\./);
     });
 
-    it("returns a null note for go.sum", async () => {
-      assert.equal((await parsePastedDependencies(GO_SUM, "go")).note, null);
+    it("only tells about private modules for go.sum", async () => {
+      assert.match((await parsePastedDependencies(GO_SUM, "go")).note, /^Go files do not say which modules are private/);
     });
   });
 
@@ -587,7 +589,7 @@ describe("parsePastedDependencies", () => {
       const result = await parsePastedDependencies(REQUIREMENTS_TXT, "python");
       assert.equal(result.source, "requirements.txt");
       assert.ok(result.deps.some((d) => d.name === "requests"));
-      assert.equal(result.note, null);
+      assert.match(result.note, /were looked up on PyPI/);
     });
 
     it("surfaces skipped '-r' include lines as a note instead of dropping them silently", async () => {

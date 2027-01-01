@@ -82,30 +82,38 @@ export function partitionGoModules(modules) {
   return { publicMods, privateCount: privateMods.length, privateMods };
 }
 
+/** Shown with the results, because go.mod and go.sum do not mark private modules. */
+const PRIVATE_NOTE =
+  "Go files do not say which modules are private. Modules on public hosts such as github.com were looked up, including any from private repositories.";
+
 /**
  * Reads the content of a Go module file.
  * @param {string} filename - "go.sum" or "go.mod"
  * @param {string} content
+ * @param {string|null} [modContent] - the go.mod next to a go.sum, which names replaced modules
  * @returns {{
  *   deps: Array<{ name: string, version: string, indirect?: boolean }>,
  *   source: string,
- *   note: string|null,
+ *   note: string,
  *   privateCount: number,
  *   privatePkgs: Array<{ name: string, url: string }>,
  *   dangerousDeps: Array<{ name: string, spec: string, reason: string }>
  * }} `indirect` only for a go.mod
  */
-export function readGoFile(filename, content) {
+export function readGoFile(filename, content, modContent = null) {
   const isMod = filename === "go.mod";
+  const { dangerousDeps } = parseGoModReplaces((isMod ? content : modContent) ?? "");
+  // A module that comes from a local folder may not exist anywhere else.
+  const localNames = new Set(dangerousDeps.map((dep) => dep.name));
   const { publicMods, privateCount, privateMods } = partitionGoModules(
-    isMod ? parseGoMod(content) : parseGoSum(content),
+    (isMod ? parseGoMod(content) : parseGoSum(content)).filter((mod) => !localNames.has(mod.name)),
   );
   return {
     deps: publicMods,
     source: filename,
-    note: isMod ? getGoModNote(content) : null,
+    note: [isMod && getGoModNote(content), publicMods.length > 0 && PRIVATE_NOTE].filter(Boolean).join(" "),
     privateCount,
     privatePkgs: privateMods,
-    dangerousDeps: isMod ? parseGoModReplaces(content).dangerousDeps : [],
+    dangerousDeps,
   };
 }

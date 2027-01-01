@@ -43,7 +43,7 @@ const PROJECTS = {
   "file next to the project": { "requirements.txt": "corp_lib-1.0-py3-none-any.whl\npublic-a\ncorp-lib" },
   "index called pypi": {
     Pipfile:
-      '[[source]]\nname = "pypi"\nurl = "https://pypi.corp.invalid/simple"\n[packages]\ncorp-lib = { version = "*", index = "pypi" }\npublic-a = "*"',
+      '[[source]]\nname = "pypi"\nurl = "https://pypi.corp.invalid/simple"\n[packages]\ncorp-lib = { version = "*", index = "pypi" }\npublic-a = { version = "*", index = "public" }\n[[source]]\nname = "public"\nurl = "https://pypi.org/simple"',
   },
   "source in a development group": {
     "pyproject.toml": `[tool.poetry.dependencies]\ncorp-lib = "^1"\npublic-a = "*"\n[tool.poetry.group.dev.dependencies]\ncorp-lib = { path = "../corp-lib" }`,
@@ -205,7 +205,7 @@ describe("names of packages from elsewhere are not sent to PyPI", () => {
     globalThis.fetch = (url) => ((count += 1), answer(url));
     const { note } = await parseGithubDependencies({ owner: "o", repo: "r", ref: "HEAD", subpath: "" });
     assert.ok(count < 60, `${count} requests`);
-    assert.equal(note, null);
+    assert.match(note, /^These files do not always say/);
   });
 
   it("package search: addresses and paths", async () => {

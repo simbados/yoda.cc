@@ -25,6 +25,26 @@ function nameFromKey(key) {
   return key.slice(idx + "node_modules/".length);
 }
 
+/** Returns an address as written in the file, or null when there is none. */
+const addressOf = (pkg) => (typeof pkg.resolved === "string" && pkg.resolved ? pkg.resolved : null);
+
+/**
+ * Finds the address of a v2/v3 entry. A bundled package has none of its own, because it
+ * arrives inside another package, whose address then counts.
+ * @param {object} packages - all entries by location
+ * @param {string} key - e.g. "node_modules/npm/node_modules/abbrev"
+ * @returns {string|null}
+ */
+function findAddress(packages, key) {
+  let location = key;
+  while (packages[location]?.inBundle === true && !addressOf(packages[location])) {
+    const end = location.lastIndexOf("/node_modules/");
+    if (end === -1) return null;
+    location = location.slice(0, end);
+  }
+  return packages[location] ? addressOf(packages[location]) : null;
+}
+
 /**
  * Parses a v2/v3 package-lock.json using the `packages` object.
  * Deduplicates by name@version so the same package at multiple nested paths
@@ -45,10 +65,12 @@ function parseV2(data, includeTests) {
     if (!installedAs || !pkg.version) continue;
     // npm records the real name only when it differs from the folder (an alias).
     const name = typeof pkg.name === "string" && pkg.name ? pkg.name : installedAs;
-    const dedupeKey = `${name.toLowerCase()}@${pkg.version}`;
+    const resolved = findAddress(packages, key);
+    // The same version can come from two places, of which only one is public.
+    const dedupeKey = `${name}@${pkg.version} ${resolved}`;
     if (!seen.has(dedupeKey)) {
       seen.add(dedupeKey);
-      results.push({ name, version: pkg.version, resolved: pkg.resolved ?? null });
+      results.push({ name, version: pkg.version, resolved });
     }
   }
 
@@ -61,22 +83,25 @@ function parseV2(data, includeTests) {
  * Deduplicates by name@version — different versions of the same name are each included.
  * @param {object} deps
  * @param {boolean} includeTests
- * @param {Set<string>} seen - name@version keys already added
- * @param {Array<{ name: string, version: string }>} results - accumulator
+ * @param {Set<string>} seen - packages already added
+ * @param {Array<{ name: string, version: string, resolved: string|null }>} results - accumulator
+ * @param {string|null} [parentAddress] - address of the package that contains `deps`, which
+ *   counts for bundled packages
  */
-function collectV1(deps, includeTests, seen, results) {
+function collectV1(deps, includeTests, seen, results, parentAddress = null) {
   for (const [installedAs, pkg] of Object.entries(deps)) {
     if (!includeTests && pkg.dev === true) continue;
+    const resolved = addressOf(pkg) ?? (pkg.bundled === true ? parentAddress : null);
     if (pkg.version) {
       // An alias is recorded as version "npm:real-name@1.2.3".
       const { name, versionSpec: version } = resolveAlias(installedAs, pkg.version);
-      const dedupeKey = `${name.toLowerCase()}@${version}`;
+      const dedupeKey = `${name}@${version} ${resolved}`;
       if (!seen.has(dedupeKey)) {
         seen.add(dedupeKey);
-        results.push({ name, version, resolved: pkg.resolved ?? null });
+        results.push({ name, version, resolved });
       }
     }
-    if (pkg.dependencies) collectV1(pkg.dependencies, includeTests, seen, results);
+    if (pkg.dependencies) collectV1(pkg.dependencies, includeTests, seen, results, resolved);
   }
 }
 
@@ -99,7 +124,8 @@ function parseV1(data, includeTests) {
  * Packages with dev:true are excluded unless includeTests is true.
  * @param {string} content - raw file content
  * @param {boolean} includeTests - when true, dev packages are included
- * @returns {Array<{ name: string, version: string }>}
+ * @returns {Array<{ name: string, version: string, resolved: string|null }>} `version` is an
+ *   address for packages from Git or a folder in lockfileVersion 1
  */
 function parsePackageLock(content, includeTests = false) {
   const data = JSON.parse(content);

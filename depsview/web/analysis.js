@@ -1,7 +1,7 @@
 /** Lazy-loaded dependency analysis and results renderer for depsview. */
 
 import { createPathFinder, graphFromResults, packageId } from "./src/util/dependencyPaths.js";
-import { groupByDomain } from "./src/output/nonStandardSources.js";
+import { ELSEWHERE_HEADING, PRIVATE_HEADING, groupByDomain } from "./src/output/nonStandardSources.js";
 import {
   ECOSYSTEM_ORDER,
   NPM_LOCK_FILENAMES,
@@ -370,13 +370,13 @@ function appendNonStandardSources(sectionEl, dangerousDeps, privatePkgs) {
   if (!total) return;
   const rows = [];
   if (dangerousDeps.length) {
-    rows.push(el("p", { className: "nonstd-warn", textContent: "⚠ Non-registry dependency specs (declared in manifest):" }));
+    rows.push(el("p", { className: "nonstd-warn", textContent: `⚠ ${ELSEWHERE_HEADING}` }));
     for (const { name, spec, reason } of dangerousDeps) {
       rows.push(el("p", { className: "nonstd-warn nonstd-indent", textContent: `${name} — ${spec}  (${reason})` }));
     }
   }
   if (privatePkgs.length) {
-    rows.push(el("p", { className: "nonstd-info", textContent: "ℹ Non-public registry packages (skipped from resolution):" }));
+    rows.push(el("p", { className: "nonstd-info", textContent: `ℹ ${PRIVATE_HEADING}` }));
     for (const [domain, names] of groupByDomain(privatePkgs)) {
       rows.push(el("p", { className: "nonstd-info nonstd-indent", textContent: `${domain}: ${names.join(", ")}` }));
     }

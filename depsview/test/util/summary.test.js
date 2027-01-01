@@ -23,9 +23,9 @@ describe("summaryText", () => {
 });
 
 describe("skippedNote", () => {
-  it("counts private packages and is null without any", () => {
-    assert.equal(skippedNote(1), "1 private package skipped (not on public registry).");
-    assert.equal(skippedNote(2), "2 private packages skipped (not on public registry).");
+  it("counts the packages and is null without any", () => {
+    assert.equal(skippedNote(1), "1 package not checked (source is not the public registry, or not known).");
+    assert.equal(skippedNote(2), "2 packages not checked (source is not the public registry, or not known).");
     assert.equal(skippedNote(0), null);
     assert.equal(skippedNote(undefined), null);
   });

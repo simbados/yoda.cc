@@ -185,7 +185,7 @@ Supports lockfile versions 5, 6, 9, 12 and 13:
 | `resolution.type` | Example                                                     | Handling                                                                                                      |
 | ----------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | _(absent)_        | `resolution: {tarball: https://registry.npmjs.org/…}`       | Resolved against the public registry                                                                          |
-| _(absent)_        | `resolution: {tarball: https://other-host/…}`               | Listed under "non-public registry packages" (ℹ) — skipped from resolution, never sent to `registry.npmjs.org` |
+| _(absent)_        | `resolution: {tarball: https://other-host/…}`               | Listed as not checked (ℹ), never sent to `registry.npmjs.org`                                                 |
 | `directory`       | `resolution: {directory: packages/local, type: directory}`  | Listed in non-standard sources (⚠)                                                                            |
 | `git`             | `resolution: {commit: abc, repo: 'git+ssh://…', type: git}` | Listed in non-standard sources (⚠)                                                                            |
 | `binary`          | `resolution: {type: binary, url: …}`                        | Listed in non-standard sources (⚠)                                                                            |
@@ -226,12 +226,12 @@ Both Yarn Classic (v1) and Yarn Berry (v2+) use the same `yarn.lock` filename. T
 
 | Format     | Detection                    | Dev filtering             | Private registry detection |
 | ---------- | ---------------------------- | ------------------------- | -------------------------- |
-| Classic v1 | `# yarn lockfile v1` comment | Not possible — note shown | Yes — via `resolved` URL   |
+| Classic v1 | `# yarn lockfile v1` comment | Not possible — note shown | Yes — via `resolved` address |
 | Berry v2+  | `__metadata:` block          | Not possible — note shown | Not possible — see below   |
 
-**Yarn Classic** resolved URLs use `registry.yarnpkg.com` (Yarn's CDN alias for npm), which depsview normalises to `registry.npmjs.org` for filtering purposes. Packages from any other host are treated as private and skipped.
+**Yarn Classic** records addresses at `registry.yarnpkg.com`, Yarn's name for the public npm registry. Packages from any other address, including Git, `http:`, local files and folders, are listed as not checked and never looked up.
 
-**Yarn Berry** does not store registry URLs in the lockfile. Registry configuration lives in `.yarnrc.yml`, which depsview does not currently read. As a result, all Berry packages are queried against the public npm registry regardless of where they were originally installed from. **If your project uses a private registry, internal package names may be exposed to npm's servers.** Workspace (`linkType: soft`) and non-`@npm:` protocol entries are silently skipped.
+**Yarn Berry** does not store registry addresses in the lock file; they are set in `.yarnrc.yml`, which depsview does not read. depsview therefore **asks before it looks the packages up**, because the names of internal packages would be sent to npm. Packages that the file marks as coming from elsewhere (Git, a file, a folder, or a registry address in `__archiveUrl`) are listed as not checked either way. Workspace (`linkType: soft`) and patch entries are skipped; the original package of a patch has an entry of its own.
 
 Because of this exposure risk, Yarn Berry lockfiles trigger a confirmation prompt before any registry lookups happen:
 
@@ -268,11 +268,21 @@ Pass `--include-tests` to include `devDependencies` alongside `dependencies`.
 
 ### Non-registry specs
 
-Dependencies declared with non-registry specs in `package.json` — `file:`, `link:`, `git+`, direct `https:` URLs, or relative paths — are collected as **non-standard sources** and flagged with a ⚠ warning. `workspace:` specs (monorepo cross-links) are silently skipped since they are not resolvable via the registry.
+Only versions, ranges, tags and `npm:` aliases in `package.json` are looked up. Everything else is listed with a ⚠ warning and its reason, and never looked up: `file:`, `link:`, paths, archives, `git+`, `ssh:`, direct URLs, short forms such as `owner/repo` and `gitlab:owner/repo`, and other registries such as `jsr:`. The same goes for packages that `overrides`, `resolutions` or `pnpm.overrides` take from such a place; overrides in a `pnpm-workspace.yaml` are not read. `workspace:` specs (monorepo cross-links) are silently skipped.
 
 ### Private registries
 
-Packages from private or custom registries are **automatically skipped**. When a `package-lock.json`, `pnpm-lock.yaml`, `bun.lock`, or `yarn.lock` (Classic only) contains a package whose `resolved` URL does not start with `https://registry.npmjs.org/`, that package is excluded and not looked up. Yarn Berry lockfiles do not contain registry URLs — see the yarn.lock section above for the privacy implications. pnpm lockfiles often do not contain them either: when a scope is sent to a private registry through `.npmrc`, pnpm usually leaves the URL out, and the package looks like a public one. depsview therefore asks before it looks up such packages, in the same way as for [Yarn Berry](#yarnlock); scripts and CI need `--yes`. pnpm packages are only recognised as private when the lockfile holds a tarball URL or a registry name (`name@corp:1.2.3`). All skipped packages are listed with their resolved URL, grouped by domain, in the non-standard sources block.
+A package from a lock file is only looked up if its source is clearly the public npm registry (`registry.npmjs.org` or `registry.yarnpkg.com`). All others are listed as **not checked**, with their host or the reason, and their names are not sent anywhere.
+
+| Lock file | When the file records no address for a package |
+| --- | --- |
+| `package-lock.json`, `yarn.lock` (Classic) | Not checked, unless the same name has a public address elsewhere in the file. A package bundled inside another one counts like that one. If the file has no addresses at all (npm's `omit-lockfile-registry-resolved`), depsview asks first |
+| `bun.lock` | Looked up: Bun leaves the address empty only for the public registry |
+| `pnpm-lock.yaml`, `yarn.lock` (Berry) | These formats cannot tell private names from public ones, so depsview asks first |
+
+npm sometimes leaves out addresses by mistake, which can leave many public packages unchecked. Deleting `node_modules` and `package-lock.json` and running `npm install` again restores them, but can also change versions.
+
+`package.json` cannot tell private names from public ones either. Its packages are looked up without a question, and a note says so. Use a lock file if the project has internal packages.
 
 ## Python support
 
@@ -318,7 +328,9 @@ These are never looked up, so their names are not sent to PyPI. If one file of a
 - **Git, folder and URL dependencies** are listed as non-standard sources (⚠). This covers `package @ https://…`, `git+…`, `-e folder`, Poetry and Pipenv entries with `git`, `path` or `url`, and `[tool.uv.sources]`. URLs on PyPI's own hosts (`pypi.org`, `files.pythonhosted.org`) are looked up like normal packages.
 - **Packages assigned to another index** are skipped and listed as private: Poetry's `source`, Pipenv's and uv's `index`, and any other registry in a lock file.
 
-An index that applies to all packages is only recognised in lock files. `--index-url` and `--extra-index-url` in `requirements.txt`, or an index set in pip's or uv's own configuration, are not considered: those package names are looked up on PyPI.
+- **A private index for all packages** (`--index-url`, `--extra-index-url`, `--find-links`, `[[tool.uv.index]]`, `[tool.uv.pip]`, `[[tool.poetry.source]]`, `[[tool.pdm.source]]`, `[[tool.rye.sources]]`, `index_url` in a `setup.cfg`, `[[source]]` in a `Pipfile`) holds back every package that has no source of its own, because nobody can tell which ones come from there. Indexes marked `explicit` do not count, and neither do a few well-known public ones, such as `download.pytorch.org`, `test.pypi.org` and large copies of PyPI. The same applies to entries without an `index` in a `Pipfile.lock`.
+
+An index that is set elsewhere is not seen: in `pip.conf`, `uv.toml`, an environment variable, or a requirements file outside the project. Packages without a stated source are then looked up on PyPI, and a note says so.
 
 ## Go support
 
@@ -355,6 +367,8 @@ Module paths with uppercase letters are encoded per the GOPROXY protocol (e.g. `
 
 Modules whose path hostname is not a known public host are **automatically skipped** — they cannot be resolved via `proxy.golang.org`. Public hosts include `github.com`, `golang.org`, `google.golang.org`, `go.uber.org`, and many others. Internal or corporate module paths (e.g. `corp.internal/pkg`) are excluded and listed with their module path, grouped by domain, in the non-standard sources block.
 
+Modules that `replace` takes from a local folder are not looked up either. Private repositories on public hosts, such as `github.com/your-company/tool`, look like public modules in `go.mod` and `go.sum`. They are looked up, and a note says so.
+
 ## Rust support
 
 Lock files are preferred over the manifest. The priority order is:
@@ -381,7 +395,7 @@ The resolver aims for the same list as the `Cargo.lock` that Cargo would write:
 - **Missing features** — when the newest version no longer has a requested feature, an older one that does is chosen.
 - **Several versions** — compatible requirements share one version; incompatible ones, such as `rand` 0.7 and 0.9, are listed separately.
 
-Not taken into account: the minimum Rust version (`rust-version`), `[patch]` and `[replace]`, conflicts between crates that link the same native library, and requirements that contradict each other. Where Cargo steps back to older versions of other crates to resolve such a contradiction, depsview lists both versions and warns in the progress log, as it does for requested features that don't exist. Entries of `[workspace.dependencies]` are always listed, even when no crate in the workspace uses them. When a crate can't be loaded, its row shows an error, because the crates it needs are then missing.
+Not taken into account: the minimum Rust version (`rust-version`), the crates that `[patch]` and `[replace]` put in place of others, conflicts between crates that link the same native library, and requirements that contradict each other. Where Cargo steps back to older versions of other crates to resolve such a contradiction, depsview lists both versions and warns in the progress log, as it does for requested features that don't exist. Entries of `[workspace.dependencies]` are always listed, even when no crate in the workspace uses them. When a crate can't be loaded, its row shows an error, because the crates it needs are then missing.
 
 When crates.io or its index does not answer, depsview keeps trying for about two minutes and says so in the progress log. Crates that still can't be loaded are listed with an error. Download counts are not worth that wait: after a short second try they are left empty (`null` with `--json`), with a note in the progress log.
 
@@ -395,7 +409,7 @@ The "First Release" column is reported for Rust crates. A **"Downloads (90d)"** 
 
 ### Non-registry and private crates
 
-Dependencies declared in `Cargo.toml` with a `git = …`, `path = …`, or alternative `registry = …` key are flagged as non-registry specs (⚠) in the non-standard sources block. In `Cargo.lock`, crates whose `source` points at a git URL or a non-crates.io registry are **automatically skipped** and listed with their source, grouped by domain, in the non-standard sources block.
+Dependencies declared in `Cargo.toml` with a `git = …`, `path = …`, `registry = …` or `registry-index = …` key, and crates that `[patch]` or `[replace]` takes from elsewhere, are not looked up. They are flagged as non-registry specs (⚠) in the non-standard sources block. In `Cargo.lock`, crates whose `source` points at a git URL or a non-crates.io registry are **automatically skipped** and listed with their source, grouped by domain, in the non-standard sources block.
 
 ## Why is this package here?
 
@@ -416,8 +430,8 @@ When any non-standard package sources are detected, a collapsible **non-standard
 
 | Symbol | Category                      | Meaning                                                                                                                                                                                                          |
 | ------ | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ⚠      | Non-registry dependency specs | Explicitly declared in the manifest with a non-registry spec — `file:`, `git+`, direct URL, local `replace`, etc. These are flagged because they bypass the public registry and may introduce supply-chain risk. |
-| ℹ      | Non-public registry packages  | Resolved from a non-public registry or skipped because their path/URL hostname is not a known public host. Listed with the source URL or module path, grouped by domain.                                         |
+| ⚠      | Not from a registry           | Explicitly declared in the manifest with a non-registry spec — `file:`, `git+`, direct URL, local `replace`, etc. These are flagged because they bypass the public registry and may introduce supply-chain risk. |
+| ℹ      | Not clearly public            | The source is another registry, a host that is not known to be public, or not recorded at all. Grouped by host or reason.                                         |
 
 The block summarises the total count in the collapsed header (e.g. _"3 non-standard sources"_) and expands to show per-package details on click.
 

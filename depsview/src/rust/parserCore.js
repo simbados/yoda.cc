@@ -13,6 +13,8 @@
  *   https://doc.rust-lang.org/cargo/reference/pkgid-spec.html
  */
 
+import { hideCredentials } from "../util/credentials.js";
+
 /**
  * Normalises a crate name for use as a Map key (lowercase, runs of `-`/`_`
  * collapsed to a single `-`). crates.io treats `foo-bar` and `foo_bar` as
@@ -34,11 +36,13 @@ export function normalizeCrateName(name) {
  * @returns {string}
  */
 function stripComment(line) {
-  let inStr = false;
+  let quote = null;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
-    if (c === '"') inStr = !inStr;
-    else if (c === "#" && !inStr) return line.slice(0, i);
+    if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === "#") return line.slice(0, i);
   }
   return line;
 }
@@ -106,7 +110,7 @@ function parseInlineTable(body) {
   for (const token of splitTopLevel(body)) {
     const eqIdx = token.indexOf("=");
     if (eqIdx === -1) continue;
-    const key = token.slice(0, eqIdx).trim();
+    const key = unquote(token.slice(0, eqIdx));
     const val = token.slice(eqIdx + 1).trim();
     if (key) fields[key] = val;
   }
@@ -261,8 +265,50 @@ function classifyDependencyTable(sectionPath, includeDev) {
 function inlineTableDangerReason(fields) {
   if (fields.git !== undefined) return "git dependency";
   if (fields.path !== undefined) return "path dependency";
-  if (fields.registry !== undefined) return "alternative registry";
+  if (fields.registry !== undefined || fields["registry-index"] !== undefined) return "alternative registry";
   return null;
+}
+
+/**
+ * Lists the crates a manifest declares itself. Patched ones are included, because a Cargo.lock
+ * can still take them from crates.io.
+ * @param {ReturnType<parseCargoToml>} manifest
+ * @returns {string[]}
+ */
+export function directCrateNames({ deps, dangerousDeps }) {
+  return [...deps, ...dangerousDeps.filter((dep) => dep.isPatched)].map((dep) => dep.name);
+}
+
+/** Keys that describe a crate, as opposed to names of crates. */
+const PATCH_FIELDS = new Set(
+  ["git", "branch", "tag", "rev", "path", "version", "registry", "registry-index", "package"].concat([
+    "features",
+    "default-features",
+    "optional",
+  ]),
+);
+
+/**
+ * Finds the crates named in one line of `[patch]` or `[replace]`.
+ *
+ * Examples:
+ *   foo = { git = "…" }                      → foo
+ *   foo2 = { package = "foo", path = "…" }   → foo2, foo
+ *   crates-io = { foo = { path = "…" } }     → crates-io, foo
+ *   "https://…/crates.io-index#foo:1.0.0"    → foo
+ *
+ * @param {string} key
+ * @param {string} value
+ * @returns {string[]} can also contain the name of a source, such as "crates-io"
+ */
+function readPatchedNames(key, value) {
+  const [first, ...rest] = unquote(key).replace(/^.*#/, "").replace(/:.*$/, "").match(/[\w-]+/g) ?? [];
+  // Texts can look like keys: "https://host.invalid/a/foo.git". Quoted keys are kept.
+  const withoutTexts = value.replace(/("[^"]*"|'[^']*')(\s*[.=])?/g, (text, _, after) => (after ? text : '""'));
+  const keys = [...withoutTexts.matchAll(/(?:^|[^\w-])([\w-]+)["']?\s*[.=]/g)].map((match) => match[1]);
+  const renamed = [...value.matchAll(/(?:^|[^\w-])package["']?\s*=\s*["']([^"']+)/g)].map((match) => match[1]);
+  const names = [...rest, ...keys].filter((name) => !PATCH_FIELDS.has(name));
+  return [first, ...names, ...renamed, ...(/\bpackage["']?$/.test(key) ? [unquote(value.replace(/,\s*$/, ""))] : [])].filter(Boolean);
 }
 
 /**
@@ -322,6 +368,11 @@ export function parseCargoToml(content, includeDev = false) {
     declared.push({ localName, fields, features, defaultFeatures: defaults !== "false", spec });
   };
 
+  /** Names of crates that [patch] or [replace] takes from elsewhere. */
+  const patched = new Set();
+  /** Records the names in one line of such a table, which can be written in many ways. */
+  const addPatched = (key, value) => readPatchedNames(key, value).forEach((name) => patched.add(name));
+  let isPatchTable = false;
   let section = null;
   let isFeatureTable = false;
   let table = "";
@@ -354,6 +405,10 @@ export function parseCargoToml(content, includeDev = false) {
       finishTable();
       section = header.isArray ? null : classifyDependencyTable(header.path, includeDev);
       isFeatureTable = !header.isArray && header.path === "features";
+      const patch = header.path.match(/^(?:patch(?:\.(?:"[^"]*"|'[^']*'|[\w-]+))?|replace)(?:\.(.+))?$/);
+      // A table for another source, such as [patch."https://host.invalid/a/b"], leaves crates.io alone.
+      isPatchTable = patch !== null && !/^patch\.["'](?!.*crates\.io)/.test(header.path);
+      if (isPatchTable && patch[1]) addPatched(patch[1], "");
       table = header.path;
       if (section?.crate) {
         table = header.path.slice(0, header.path.lastIndexOf("dependencies") + 12);
@@ -364,10 +419,14 @@ export function parseCargoToml(content, includeDev = false) {
     }
 
     const eqIdx = line.indexOf("=");
-    if ((!section && !isFeatureTable) || eqIdx === -1) continue;
+    if ((!section && !isFeatureTable && !isPatchTable) || eqIdx === -1) continue;
     const rawKey = line.slice(0, eqIdx).trim();
     let value = line.slice(eqIdx + 1).trim();
     if (!rawKey) continue;
+    if (isPatchTable) {
+      addPatched(rawKey, value);
+      continue;
+    }
 
     if (value.startsWith("{") && !hasUnclosedTable) {
       const joined = joinInlineTable(value, lines, i);
@@ -408,9 +467,12 @@ export function parseCargoToml(content, includeDev = false) {
   const dangerousDeps = [];
   for (const { localName, fields, features, defaultFeatures, spec } of declared) {
     const name = fields.package ? unquote(fields.package) : localName;
-    const reason = inlineTableDangerReason(fields);
+    const reason =
+      inlineTableDangerReason(fields) ?? (patched.has(name) ? "taken from elsewhere by [patch]" : null);
     if (reason) {
-      dangerousDeps.push({ name, spec, reason });
+      // Only Cargo.lock tells whether a patch is in use.
+      const isPatched = !inlineTableDangerReason(fields);
+      dangerousDeps.push({ name, spec: hideCredentials(spec), reason, ...(isPatched && { isPatched }) });
       continue;
     }
     const allFeatures = [...new Set([...features, ...(extraFeatures.get(localName) ?? [])])];

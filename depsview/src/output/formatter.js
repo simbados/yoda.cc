@@ -19,7 +19,7 @@
 
 import { ECOSYSTEM_ORDER, PURL_TYPE, downloadsLabel as labelForDownloads } from "../ecosystems.js";
 import { countDirect, skippedNote } from "../util/summary.js";
-import { groupByDomain } from "./nonStandardSources.js";
+import { ELSEWHERE_HEADING, PRIVATE_HEADING, groupByDomain } from "./nonStandardSources.js";
 import { scoreKey } from "../util/scoreKey.js";
 import { classifyFindings, depsDevCellText, depsDevBannerLines } from "../depsdev/signals.js";
 
@@ -153,26 +153,27 @@ function formatDownloads(count) {
  * - `dangerousDeps` (⚠) — explicitly declared non-registry specs in manifests.
  * - `privatePkgs`   (ℹ) — packages resolved from non-public registries; grouped by domain.
  * Emits nothing when both arrays are empty.
+ * @param {(line: string) => void} [print] - where the lines go
  * @param {Array<{ name: string, spec: string, reason: string }>} dangerousDeps
  * @param {Array<{ name: string, url: string }>}                  privatePkgs
  */
-function printNonStandardSources(dangerousDeps, privatePkgs) {
+function printNonStandardSources(dangerousDeps, privatePkgs, print = console.log) {
   if (!dangerousDeps.length && !privatePkgs.length) return;
 
-  console.log("");
-  console.log("Non-standard sources:");
+  print("");
+  print("Non-standard sources:");
 
   if (dangerousDeps.length) {
-    console.log("  ⚠ Non-registry dependency specs (declared in manifest):");
+    print(`  ⚠ ${ELSEWHERE_HEADING}`);
     for (const { name, spec, reason } of dangerousDeps) {
-      console.log(`    ${name}  ${spec}  [${reason}]`);
+      print(`    ${name}  ${spec}  [${reason}]`);
     }
   }
 
   if (privatePkgs.length) {
-    console.log("  ℹ Non-public registry packages (skipped from resolution):");
+    print(`  ℹ ${PRIVATE_HEADING}`);
     for (const [domain, names] of groupByDomain(privatePkgs)) {
-      console.log(`    ${domain}: ${names.join(", ")}`);
+      print(`    ${domain}: ${names.join(", ")}`);
     }
   }
 }
@@ -228,6 +229,7 @@ function formatTable(results, directNames, opts = {}) {
   if (rows.length === 0) {
     console.log("No dependencies found.");
     if (source) console.log(`Files: ${source}`);
+    printNonStandardSources(dangerousDeps, privatePkgs);
     if (printHeader) console.log("");
     return;
   }

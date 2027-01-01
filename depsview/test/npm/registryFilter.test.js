@@ -1,32 +1,32 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { isPublicNpmResolved, partitionNpmPackages } from "../../src/npm/registryFilter.js";
+import { isPublicNpmAddress, partitionNpmPackages } from "../../src/npm/registryFilter.js";
 
-// ── isPublicNpmResolved ───────────────────────────────────────────────────────
+// ── isPublicNpmAddress ───────────────────────────────────────────────────────
 
-describe("isPublicNpmResolved", () => {
+describe("isPublicNpmAddress", () => {
   it("returns true for a URL pointing to registry.npmjs.org", () => {
     assert.equal(
-      isPublicNpmResolved("https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz"),
+      isPublicNpmAddress("https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz"),
       true,
     );
   });
 
-  it("returns true for null (treated as public)", () => {
-    assert.equal(isPublicNpmResolved(null), true);
+  it("returns false for null", () => {
+    assert.equal(isPublicNpmAddress(null), false);
   });
 
-  it("returns true for undefined (treated as public)", () => {
-    assert.equal(isPublicNpmResolved(undefined), true);
+  it("returns false for undefined", () => {
+    assert.equal(isPublicNpmAddress(undefined), false);
   });
 
-  it("returns true for empty string (falsy, treated as public)", () => {
-    assert.equal(isPublicNpmResolved(""), true);
+  it("returns false for an empty string", () => {
+    assert.equal(isPublicNpmAddress(""), false);
   });
 
   it("returns false for a private registry URL", () => {
     assert.equal(
-      isPublicNpmResolved(
+      isPublicNpmAddress(
         "https://my-private-registry.example.invalid/lodash/-/lodash-4.17.21.tgz",
       ),
       false,
@@ -35,21 +35,21 @@ describe("isPublicNpmResolved", () => {
 
   it("returns false for a GitHub Packages URL", () => {
     assert.equal(
-      isPublicNpmResolved("https://npm.pkg.github.com/@myorg/mypackage/-/mypackage-1.0.0.tgz"),
+      isPublicNpmAddress("https://npm.pkg.github.com/@myorg/mypackage/-/mypackage-1.0.0.tgz"),
       false,
     );
   });
 
   it("returns false for a Verdaccio / Artifactory URL", () => {
     assert.equal(
-      isPublicNpmResolved("https://verdaccio.corp.invalid/private-pkg/-/private-pkg-2.0.0.tgz"),
+      isPublicNpmAddress("https://verdaccio.corp.invalid/private-pkg/-/private-pkg-2.0.0.tgz"),
       false,
     );
   });
 
   it("returns false when URL contains registry.npmjs.org but not at the start", () => {
     assert.equal(
-      isPublicNpmResolved(
+      isPublicNpmAddress(
         "https://mirror.example.invalid/proxy/registry.npmjs.org/lodash/-/lodash-4.17.21.tgz",
       ),
       false,
@@ -58,7 +58,7 @@ describe("isPublicNpmResolved", () => {
 
   it("returns true for a scoped package on the public registry", () => {
     assert.equal(
-      isPublicNpmResolved("https://registry.npmjs.org/@babel/core/-/core-7.21.0.tgz"),
+      isPublicNpmAddress("https://registry.npmjs.org/@babel/core/-/core-7.21.0.tgz"),
       true,
     );
   });
@@ -122,33 +122,65 @@ describe("partitionNpmPackages — basic partitioning", () => {
   });
 });
 
-describe("partitionNpmPackages — packages with no resolved field", () => {
-  const packages = [
-    { name: "workspace-root", version: "1.0.0", resolved: null },
-    { name: "bundled-dep", version: "2.0.0", resolved: undefined },
-    {
-      name: "private-pkg",
-      version: "3.0.0",
-      resolved: "https://private.invalid/pkg/-/pkg-3.0.0.tgz",
-    },
-  ];
+describe("isPublicNpmAddress — look-alikes and other forms", () => {
+  for (const address of [
+    "https://registry.npmjs.org.host.invalid/a.tgz",
+    "https://registry.npmjs.org@host.invalid/a.tgz",
+    "https://registry.npmjs.org:8443/a.tgz",
+    "git+https://registry.npmjs.org/a.git",
+    "file:registry.npmjs.org/a.tgz",
+    "https://",
+  ]) {
+    it(`is false for ${address}`, () => assert.equal(isPublicNpmAddress(address), false));
+  }
+  it("is true for old addresses and for Yarn's name of the registry", () => {
+    assert.ok(isPublicNpmAddress("http://registry.npmjs.org/a/-/a-1.0.0.tgz"));
+    assert.ok(isPublicNpmAddress("https://registry.yarnpkg.com/a/-/a-1.0.0.tgz"));
+  });
+});
 
-  it("treats null and undefined resolved as public", () => {
-    const { publicPkgs } = partitionNpmPackages(packages);
-    assert.equal(publicPkgs.length, 2);
-    assert.ok(publicPkgs.find((p) => p.name === "workspace-root"));
-    assert.ok(publicPkgs.find((p) => p.name === "bundled-dep"));
+describe("partitionNpmPackages — packages without an address", () => {
+  const PUBLIC = { name: "a", version: "1.0.0", resolved: "https://registry.npmjs.org/a/-/a-1.0.0.tgz" };
+  const names = (list) => list.map((pkg) => pkg.name);
+
+  it("are held back when the file has addresses for others", () => {
+    const { publicPkgs, privatePkgs, isGuess } = partitionNpmPackages([
+      PUBLIC,
+      { name: "tool", version: "1.0.0", resolved: null },
+    ]);
+    assert.deepEqual(names(publicPkgs), ["a"]);
+    assert.deepEqual(privatePkgs, [{ name: "tool", url: "", reason: "no address in the lock file" }]);
+    assert.equal(isGuess, false);
   });
 
-  it("counts only truly private packages", () => {
-    const { privateCount } = partitionNpmPackages(packages);
-    assert.equal(privateCount, 1);
+  it("are looked up when the name is public anyway", () => {
+    const { publicPkgs } = partitionNpmPackages([PUBLIC, { name: "a", version: "2.0.0", resolved: null }]);
+    assert.deepEqual(publicPkgs.map((pkg) => pkg.version), ["1.0.0", "2.0.0"]);
   });
 
-  it("privatePkgs excludes packages with null or undefined resolved", () => {
-    const { privatePkgs } = partitionNpmPackages(packages);
+  it("need a question when no package has an address", () => {
+    const packages = [{ name: "tool", version: "1.0.0", resolved: null }];
+    assert.equal(partitionNpmPackages(packages).isGuess, true);
+    assert.equal(partitionNpmPackages(packages, { recordsAddresses: false }).isGuess, false);
+  });
+
+  it("are held back when the version is an address", () => {
+    const { publicPkgs, privatePkgs } = partitionNpmPackages(
+      [{ name: "tool", version: "example-invalid/tool#abc", resolved: null }],
+      { recordsAddresses: false },
+    );
+    assert.deepEqual(publicPkgs, []);
+    assert.equal(privatePkgs[0].reason, "local file or other source");
+  });
+
+  it("lists a version that comes from two places once in each list", () => {
+    const { publicPkgs, privatePkgs } = partitionNpmPackages([
+      { ...PUBLIC, resolved: "https://npm.corp.invalid/a.tgz" },
+      PUBLIC,
+      PUBLIC,
+    ]);
+    assert.equal(publicPkgs.length, 1);
     assert.equal(privatePkgs.length, 1);
-    assert.equal(privatePkgs[0].name, "private-pkg");
   });
 });
 

@@ -50,7 +50,7 @@ describe("command line — a file without packages that can be looked up", () =>
 
   it("keeps the JSON output free of notes", () => {
     const { stdout, stderr } = run(lock, ["--json"]);
-    assert.equal(stdout, "");
+    assert.deepEqual(JSON.parse(stdout), { npm: [] });
     assert.match(stderr, /\[note\] depsview does not know/);
   });
 });

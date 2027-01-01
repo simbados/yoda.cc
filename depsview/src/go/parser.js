@@ -5,7 +5,7 @@
 import { parseFirstFile, readLocalFile } from "../localFiles.js";
 import { GO_FILENAMES } from "../ecosystems.js";
 import { readGoFile } from "./moduleFilter.js";
-import { parseGoMod, parseGoModReplaces } from "./parserCore.js";
+import { parseGoMod } from "./parserCore.js";
 
 /**
  * Reads the go.sum or, without one, the go.mod. Replaced modules are always taken from go.mod.
@@ -14,14 +14,15 @@ import { parseGoMod, parseGoModReplaces } from "./parserCore.js";
  * @throws {Error} when there is no readable dependency file
  */
 export function parseDependencyFile(projectPath) {
-  const result = parseFirstFile(projectPath, "Go", GO_FILENAMES, readGoFile);
-  if (result.source === "go.mod") return result;
+  let modContent = null;
   try {
-    const { dangerousDeps } = parseGoModReplaces(readLocalFile(projectPath, "go.mod"));
-    return { ...result, dangerousDeps };
+    modContent = readLocalFile(projectPath, "go.mod");
   } catch {
-    return result;
+    // A go.sum alone is enough.
   }
+  return parseFirstFile(projectPath, "Go", GO_FILENAMES, (filename, content) =>
+    readGoFile(filename, content, modContent),
+  );
 }
 
 /**

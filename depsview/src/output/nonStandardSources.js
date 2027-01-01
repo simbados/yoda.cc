@@ -20,15 +20,19 @@ export function domainOf(str) {
   }
 }
 
+/** Headings of the two lists. */
+export const ELSEWHERE_HEADING = "Not checked, because they do not clearly come from a registry:";
+export const PRIVATE_HEADING = "Not checked, because the source is not the public registry or not known:";
+
 /**
- * Groups an array of private packages by their source domain.
- * @param {Array<{ name: string, url: string }>} privatePkgs
- * @returns {Map<string, string[]>} domain → package names
+ * Groups packages that were not looked up by the reason or, for web addresses, by host.
+ * @param {Array<{ name: string, url: string, reason?: string }>} privatePkgs
+ * @returns {Map<string, string[]>} host or reason → package names
  */
 export function groupByDomain(privatePkgs) {
   const map = new Map();
   for (const pkg of privatePkgs) {
-    const domain = domainOf(pkg.url);
+    const domain = pkg.reason ?? domainOf(pkg.url);
     if (!map.has(domain)) map.set(domain, []);
     map.get(domain).push(pkg.name);
   }

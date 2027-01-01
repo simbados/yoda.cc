@@ -7,7 +7,6 @@ import {
   parseYarnLock,
   getYarnMajorVersion,
   parseClassicSpecifier,
-  parseBerrySpecifier,
 } from "../../src/npm/yarnLockParser.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -86,50 +85,6 @@ describe("parseClassicSpecifier", () => {
 
     it("returns null for a quoted bare scoped name with no version", () => {
       assert.equal(parseClassicSpecifier('"@scope/pkg"'), null);
-    });
-  });
-});
-
-describe("parseBerrySpecifier", () => {
-  describe("npm protocol", () => {
-    it('extracts the scoped name from "@babel/core@npm:^7.24.0"', () => {
-      assert.equal(parseBerrySpecifier('"@babel/core@npm:^7.24.0"'), "@babel/core");
-    });
-
-    it('extracts a plain name from "lodash@npm:^4.17.0"', () => {
-      assert.equal(parseBerrySpecifier('"lodash@npm:^4.17.0"'), "lodash");
-    });
-
-    it("extracts the name from an unquoted npm specifier", () => {
-      assert.equal(parseBerrySpecifier("lodash@npm:^4.17.0"), "lodash");
-    });
-  });
-
-  describe("non-@npm: protocols", () => {
-    it("returns null for a @workspace: specifier", () => {
-      assert.equal(parseBerrySpecifier('"my-app@workspace:."'), null);
-    });
-
-    it("returns null for a @file: specifier", () => {
-      assert.equal(parseBerrySpecifier('"my-pkg@file:./local"'), null);
-    });
-
-    it("returns null for a @patch: specifier", () => {
-      assert.equal(parseBerrySpecifier('"pkg@patch:lodash@^4.17.0#./my.patch"'), null);
-    });
-  });
-
-  describe("edge cases", () => {
-    it("returns null when the specifier starts with @npm: (no name before it)", () => {
-      assert.equal(parseBerrySpecifier("@npm:^4.17.0"), null);
-    });
-
-    it("returns null for an empty string", () => {
-      assert.equal(parseBerrySpecifier(""), null);
-    });
-
-    it("returns null when there is no @ at all", () => {
-      assert.equal(parseBerrySpecifier("justaplainstring"), null);
     });
   });
 });
@@ -322,7 +277,7 @@ describe("parseYarnLock", () => {
       assert.equal(parseYarnLock(content).length, 0);
     });
 
-    it("Berry: non-@npm: protocol headers are skipped (@file:)", () => {
+    it("Berry: a folder is kept with its path, so that it can be listed", () => {
       const content = [
         "__metadata:",
         "  version: 6",
@@ -331,10 +286,12 @@ describe("parseYarnLock", () => {
         "  version: 1.0.0",
         "  linkType: hard",
       ].join("\n");
-      assert.equal(parseYarnLock(content).length, 0);
+      assert.deepEqual(parseYarnLock(content), [
+        { name: "local-pkg", version: "1.0.0", resolved: "file:./local" },
+      ]);
     });
 
-    it("Classic: resolved URL with a non-https scheme is stored as null", () => {
+    it("Classic: an address that is not a web address is kept", () => {
       const content = [
         "# yarn lockfile v1",
         "",
@@ -344,7 +301,7 @@ describe("parseYarnLock", () => {
       ].join("\n");
       const deps = parseYarnLock(content);
       assert.equal(deps.length, 1);
-      assert.equal(deps[0].resolved, null);
+      assert.equal(deps[0].resolved, "file:../local-pkg");
     });
 
     it("Classic: entry with no resolved field has resolved: null", () => {

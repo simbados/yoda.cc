@@ -44,7 +44,7 @@ export function escapeModulePath(name) {
  * @returns {boolean}
  */
 export function isValidModulePath(name) {
-  return !/[?#%\s"]/.test(name);
+  return !/^[./~\\]|[?#%\s":@]/.test(name);
 }
 
 /**

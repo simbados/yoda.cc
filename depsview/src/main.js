@@ -301,9 +301,10 @@ async function main() {
     console.error("No dependencies resolved in any ecosystem.");
     for (const { note, dangerousDeps, privatePkgs } of sections.values()) {
       if (note) console.error(`[note] ${note}`);
-      if (!json) printNonStandardSources(dangerousDeps ?? [], privatePkgs ?? []);
+      printNonStandardSources(dangerousDeps ?? [], privatePkgs ?? [], json ? console.error : undefined);
     }
-    if (json && [...sections.values()].some((s) => s.error)) formatJson(sections);
+    const isIncomplete = (s) => s.error || s.dangerousDeps?.length || s.privatePkgs?.length;
+    if (json && [...sections.values()].some(isIncomplete)) formatJson(sections);
     if (reportPath) console.error("No report was written.");
     process.exit();
   }
@@ -329,9 +330,10 @@ async function main() {
   const outputOpts = { downloadStats, depsDevFindings };
 
   if (json) {
-    // The other output formats show notes themselves.
-    for (const [ecosystem, { note }] of sections) {
+    // The other output formats show notes and unchecked packages themselves.
+    for (const [ecosystem, { note, dangerousDeps = [], privatePkgs = [] }] of sections) {
       if (note) console.error(`[note] ${ecosystem}: ${note}`);
+      printNonStandardSources(dangerousDeps, privatePkgs, console.error);
     }
     formatJson(sections, outputOpts);
   } else {

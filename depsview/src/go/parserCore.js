@@ -47,7 +47,7 @@ export function parseGoSum(content) {
  * @returns {string}
  */
 function unquote(s) {
-  return s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s;
+  return s.length > 1 && /^["`]/.test(s) && s.endsWith(s[0]) ? s.slice(1, -1) : s;
 }
 
 /**
@@ -64,11 +64,11 @@ export function parseGoModReplaces(content) {
   const parseLine = (line) => {
     // go.mod replace syntax: module [version] => replacement [version]
     // replacement can be a local path (./... or ../...) or another module path
-    const m = line.match(/^(\S+)(?:\s+\S+)?\s+=>\s+(\S+)(?:\s+\S+)?$/);
+    const m = line.match(/^("[^"]*"|`[^`]*`|\S+)(?:\s+\S+)?\s+=>\s+("[^"]*"|`[^`]*`|\S+)(?:\s+\S+)?$/);
     if (!m) return;
     const original = unquote(m[1]);
     const replacement = unquote(m[2]);
-    if (/^\.\.?[/\\]/.test(replacement)) {
+    if (/^(?:\.\.?(?:[/\\]|$)|[/\\]|[a-z]:[/\\])/i.test(replacement)) {
       dangerousDeps.push({
         name: original,
         spec: `${original} => ${replacement}`,

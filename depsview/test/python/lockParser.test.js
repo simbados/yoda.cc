@@ -171,20 +171,38 @@ describe("Pipfile.lock", () => {
   const corp = { name: "corp", url: "https://pypi.corp.invalid/simple" };
 
   it("lists the packages from PyPI", () => {
-    const result = readPythonLock("Pipfile.lock", lock([pypi, corp]), { manifest: '[packages]\nrequests = "*"' });
+    const result = readPythonLock("Pipfile.lock", lock([pypi]), { manifest: '[packages]\nrequests = "*"' });
     assert.deepEqual(result.deps, [
       { name: "requests", version: "2.31.0", direct: true },
       { name: "idna", version: "3.4", direct: false },
     ]);
     assert.deepEqual(result.dangerousDeps.map((d) => d.name), ["mine"]);
-    assert.deepEqual(result.privatePkgs, [{ name: "corp", url: corp.url }]);
+    assert.deepEqual(result.privatePkgs, [{ name: "corp", url: "corp" }]);
   });
 
-  it("holds packages without an index back when the default index is private", () => {
-    const { deps, privatePkgs } = readPythonLock("Pipfile.lock", lock([corp, pypi]));
-    assert.deepEqual(deps.map((d) => d.name), ["requests"]);
-    assert.deepEqual(privatePkgs.map((d) => d.name), ["idna", "corp"]);
+  it("counts a package as direct when its manifest also names a private index", () => {
+    const manifest =
+      '[[source]]\nname = "pypi"\nurl = "https://pypi.org/simple"\n[[source]]\nname = "corp"\nurl = "https://pypi.corp.invalid/simple"\n[packages]\nrequests = "*"';
+    const { deps } = readPythonLock("Pipfile.lock", lock([pypi, corp]), { manifest });
+    assert.deepEqual(deps, [{ name: "requests", version: "2.31.0", direct: true }]);
   });
+
+  it("holds packages without an index back when any index is private", () => {
+    for (const sources of [[corp, pypi], [pypi, corp]]) {
+      const { deps, privatePkgs } = readPythonLock("Pipfile.lock", lock(sources));
+      assert.deepEqual(deps.map((d) => d.name), ["requests"]);
+      assert.deepEqual(privatePkgs, [{ name: "idna", url: corp.url }, { name: "corp", url: corp.url }]);
+    }
+  });
+});
+
+it("a Poetry project with a second index keeps the packages of its extras", () => {
+  const manifest =
+    '[tool.poetry.dependencies]\nweb = { version = "^1", extras = ["standard"] }\n[[tool.poetry.source]]\nname = "corp"\nurl = "https://pypi.corp.invalid/simple"\npriority = "supplemental"';
+  const content =
+    '[[package]]\nname = "web"\nversion = "1.0"\n[package.extras]\nstandard = ["fast"]\n[[package]]\nname = "fast"\nversion = "2.0"\noptional = true\n';
+  const { deps } = readPythonLock("poetry.lock", content, { manifest });
+  assert.deepEqual(deps.map((d) => [d.name, d.direct]), [["web", true], ["fast", false]]);
 });
 
 it("a Poetry project with only development packages lists none", () => {
