@@ -478,6 +478,7 @@ code { font-family: var(--mono); font-size: 0.93em; overflow-wrap: anywhere; }
 .nonstd summary { cursor: pointer; }
 .nonstd-body { padding: 0.5rem 0 0 1rem; overflow-wrap: anywhere; }
 .nonstd-warn { color: var(--yellow); }
+.nonstd-swapped { color: var(--red); font-weight: 600; }
 .nonstd-info { color: var(--muted); }
 .nonstd-indent { padding-left: 1rem; }
 

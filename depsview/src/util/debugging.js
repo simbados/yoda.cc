@@ -6,6 +6,8 @@
  * Debug mode is off by default; the CLI enables it with the --debug flag.
  */
 
+import { cleanLine } from "./text.js";
+
 /** @type {boolean} Whether debug output is currently enabled */
 let enabled = false;
 
@@ -30,7 +32,7 @@ function setDebug(flag) {
  */
 function debugLog(message) {
   if (!enabled) return;
-  const line = `[debug] ${message}\n`;
+  const line = `[debug] ${cleanLine(message)}\n`;
   if (typeof process !== "undefined" && process.stderr) {
     process.stderr.write(line);
   } else {

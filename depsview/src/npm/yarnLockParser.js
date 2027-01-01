@@ -20,6 +20,7 @@
  */
 
 import { isRegistrySpec, resolveAlias } from "./parserCore.js";
+import { isPublicNpmAddress, packageOfAddress } from "./registryFilter.js";
 
 /**
  * Returns 1 for Yarn Classic or 2 for Yarn Berry.
@@ -67,19 +68,32 @@ function readClassicAddress(value) {
 }
 
 /**
- * Turns a Yarn Classic entry into a package.
+ * Turns a Yarn Classic entry into packages. One entry can serve several names when they are
+ * aliases of the same package. Usually all of them lead to one real name.
  * @param {string[]} specs - header, e.g. ["lodash@^4.17.0", "lodash@^4.0.0"]
  * @param {Map<string, string>} fields
- * @returns {{ name: string, version: string, resolved: string|null }|null}
+ * @returns {Array<{ name: string, version: string, resolved: string|null }>}
  */
 function readClassicEntry(specs, fields) {
-  const name = parseClassicSpecifier(specs[0]);
+  // With "resolutions", plain ranges share the entry of an alias for the same name.
+  const aliases = new Map(
+    specs.map(splitSpecifier).flatMap((s) => {
+      if (s?.range.startsWith("npm:")) return [[s.name, resolveAlias(s.name, s.range).name]];
+      // The project asked for this very address, so the package behind it is the right one.
+      const address = s ? readClassicAddress(s.range) : null;
+      const actual = isPublicNpmAddress(address) ? packageOfAddress(address) : null;
+      return actual ? [[s.name, actual]] : [];
+    }),
+  );
+  const names = new Set(
+    specs.map((spec) => aliases.get(splitSpecifier(spec)?.name) ?? parseClassicSpecifier(spec)).filter(Boolean),
+  );
   const version = fields.get("version");
-  if (!name || !version) return null;
-  if (fields.get("resolved")) return { name, version, resolved: readClassicAddress(fields.get("resolved")) };
+  if (!version) return [];
   // Yarn records no address for a folder; only the header tells that it is one.
-  const elsewhere = specs.map((spec) => splitSpecifier(spec)?.range).find((r) => r && !isRegistrySpec(r));
-  return { name, version, resolved: elsewhere ?? null };
+  const elsewhere = () => specs.map((spec) => splitSpecifier(spec)?.range).find((r) => r && !isRegistrySpec(r));
+  const resolved = fields.get("resolved") ? readClassicAddress(fields.get("resolved")) : (elsewhere() ?? null);
+  return [...names].map((name) => ({ name, version, resolved }));
 }
 
 /**
@@ -88,23 +102,28 @@ function readClassicEntry(specs, fields) {
  * with unusual addresses, "a@npm:1.0.0::__archiveUrl=https%3A%2F%2Fhost.invalid%2Fa.tgz".
  * @param {string[]} specs
  * @param {Map<string, string>} fields
- * @returns {{ name: string, version: string, resolved: string|null }|null} null for parts of
+ * @returns {Array<{ name: string, version: string, resolved: string|null }>} empty for parts of
  *   the project, and for patches, whose original package has an entry of its own
  */
 function readBerryEntry(specs, fields) {
   const installed = splitSpecifier(fields.get("resolution") ?? specs[0]);
   const version = fields.get("version");
-  if (!installed || !version || fields.get("linkType") !== "hard") return null;
+  if (!installed || !version || fields.get("linkType") !== "hard") return [];
   const { name, range } = installed;
-  if (/^(?:workspace|patch):/.test(range)) return null;
-  if (!range.startsWith("npm:")) return { name, version, resolved: range };
-  const archive = range.match(/[:&]__archiveUrl=([^&]+)/)?.[1];
-  if (!archive) return { name, version, resolved: null };
-  try {
-    return { name, version, resolved: decodeURIComponent(archive) };
-  } catch {
-    return { name, version, resolved: archive };
-  }
+  if (/^(?:workspace|patch):/.test(range)) return [];
+  if (!range.startsWith("npm:")) return [{ name, version, resolved: range }];
+  return [{ name, version, resolved: new URLSearchParams(range.split("::")[1]).get("__archiveUrl") || null }];
+}
+
+/**
+ * YAML writes very long keys as "? key", with ":" on the next line. Turns both into the
+ * usual form.
+ * @param {string} line - trimmed line
+ * @returns {string} empty for the line with ":"
+ */
+function withoutLongKey(line) {
+  if (line === ":") return "";
+  return line.startsWith("? ") ? `${line.slice(2)}:` : line;
 }
 
 /**
@@ -125,15 +144,15 @@ function parseYarnLock(content, includeTests = false) {
   let fields = new Map();
 
   const finishEntry = () => {
-    const pkg = specs && (isBerry ? readBerryEntry : readClassicEntry)(specs, fields);
+    const found = specs ? (isBerry ? readBerryEntry : readClassicEntry)(specs, fields) : [];
     // The same version can come from two places, of which only one is public.
-    if (pkg) packages.set(`${pkg.name}@${pkg.version} ${pkg.resolved}`, pkg);
+    for (const pkg of found) packages.set(`${pkg.name}@${pkg.version} ${pkg.resolved}`, pkg);
     specs = null;
     fields = new Map();
   };
 
   for (const line of content.split("\n")) {
-    const trimmed = line.trim();
+    const trimmed = withoutLongKey(line.trim());
     if (!trimmed || trimmed.startsWith("#")) continue;
     const indent = line.length - line.trimStart().length;
     if (indent === 0) {
@@ -142,7 +161,7 @@ function parseYarnLock(content, includeTests = false) {
         specs = trimmed.slice(0, -1).split(/"?, "?/);
       }
     } else if (indent === 2 && specs) {
-      const field = trimmed.match(isBerry ? /^(\w+):\s+(\S.*)$/ : /^(\w+)\s+(\S.*)$/);
+      const field = trimmed.match(isBerry ? /^["']?(\w+)["']?\s*:\s+(\S.*)$/ : /^"?(\w+)"?:?\s+(\S.*)$/);
       if (field) fields.set(field[1], field[2].replace(/^["']|["']$/g, ""));
     }
   }
@@ -150,4 +169,4 @@ function parseYarnLock(content, includeTests = false) {
   return [...packages.values()];
 }
 
-export { parseYarnLock, getYarnMajorVersion, parseClassicSpecifier };
+export { parseYarnLock, withoutLongKey, getYarnMajorVersion, parseClassicSpecifier };

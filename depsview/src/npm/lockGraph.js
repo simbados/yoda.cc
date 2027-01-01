@@ -12,6 +12,7 @@
  * Browser-safe: no Node.js imports.
  */
 
+import { usesPackages } from "./lockParser.js";
 import { packageId } from "../util/dependencyPaths.js";
 import { detectBunResolution, stripTrailingCommas } from "./bunLockParser.js";
 import { resolveAlias } from "./parserCore.js";
@@ -23,7 +24,7 @@ import {
   nextPackages,
   splitPnpmLock,
 } from "./pnpmNextLock.js";
-import { getYarnMajorVersion } from "./yarnLockParser.js";
+import { getYarnMajorVersion, withoutLongKey } from "./yarnLockParser.js";
 
 /** Limits far above real projects, so that crafted files cannot freeze the page. */
 const MAX_LOCATION_LENGTH = 2000;
@@ -250,7 +251,7 @@ function graphFromRequires(data, includeTests) {
  */
 export function readPackageLockGraph(content, includeTests = false) {
   const data = JSON.parse(content);
-  return (data.lockfileVersion ?? 1) >= 2
+  return usesPackages(data)
     ? graphFromPackages(data, includeTests)
     : graphFromRequires(data, includeTests);
 }
@@ -261,7 +262,7 @@ export function readPackageLockGraph(content, includeTests = false) {
  * @param {string} line - trimmed line
  * @returns {[string, string]|null} null when the line is not a mapping
  */
-function splitYamlEntry(line) {
+export function splitYamlEntry(line) {
   const quote = line[0] === "'" || line[0] === '"' ? line[0] : null;
   const end = quote ? line.indexOf(`${quote}:`, 1) + 1 : line.search(/:(?:\s|$)/);
   if (end <= 0) return null;
@@ -295,7 +296,7 @@ function pnpmKeyId(key, majorVersion) {
  * @param {number} majorVersion - lock file version
  * @returns {string|null} null for links to other workspaces
  */
-function pnpmReferenceId(name, reference, majorVersion) {
+export function pnpmReferenceId(name, reference, majorVersion) {
   if (!reference || reference.startsWith("link:")) return null;
   // Up to v6, everything but a plain version is written as the full package key.
   const isKey =
@@ -402,6 +403,18 @@ export function readPnpmLockGraph(content, includeTests = false) {
 }
 
 /**
+ * Splits an install location in a bun.lock: "parent/@scope/name" → ["parent", "@scope/name"].
+ * @param {string} key
+ * @returns {[string, string]}
+ */
+export function splitBunKey(key) {
+  const slash = key.lastIndexOf("/");
+  const scope = key.lastIndexOf("/", slash - 1);
+  const start = slash > 0 && key[scope + 1] === "@" ? scope + 1 : slash + 1;
+  return [key.slice(0, Math.max(start - 1, 0)), key.slice(start)];
+}
+
+/**
  * Reads the dependency graph of a bun.lock. Package keys are install locations such
  * as "parent/child", looked up from the innermost location outwards.
  * @param {string} content
@@ -416,13 +429,7 @@ export function readBunLockGraph(content, includeTests = false) {
     ),
   );
 
-  const splitKey = (key) => {
-    const slash = key.lastIndexOf("/");
-    const scope = key.lastIndexOf("/", slash - 1);
-    const start = slash > 0 && key[scope + 1] === "@" ? scope + 1 : slash + 1;
-    return [key.slice(0, Math.max(start - 1, 0)), key.slice(start)];
-  };
-  const index = createLocationIndex((location) => splitKey(location)[0]);
+  const index = createLocationIndex((location) => splitBunKey(location)[0]);
   const ids = new Map();
   for (const [key, [canonical]] of packages) {
     const found = detectBunResolution(canonical);
@@ -435,7 +442,7 @@ export function readBunLockGraph(content, includeTests = false) {
       id = packageId(name, versionSpec);
       ids.set(key, id);
     }
-    index.add(...splitKey(key), id);
+    index.add(...splitBunKey(key), id);
   }
 
   const { edges, link } = createEdges();
@@ -467,12 +474,12 @@ export function readBunLockGraph(content, includeTests = false) {
  * @param {string} content
  * @returns {Array<{ specs: string[], fields: Map<string, string>, needed: Array<[string, string]> }>}
  */
-function readYarnEntries(content) {
+export function readYarnEntries(content) {
   const entries = [];
   let entry = null;
   let inDependencies = false;
   for (const line of content.split("\n")) {
-    const trimmed = line.trim();
+    const trimmed = withoutLongKey(line.trim());
     if (!trimmed || trimmed[0] === "#") continue;
     const indent = line.length - line.trimStart().length;
     if (indent === 0) {

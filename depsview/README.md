@@ -426,14 +426,34 @@ In the web UI, click a package to see the shortest path to it from each direct d
 
 ## Non-standard sources
 
-When any non-standard package sources are detected, a collapsible **non-standard sources** block appears below the dependency table (web UI, HTML report, and CLI). It contains two categories:
+When any non-standard package sources are detected, a collapsible **non-standard sources** block appears below the dependency table (web UI, HTML report, and CLI). It contains up to three categories:
 
 | Symbol | Category                      | Meaning                                                                                                                                                                                                          |
 | ------ | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ⚠ red  | Swapped package               | The entry has a public address, but the address belongs to another package than the name says. See below. |
 | ⚠      | Not from a registry           | Explicitly declared in the manifest with a non-registry spec — `file:`, `git+`, direct URL, local `replace`, etc. These are flagged because they bypass the public registry and may introduce supply-chain risk. |
 | ℹ      | Not clearly public            | The source is another registry, a host that is not known to be public, or not recorded at all. Grouped by host or reason.                                         |
 
-The block summarises the total count in the collapsed header (e.g. _"3 non-standard sources"_) and expands to show per-package details on click.
+The block summarises the total count in the collapsed header (e.g. _"3 non-standard sources"_) and expands to show per-package details on click. It is open from the start when it lists a swapped package.
+
+### Swapped packages
+
+A changed lock file can install something else than its names say, for example an entry `lodash` with the address `https://registry.npmjs.org/other/-/other-1.0.0.tgz`. depsview compares the two and reports such an entry instead of listing it as a normal `lodash`:
+
+```
+  ⚠ SWAPPED PACKAGES: the lock file installs another package than the name says. Check this before you install:
+    lodash  https://registry.npmjs.org/other/-/other-1.0.0.tgz  [address belongs to another package: other]
+```
+
+- **Checked:** `package-lock.json`, `yarn.lock`, `bun.lock` and `pnpm-lock.yaml`, where the entry has an address, and the file names in `uv.lock`. Development packages are checked too, even when they are not listed.
+- **Aliases** declared with `npm:` are fine. They are looked up under the real name of the package. If an entry installs another package and nothing in the file declares that alias, it is reported, and the real package is still looked up. npm does not write `overrides` to `package-lock.json`, so an alias that only an override in `package.json` declares is reported too.
+- **Bundled packages** arrive inside another package and have no address of their own, so they are not reported.
+- **Not noticed:**
+  - another version of the same package, or changed contents. depsview does not download packages or compare checksums.
+  - a declaration that was added to the lock file together with the swap. depsview does not compare the lock file with `package.json`.
+  - undeclared aliases in old `package-lock.json` files (version 1), and those that only another package needs in `pnpm-lock.yaml`. These files do not record what was asked for.
+  - in `uv.lock`, a file with the right name on another host.
+- The exit code stays 0. With `--json`, the report goes to stderr.
 
 ## GitHub URL support
 
@@ -571,6 +591,10 @@ node src/main.js <path-or-url> --report=custom-name.html
 Generates a self-contained HTML file (all CSS inlined, no external dependencies) that replicates the terminal table with a dark theme. The report can be opened directly in a browser, attached to a PR, or shared via email. All flags that affect the terminal table (`--download-stats`, `--deps-dev`) are reflected in the report. The `--report` flag can be combined with `--json` — the JSON goes to stdout and the HTML is written to the file.
 
 Every column header is clickable: click once to sort ascending, click again to toggle descending. The default sort is release date descending (newest first) — or deps.dev severity descending when `--deps-dev` is passed (packages with the same severity are ordered by release date, newest first). String columns (Package, Version) default to ascending on first click; all other columns (dates, counts) default to descending.
+
+## Safe output
+
+Names, versions, addresses and error messages come from files and servers that may not be trustworthy. Before the command line prints them, or writes them to JSON or the HTML report, it replaces control characters, characters that change the text direction and invisible characters with spaces. A crafted name can therefore not clear the terminal, fake a line or reorder text.
 
 ## Excluding test dependencies
 

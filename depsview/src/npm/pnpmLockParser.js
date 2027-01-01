@@ -257,7 +257,7 @@ function getPnpmMajorVersion(content) {
  * @returns {string|null}
  */
 function extractResolutionType(resolutionLine) {
-  const m = resolutionLine.match(/[{,]\s*['"]?type['"]?:\s*['"]?([^,}\s'"]+)/);
+  const m = resolutionLine.match(/[{,]\s*['"]?type['"]?\s*:\s*['"]?([^,}\s'"]+)/);
   return m ? m[1] : null;
 }
 
@@ -267,7 +267,7 @@ function extractResolutionType(resolutionLine) {
  * @returns {string|null}
  */
 function extractTarball(resolutionLine) {
-  const m = resolutionLine.match(/[{,]\s*['"]?tarball['"]?:\s*([^,}\s]+)/);
+  const m = resolutionLine.match(/[{,]\s*['"]?tarball['"]?\s*:\s*([^,}\s]+)/);
   return m ? m[1].replace(/^['"]|['"]$/g, "") : null;
 }
 
@@ -302,7 +302,7 @@ function readYamlPackages(yaml, majorVersion) {
       inResolution = false;
       if (current) packages.push(current);
     } else if (indent === 4 && current) {
-      inResolution = trimmed.startsWith("resolution:");
+      inResolution = /^['"]?resolution['"]?\s*:/.test(trimmed);
       if (inResolution) current.resolution.push(trimmed);
       if (trimmed === "dev: true") current.dev = true;
     } else if (inResolution && current) {
@@ -314,7 +314,10 @@ function readYamlPackages(yaml, majorVersion) {
     // Joined, a resolution reads the same whether it was written on one line or several.
     const text = resolution.join(",");
     const resolved = extractTarball(text);
-    const reason = nonRegistryReason(key, pkg.version, extractResolutionType(text), resolved);
+    const reason =
+      nonRegistryReason(key, pkg.version, extractResolutionType(text), resolved) ??
+      // pnpm writes no escapes here. They could hide an address.
+      (text.includes("\\") ? "source cannot be read" : null);
     return { ...pkg, resolved, reason };
   });
 }
@@ -335,7 +338,7 @@ function readYamlPackages(yaml, majorVersion) {
  *      prodImporterNames across the union of all importers. This handles the
  *      monorepo case where the same name is dev in one workspace and prod in
  *      another — the package is shipping and must not be excluded.
- *   4. Deduplicate by name@version.
+ *   4. Deduplicate by name@version and address.
  *   5. Filter out dev-only packages unless includeTests is true.
  *
  * @param {string}  content              - raw pnpm-lock.yaml file content
@@ -398,8 +401,10 @@ function parsePnpmLock(content, includeTests = false) {
   for (const entry of packages) {
     const id = `${entry.name}@${entry.version}`;
     // Packages with a reason are reported by parsePnpmDangerousDeps instead.
-    if (entry.reason || seen.has(id)) continue;
-    seen.add(id);
+    // The same version can come from two places, of which only one is public.
+    const source = `${id} ${entry.resolved}`;
+    if (entry.reason || seen.has(source)) continue;
+    seen.add(source);
     const isDev = majorVersion >= 9 || next.length ? devOnly.has(entry.name) : !shipped.has(id);
     if (!includeTests && isDev) continue;
     results.push({ name: entry.name, version: entry.version, resolved: entry.resolved });

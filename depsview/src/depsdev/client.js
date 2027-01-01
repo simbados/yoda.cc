@@ -8,6 +8,7 @@
  * Browser-safe — no Node.js imports. Loaded by the web UI via the `web/src` symlink.
  */
 
+import { cleanText } from "../util/text.js";
 import { PURL_TYPE } from "../ecosystems.js";
 import { fetchWithRetry } from "../util/http.js";
 import { scoreKey } from "../util/scoreKey.js";
@@ -30,8 +31,6 @@ const MAX_FAILURES_IN_A_ROW = 3;
 /** Safety cap on followed `nextPageToken`s per batch so a misbehaving API cannot loop forever. */
 const MAX_PAGES_PER_BATCH = 50;
 
-/** Longest reason / alternative string kept from the API (registry-controlled text). */
-const MAX_TEXT_LENGTH = 300;
 
 /** Most alternative package names kept per LOW_USAGE finding. */
 const MAX_ALTERNATIVES = 5;
@@ -58,32 +57,6 @@ function packagesForDepsDev(sections) {
         .filter((pkg) => !pkg.error)
         .map(({ name, version }) => ({ name, version, ecosystem: PURL_TYPE[ecosystem] })),
     );
-}
-
-/**
- * Strips control characters (C0/C1, incl. ANSI ESC), bidi / directional marks,
- * zero-width characters, line/paragraph separators and the BOM from registry-controlled text, collapses whitespace and truncates it, so the text
- * is safe to print in a terminal and cannot visually reorder surrounding output.
- *
- * Examples:
- *   cleanText("use \x1b[31mfoo\x1b[0m\ninstead")  → "use [31mfoo [0m instead"
- *   cleanText(42)                                 → null
- *
- * @param {unknown} value
- * @param {number} [max=MAX_TEXT_LENGTH]
- * @returns {string|null} cleaned text, or null when the value is not a non-empty string
- */
-function cleanText(value, max = MAX_TEXT_LENGTH) {
-  if (typeof value !== "string") return null;
-  const cleaned = value
-    .replace(
-      /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g,
-      " ",
-    )
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!cleaned) return null;
-  return cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned;
 }
 
 /**
@@ -326,6 +299,5 @@ export {
   buildFindingsRequests,
   parseFindingsResponse,
   sanitizeFinding,
-  cleanText,
   BATCH_SIZE,
 };

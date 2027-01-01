@@ -21,9 +21,11 @@ import readline from "node:readline";
 
 import { ECOSYSTEM_ORDER, detectEcosystems } from "./ecosystems.js";
 import { orchestrate } from "./orchestrator.js";
+import { print, printError } from "./output/terminal.js";
 import { formatMulti, formatJson, printNonStandardSources } from "./output/formatter.js";
 import { generateReport } from "./output/reportGenerator.js";
 import { countUnchecked, packagesForDepsDev, fetchDepsDevFindings } from "./depsdev/client.js";
+import { cleanLine, cleanStrings } from "./util/text.js";
 import { setDebug } from "./util/debugging.js";
 import { setResponseStore } from "./util/http.js";
 import { getCacheDir, openResponseCache } from "./responseCache.js";
@@ -100,24 +102,24 @@ function parseArgs() {
         : reportArg.slice("--report=".length);
 
   if (!packageName && positional.length === 0) {
-    console.error(
+    printError(
       "Usage: depsview <path-to-project|github-url> [--npm] [--python] [--go] [--rust] [--json] [--debug] [--include-tests] [--yes]",
     );
-    console.error(
+    printError(
       "       [--download-stats|--ds] [--deps-dev] [--report[=<file>]] [--no-cache]",
     );
-    console.error("       depsview --package|-p <name> --npm|--python|--go|--rust");
-    console.error("");
-    console.error(
+    printError("       depsview --package|-p <name> --npm|--python|--go|--rust");
+    printError("");
+    printError(
       "Ecosystem flags act as filters; with none, every detected ecosystem is included.",
     );
-    console.error(
+    printError(
       "--package / -p: resolve a single package by name (requires exactly one ecosystem flag).",
     );
-    console.error("  npm examples:    eslint   eslint@8   @babel/core@7");
-    console.error("  python examples: requests   requests>=2.0   requests==2.31.0");
-    console.error("  go examples:     github.com/gin-gonic/gin   github.com/gin-gonic/gin@v1.9.1");
-    console.error("  rust examples:   serde   tokio@1   clap@^4.5");
+    printError("  npm examples:    eslint   eslint@8   @babel/core@7");
+    printError("  python examples: requests   requests>=2.0   requests==2.31.0");
+    printError("  go examples:     github.com/gin-gonic/gin   github.com/gin-gonic/gin@v1.9.1");
+    printError("  rust examples:   serde   tokio@1   clap@^4.5");
     process.exit(1);
   }
 
@@ -162,11 +164,11 @@ function resolveEcosystems(requested, detected) {
  * @returns {Promise<boolean>} true = continue, false = abort
  */
 async function confirmWarning(warning, yes) {
-  process.stderr.write(`\n⚠  WARNING\n${warning}\n\n`);
+  printError(`\n⚠  WARNING\n${cleanLine(warning)}\n`);
   if (yes) return true;
   if (!process.stdin.isTTY || !process.stderr.isTTY) {
-    process.stderr.write(
-      "Non-interactive session detected — aborting. Re-run in a terminal to confirm, or pass --yes to continue without asking.\n\n",
+    printError(
+      "Non-interactive session detected — aborting. Re-run in a terminal to confirm, or pass --yes to continue without asking.\n",
     );
     return false;
   }
@@ -223,7 +225,7 @@ async function main() {
 
   if (packageName) {
     if (requestedEcosystems.size !== 1) {
-      console.error(
+      printError(
         "Error: --package / -p requires exactly one ecosystem flag (--npm, --python, --go, or --rust).",
       );
       process.exit(1);
@@ -233,7 +235,7 @@ async function main() {
     ctx = { isPackage: true, packageDep };
     ecosystems = requestedEcosystems;
 
-    if (!json) console.log(`Resolving ${ecosystem} package: ${packageDep.name}…\n`);
+    if (!json) print(`Resolving ${ecosystem} package: ${cleanLine(packageDep.name)}…\n`);
 
     // ── Normal path (local dir or GitHub URL) ─────────────────────────────────
   } else {
@@ -259,7 +261,7 @@ async function main() {
 
     if (!json) {
       const list = [...ecosystems].join(", ") || "(none)";
-      console.log(`Resolving ecosystems: ${list}…\n`);
+      print(`Resolving ecosystems: ${list}…\n`);
     }
   }
 
@@ -267,7 +269,7 @@ async function main() {
   let heldLines = null;
   const showProgress = (msg) => {
     if (heldLines) heldLines.push(msg);
-    else process.stderr.write(`${msg}\n`);
+    else printError(`${msg.startsWith("\n") ? "\n" : ""}${cleanLine(msg.replace(/^\n/, ""))}`);
   };
   const askBeforeLookup = async (warning) => {
     heldLines = [];
@@ -279,13 +281,13 @@ async function main() {
   };
 
   // ── Orchestrate parse + resolve in parallel ───────────────────────────────
-  const sections = await orchestrate(ctx, {
+  const sections = cleanStrings(await orchestrate(ctx, {
     ecosystems,
     includeTests,
     downloadStats,
     onProgress: json ? undefined : showProgress,
     onWarning: askBeforeLookup,
-  });
+  }));
 
   // ── Surface per-ecosystem failures to stderr ──────────────────────────────
   for (const ecosystem of ECOSYSTEM_ORDER) {
@@ -294,36 +296,36 @@ async function main() {
     // A cancelled check must not look like a passed one to a script.
     if (section.aborted) process.exitCode = 1;
     if (section.error) {
-      console.error(`[${ecosystem}] ${section.aborted ? "not checked" : "failed"}: ${section.error}`);
+      printError(`[${ecosystem}] ${section.aborted ? "not checked" : "failed"}: ${section.error}`);
     }
   }
   if ([...sections.values()].every((s) => !s.results?.size)) {
-    console.error("No dependencies resolved in any ecosystem.");
+    printError("No dependencies resolved in any ecosystem.");
     for (const { note, dangerousDeps, privatePkgs } of sections.values()) {
-      if (note) console.error(`[note] ${note}`);
-      printNonStandardSources(dangerousDeps ?? [], privatePkgs ?? [], json ? console.error : undefined);
+      if (note) printError(`[note] ${note}`);
+      printNonStandardSources(dangerousDeps ?? [], privatePkgs ?? [], json ? printError : undefined);
     }
     const isIncomplete = (s) => s.error || s.dangerousDeps?.length || s.privatePkgs?.length;
     if (json && [...sections.values()].some(isIncomplete)) formatJson(sections);
-    if (reportPath) console.error("No report was written.");
+    if (reportPath) printError("No report was written.");
     process.exit();
   }
 
-  if (!json) process.stderr.write("\n");
+  if (!json) printError();
 
   // ── Single deps.dev findings call across all ecosystems (opt-in) ──────────
   let depsDevFindings = null;
   if (depsDev) {
-    if (!json) process.stderr.write("Checking packages against deps.dev…\n");
+    if (!json) printError("Checking packages against deps.dev…");
     const packages = packagesForDepsDev(sections.values());
     depsDevFindings = await fetchDepsDevFindings(packages);
     const unchecked = countUnchecked(packages, depsDevFindings);
     if (unchecked > 0) {
-      process.stderr.write(
-        `[warn] deps.dev lookup failed for ${unchecked} of ${packages.length} packages. They were not checked for known problems.\n`,
+      printError(
+        `[warn] deps.dev lookup failed for ${unchecked} of ${packages.length} packages. They were not checked for known problems.`,
       );
     }
-    if (!json) process.stderr.write("\n");
+    if (!json) printError();
   }
 
   // ── Output ────────────────────────────────────────────────────────────────
@@ -332,8 +334,8 @@ async function main() {
   if (json) {
     // The other output formats show notes and unchecked packages themselves.
     for (const [ecosystem, { note, dangerousDeps = [], privatePkgs = [] }] of sections) {
-      if (note) console.error(`[note] ${ecosystem}: ${note}`);
-      printNonStandardSources(dangerousDeps, privatePkgs, console.error);
+      if (note) printError(`[note] ${ecosystem}: ${note}`);
+      printNonStandardSources(dangerousDeps, privatePkgs, printError);
     }
     formatJson(sections, outputOpts);
   } else {
@@ -344,7 +346,7 @@ async function main() {
     const html = generateReport(sections, outputOpts);
     const resolvedReport = path.resolve(reportPath);
     fs.writeFileSync(resolvedReport, html, "utf8");
-    process.stderr.write(`Report written to ${resolvedReport}\n`);
+    printError(`Report written to ${cleanLine(resolvedReport)}`);
   }
   await cache?.close();
   // Packages requested ahead may turn out not to be needed. Nobody should wait for them.
@@ -352,4 +354,7 @@ async function main() {
   process.exit();
 }
 
-main();
+main().catch((err) => {
+  printError(`Error: ${cleanLine(err?.message ?? err)}`);
+  process.exit(1);
+});
