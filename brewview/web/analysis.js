@@ -170,11 +170,14 @@ function renderResults(container, sorted) {
 /**
  * Executes a Homebrew dependency resolution and renders the sortable table.
  * @param {object} ctx
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>} whether a table is shown
  */
 export async function runAnalysis({ rawInput, token, includeBuildDeps, progressDiv, resultsDiv, appendProgress, showError, showOutput }) {
   const names = parseBrewInput(rawInput);
-  if (!names.length) return showError("Enter at least one formula or cask name.");
+  if (!names.length) {
+    showError("Enter at least one formula or cask name.");
+    return false;
+  }
 
   const [{ resolve }, { setGithubToken }] = await Promise.all([
     importLocal(() => import("./src/homebrew/resolver.js")),
@@ -211,4 +214,5 @@ export async function runAnalysis({ rawInput, token, includeBuildDeps, progressD
   };
   rerender();
   showOutput();
+  return true;
 }

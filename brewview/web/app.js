@@ -44,6 +44,10 @@ if (typeof document !== "undefined") {
   const progressDiv = $("progress");
   const resultsDiv = $("results");
   const outputPane = $("output");
+  const shareRow = $("share");
+  const copyLinkBtn = $("copy-link");
+  const shareNote = $("share-note");
+  const copyStatus = $("copy-status");
   const TOKEN_KEY = "brewview.github_token";
 
   const savedToken = localStorage.getItem(TOKEN_KEY);
@@ -91,16 +95,66 @@ if (typeof document !== "undefined") {
     errorDiv.textContent = msg;
     errorDiv.hidden = false;
   };
-
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
+  const clearOutput = () => {
     errorDiv.hidden = true;
     errorDiv.textContent = "";
     progressLines = [];
     progressDiv.hidden = true;
     progressDiv.textContent = "";
+    shareRow.hidden = true;
     resultsDiv.hidden = true;
     resultsDiv.replaceChildren();
+  };
+
+  let sharedHash = null;
+  let isFromLink = false;
+  let linkWaiting = false;
+  // Without the ? part, which the server would see.
+  const pageAddress = () => location.origin + location.pathname;
+  const setAddress = (hash) => history.replaceState(null, "", hash || pageAddress());
+  const showShareRow = ({ hash, reason }) => {
+    sharedHash = hash;
+    copyLinkBtn.hidden = !hash;
+    shareNote.textContent = reason ?? "The link repeats this search, so the result can differ later.";
+    copyStatus.textContent = "";
+    shareRow.hidden = false;
+  };
+  copyLinkBtn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(pageAddress() + sharedHash);
+      copyStatus.textContent = "Copied.";
+    } catch {
+      copyStatus.textContent = "Could not copy. Copy the page's address instead.";
+    }
+  });
+
+  const openLink = async () => {
+    // During an analysis the link waits. The end of the submit handler opens it.
+    const mustWait = () => (linkWaiting = submitBtn.disabled);
+    if (mustWait()) return;
+    try {
+      const { readLink } = await importLocal(() => import("./shareLink.js"));
+      if (mustWait() || location.hash.length < 2) return;
+      const link = readLink(location.hash);
+      formulaInput.value = link.text;
+      includeBuildCb.checked = link.includeBuildDeps;
+      isFromLink = true;
+      form.requestSubmit();
+    } catch (err) {
+      clearOutput();
+      showError(err.message);
+      showOutput();
+    }
+  };
+  window.addEventListener("hashchange", openLink);
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (submitBtn.disabled) return;
+    clearOutput();
+    const fromLink = isFromLink;
+    isFromLink = false;
+    if (!fromLink) setAddress("");
     showOutput();
 
     const token = tokenInput.value.trim();
@@ -113,12 +167,24 @@ if (typeof document !== "undefined") {
 
     submitBtn.disabled = true;
     try {
-      const { runAnalysis } = await importLocal(() => import("./analysis.js"));
-      await runAnalysis({ rawInput, token, includeBuildDeps, progressDiv, resultsDiv, appendProgress, showError, showOutput });
+      const [{ runAnalysis }, { createLink }] = await Promise.all([
+        importLocal(() => import("./analysis.js")),
+        importLocal(() => import("./shareLink.js")),
+      ]);
+      const hasResults = await runAnalysis({ rawInput, token, includeBuildDeps, progressDiv, resultsDiv, appendProgress, showError, showOutput });
+      if (hasResults) {
+        const link = createLink({ rawInput, token, includeBuildDeps });
+        // An opened link stays in the address, and so does one that arrived meanwhile.
+        if (link.hash && !fromLink && !linkWaiting) setAddress(link.hash);
+        showShareRow(link);
+      }
     } catch (err) {
       showError(err.message);
     } finally {
       submitBtn.disabled = false;
+      if (linkWaiting) openLink();
     }
   });
+
+  if (location.hash.length > 1) openLink();
 }

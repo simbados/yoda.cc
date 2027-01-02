@@ -12,6 +12,14 @@ Open the web UI, enter a formula name (e.g. `ffmpeg`, `wget`, `openssl@3`), and 
 
 Optionally check **Include build dependencies** to include packages that are only required at build time.
 
+## Links to a result
+
+After an analysis the search is in the page's address, for example `#formula=ripgrep,fd`. **Copy link** above the results copies that address. Opening it fills in the form and runs the analysis again, so **the result can differ later**, for example after a new release. `&build=1` at the end includes build dependencies.
+
+- **The search stays in the browser.** It is in the part of the address after `#`, which browsers do not send to the server. Everyone who gets the link can read it.
+- **A GitHub token never gets into a link.**
+- **Links are checked before they run.** Only formula and cask names are accepted, at most 50 names and 2,000 characters. Anything else shows an error and nothing is looked up. For such searches the page offers no link and says why.
+
 ## How it works
 
 1. **BFS resolution** — starting from the root formula, brewview fetches each formula's metadata from the Homebrew API and walks the dependency graph breadth-first. Runtime and recommended dependencies are always included; build dependencies are included when the checkbox is checked. System libraries (`uses_from_macos`) are excluded.

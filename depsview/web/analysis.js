@@ -496,7 +496,7 @@ async function resolveEcosystem(ecosystem, githubRef, opts) {
 /**
  * Executes a full browser analysis submission and renders all resulting sections.
  * @param {object} ctx
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>} whether any ecosystem could be read
  */
 export async function runAnalysis(ctx) {
   const {
@@ -659,4 +659,5 @@ export async function runAnalysis(ctx) {
 
   resultsDiv.hidden = false;
   showOutput();
+  return sections.some((section) => section.results);
 }
