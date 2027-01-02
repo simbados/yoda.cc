@@ -58,6 +58,10 @@ if (typeof document !== "undefined") {
   const progressDiv = $("progress");
   const resultsDiv = $("results");
   const outputPane = $("output");
+  const shareRow = $("share");
+  const copyLinkBtn = $("copy-link");
+  const shareNote = $("share-note");
+  const copyStatus = $("copy-status");
 
   const TOKEN_KEY = "depsview.github_token";
   const DEPSDEV_KEY = "depsview.depsdev_enabled";
@@ -88,17 +92,21 @@ if (typeof document !== "undefined") {
   document.querySelectorAll('[name="input-source"]').forEach((r) => r.addEventListener("change", () => applyInputSource(r.value)));
   applyInputSource(form.elements["input-source"].value);
 
+  const fillForm = (mode, ecosystem, text) => {
+    form.elements["input-source"].value = mode;
+    applyInputSource(mode);
+    form.elements["ecosystem"].value = ecosystem;
+    applyRowVisibility();
+    (ecosystem === "all" ? urlInput : pkgInput).value = text;
+  };
+
   let oneShotDepsDev = false;
   document.querySelectorAll("[data-example]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (submitBtns[0].disabled) return;
       const preset = getExamplePreset(btn.dataset.example);
       if (!preset) return;
-      form.elements["input-source"].value = preset.mode;
-      applyInputSource(preset.mode);
-      form.elements["ecosystem"].value = preset.ecosystem;
-      applyRowVisibility();
-      (preset.mode === "github" && preset.ecosystem === "all" ? urlInput : pkgInput).value = preset.value;
+      fillForm(preset.mode, preset.ecosystem, preset.value);
       oneShotDepsDev = preset.depsDev;
       form.requestSubmit();
     });
@@ -143,6 +151,58 @@ if (typeof document !== "undefined") {
     errorDiv.textContent = msg;
     errorDiv.hidden = false;
   };
+  const clearOutput = () => {
+    errorDiv.hidden = true;
+    errorDiv.textContent = "";
+    progressLines = [];
+    progressDiv.hidden = true;
+    progressDiv.textContent = "";
+    shareRow.hidden = true;
+    resultsDiv.hidden = true;
+    resultsDiv.replaceChildren();
+  };
+
+  let sharedHash = null;
+  let isFromLink = false;
+  let linkWaiting = false;
+  // Without the ? part, which the server would see.
+  const pageAddress = () => location.origin + location.pathname;
+  const setAddress = (hash) => history.replaceState(null, "", hash || pageAddress());
+  const showShareRow = ({ hash, reason }) => {
+    sharedHash = hash;
+    copyLinkBtn.hidden = !hash;
+    shareNote.textContent = reason ?? "The link repeats this search, so the result can differ later.";
+    copyStatus.textContent = "";
+    shareRow.hidden = false;
+  };
+  copyLinkBtn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(pageAddress() + sharedHash);
+      copyStatus.textContent = "Copied.";
+    } catch {
+      copyStatus.textContent = "Could not copy. Copy the page's address instead.";
+    }
+  });
+
+  const openLink = async () => {
+    // During an analysis the link waits. The end of the submit handler opens it.
+    const mustWait = () => (linkWaiting = submitBtns[0].disabled);
+    if (mustWait()) return;
+    try {
+      const { readLink } = await importLocal(() => import("./shareLink.js"));
+      if (mustWait() || location.hash.length < 2) return;
+      const link = readLink(location.hash);
+      fillForm(link.inputSource, link.ecosystem, link.text);
+      if (link.inputSource === "github") includeTestsCb.checked = link.includeTests;
+      isFromLink = true;
+      form.requestSubmit();
+    } catch (err) {
+      clearOutput();
+      showError(err.message);
+      showOutput();
+    }
+  };
+  window.addEventListener("hashchange", openLink);
 
   const loadPasteFile = async (file) => {
     errorDiv.hidden = true;
@@ -193,13 +253,11 @@ if (typeof document !== "undefined") {
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    errorDiv.hidden = true;
-    errorDiv.textContent = "";
-    progressLines = [];
-    progressDiv.hidden = true;
-    progressDiv.textContent = "";
-    resultsDiv.hidden = true;
-    resultsDiv.replaceChildren();
+    if (submitBtns[0].disabled) return;
+    clearOutput();
+    const fromLink = isFromLink;
+    isFromLink = false;
+    if (!fromLink) setAddress("");
 
     const token = tokenInput.value.trim();
     if (rememberTokenCb.checked && token) localStorage.setItem(TOKEN_KEY, token);
@@ -213,7 +271,8 @@ if (typeof document !== "undefined") {
       urlText: urlInput.value.trim(),
       pkgText: pkgInput.value.trim(),
       pasteText: pasteInput.value.trim(),
-      token,
+      // A stranger's link must not read private repositories and look up what is in them.
+      token: fromLink ? "" : token,
       includeTests: includeTestsCb.checked,
       depsDevActive,
       resultsDiv,
@@ -226,12 +285,27 @@ if (typeof document !== "undefined") {
     submitBtns.forEach((b) => (b.disabled = true));
     showOutput();
     try {
-      const { runAnalysis } = await importLocal(() => import("./analysis.js"));
-      await runAnalysis(submission);
+      const [{ runAnalysis }, { createLink }] = await Promise.all([
+        importLocal(() => import("./analysis.js")),
+        importLocal(() => import("./shareLink.js")),
+      ]);
+      const hasResults = await runAnalysis(submission);
+      if (hasResults) {
+        const link = createLink({ ...submission, token });
+        // An opened link stays in the address, and so does one that arrived meanwhile.
+        if (link.hash && !fromLink && !linkWaiting) setAddress(link.hash);
+        showShareRow(link);
+      }
     } catch (err) {
       showError(err.message);
     } finally {
       submitBtns.forEach((b) => (b.disabled = false));
+      if (fromLink && token && submission.inputSource === "github") {
+        showShareRow({ hash: null, reason: "Opened from a link, so your GitHub token was not used. Press Analyse to use it." });
+      }
+      if (linkWaiting) openLink();
     }
   });
+
+  if (location.hash.length > 1) openLink();
 }

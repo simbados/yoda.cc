@@ -418,6 +418,10 @@ code { font-family: var(--mono); font-size: 0.93em; overflow-wrap: anywhere; }
 }
 .example-chip:hover { border-color: var(--accent); background: var(--hover); color: var(--accent); }
 
+.share-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.75rem; margin-bottom: 1rem; color: var(--muted); font-size: 13px; }
+.copy-link { padding: 0.25rem 0.75rem; border: 1px solid var(--line-strong); border-radius: 4px; background: transparent; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.copy-link:hover { background: var(--hover); }
+
 /* @site-split:deps */
 #paste-input { height: 50vh; min-height: 14rem; overflow: auto; white-space: pre; }
 #paste-input:placeholder-shown { white-space: pre-wrap; }

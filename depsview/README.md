@@ -670,6 +670,23 @@ Tick **deps.dev** under _Security checks_. The choice is remembered in `localSto
 
 Below the input box, example buttons (`express`, `minimist@0.0.8 (with deps.dev)`, `requests`, `expressjs/express`) fill the matching input mode and start a live run. The `minimist@0.0.8` example enables `deps.dev` for that single run only without changing your checkbox or saved preference.
 
+### Links to a result
+
+After an analysis the search is in the page's address. **Copy link** above the results copies that address. Opening it fills in the form and runs the analysis again, so **the result can differ later**, for example after a new release.
+
+| Link                                        | Search                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------- |
+| `#npm=express,lodash@4`                     | Package names. Also `#python=`, `#go=` and `#rust=`                 |
+| `#repo=owner/repo`                          | A GitHub repository, with all its ecosystems                        |
+| `#repo=owner/repo/tree/main/web`            | A branch or tag, and a folder in it                                 |
+| `#repo=owner/repo&ecosystem=npm&tests=1`    | Only one ecosystem; `tests=1` includes test and dev dependencies    |
+
+- **The search stays in the browser.** It is in the part of the address after `#`, which browsers do not send to the server. Everyone who gets the link can read it, including the package names in it.
+- **No link** is offered for pasted files, for a repository while a GitHub token is entered (it may be private), for Go modules skipped as possibly private, for anything that looks like a GitHub token, for package addresses and aliases, and for more than 50 packages or 2,000 characters. The page says why.
+- **Links are checked before they run.** Only plain package names, versions and GitHub repositories are accepted. Anything else shows an error and nothing is looked up.
+- **A repository link never uses your GitHub token**, even if one is saved. Otherwise a stranger's link could look up the package names of your private repositories. Press **Analyse** to run the search with the token.
+- **A link does not turn on deps.dev.** Your own setting applies. Questions about possibly private names appear as usual.
+
 ### Security headers
 
 `web/_headers` sets a deny-by-default Content-Security-Policy with Trusted Types, cross-origin isolation and a Permissions-Policy that turns off every browser feature the page does not use. Because of Trusted Types, code loaded by the web UI must not assign strings to `innerHTML` or similar; use `textContent` and DOM methods. Unknown addresses return `404.html` with status 404, and `/.well-known/security.txt` says how to report a vulnerability. Renew its `Expires` date before 1 December 2027.
